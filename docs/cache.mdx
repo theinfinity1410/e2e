@@ -387,6 +387,11 @@ verify:
 | `check` | `visible`, `hidden`, `checked`, `unchecked`, `exact`, `contains`, `pattern`, `value`, or `count`. |
 | `expected` | The text for `exact` and `contains`, a label with one numeric slot for `pattern`, the field value for `value`, or a whole number in quotes for `count`. |
 
+A row's tapped button can change or disappear, as when `Pay` becomes
+`Receipt`. Replay still checks the recorded row title and other buttons.
+If the row already shows `Paid` before the tap, replay stops even if
+the button still says `Pay`.
+
 Use `pattern` for a changing number inside a label. The whole label must
 match, with one slot such as `Download {positive} Mbps` for a reading above
 zero or `Order #{integer}` for a new order number. A new mobile screen title

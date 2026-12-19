@@ -30,26 +30,26 @@ export function enclosingRow(id: string, nodes: ReadonlyMap<string, RedactedNode
 }
 
 /** In a row the title can be any sibling, including one after a shared action. */
-function rowButtonLabels(row: RedactedNode, except?: string): string[] {
-  const labels: string[] = [];
+function rowButtons(row: RedactedNode, except?: string): { id: string; label: string }[] {
+  const buttons: { id: string; label: string }[] = [];
   const visit = (node: RedactedNode) => {
     if (node.states?.hidden || node.ref.id === except) return;
     if (node.role === 'button') {
       const label = ownLabel(node) ?? firstLeafText(node);
-      if (label) labels.push(label);
+      if (label) buttons.push({ id: node.ref.id, label });
     } else {
       node.children?.forEach(visit);
     }
   };
   visit(row);
-  return labels;
+  return buttons;
 }
 
 /** A shared status or a shared action group alone cannot distinguish recycled rows. */
 export function rowLabel(row: RedactedNode, except: string | undefined, leaf: string | undefined, groups: readonly string[] = []): string | undefined {
   // A list item's accessible name can include the status being checked.
   const name = groups.length || !leaf ? ownLabel(row) : undefined;
-  const labels = [...groups, ...rowButtonLabels(row, except), leaf, name].filter(Boolean);
+  const labels = [...groups, ...rowButtons(row, except).map((button) => button.label), leaf, name].filter(Boolean);
   const label = labels.length > 1 ? JSON.stringify(labels) : labels[0];
   return label && collapseText(label);
 }
@@ -66,6 +66,23 @@ export function resultScopeLabel(parent: RedactedNode, resultId?: string): strin
 /** A text locator may not find the old status preceding a row title. Keep all sibling controls in the comparison. */
 export function priorScopeLabel(parent: RedactedNode): string | undefined {
   return resultScopeLabel(parent, firstLeaf(parent, true)?.ref.id);
+}
+
+/** A tap may replace or remove its own button. Every other row identifier must survive. */
+export function sameRowAfterTap(before: RedactedNode, after: RedactedNode, tapped: string, priorResult: string | undefined, result: string): boolean {
+  if (before.role !== after.role || !['row', 'listitem', 'article'].includes(before.role ?? '')) return false;
+  const prior = rowButtons(before, priorResult);
+  const index = prior.findIndex((button) => button.id === tapped);
+  if (index < 0) return false;
+  const next = rowButtons(after, result);
+  if (next.length === prior.length) next.splice(index, 1);
+  prior.splice(index, 1);
+  if (prior.length !== next.length || prior.some((button, i) => button.label !== next[i]?.label)) return false;
+  const leaf = firstLeafText(after, true, result);
+  if (!leaf && !prior.length && (!ownLabel(after) || ownLabel(before) !== ownLabel(after))) return false;
+  if (firstLeafText(before, true, priorResult) === leaf) return true;
+  // A text-only result can replace the first leaf without matching it on the earlier screen.
+  return priorResult === undefined && firstLeafText(before, true, firstLeaf(before, true)?.ref.id) === leaf;
 }
 
 /** A container's own name or text, when it has one. */

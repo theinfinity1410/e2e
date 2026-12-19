@@ -89,9 +89,17 @@ describe('TraceRecorder', () => {
     known.record({ name: 'tap', node: icon, within: 'Deploy key <secret:deployToken>' });
     expect(known.finalize(conclusion)?.truncated).toBeUndefined();
 
+    const within = 'Shared group '.repeat(25) + 'Budget';
     const oversized = makeRecorder();
-    oversized.record({ name: 'tap', node: icon, within: 'Shared group '.repeat(25) + 'Budget' });
+    oversized.record({ name: 'tap', node: icon, within });
     expect(oversized.finalize(conclusion)?.truncated).toBe(true);
+
+    const unique = makeRecorder();
+    unique.record({ name: 'tap', node: upgradeButton, within, idScope: {} });
+    const recorded = unique.finalize(conclusion);
+    expect(recorded?.actions[0]).toMatchObject({ target: { testId: 'upgrade-cta' } });
+    expect(recorded?.truncated).toBeUndefined();
+    expect(JSON.stringify(recorded?.actions)).not.toContain(within);
   });
 
   it('records durable descriptors and readable summaries, and returns undefined when nothing committed', () => {

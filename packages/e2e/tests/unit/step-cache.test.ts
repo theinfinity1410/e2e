@@ -472,6 +472,55 @@ describe('StepTraceSession', () => {
     expect(session.cacheInfo?.detail).toContain('unexpected-alert');
   });
 
+  it.each([
+    ['Receipt', 'button'], ['Receipt', 'row'], ['removed', 'button'], ['Following', 'button'],
+  ] as const)('accepts a tap changing to %s and keeps the %s title', async (change, titleRole) => {
+    const toggle = change === 'Following';
+    const initial = toggle ? 'Follow' : 'Pay';
+    const row = (title: string, done: boolean, paid = done) => {
+      const ref = (id: string) => ({ id, revision: done ? 'r2' : 'r1' });
+      const button = { role: 'button', ref: ref('action'), name: done ? change : initial };
+      const children: SemanticNode[] = [];
+      if (titleRole === 'button') {
+        children.push({ role: 'text', ref: ref('label'), text: 'Active' }, { role: 'button', ref: ref('title'), name: title });
+      }
+      if (!toggle) children.push({ role: 'status', ref: ref('status'), testId: 'payment', text: paid ? 'Paid' : 'Pending' });
+      if (!done || change !== 'removed') children.push(button);
+      const name = titleRole === 'row' ? { name: title } : {};
+      return [{ role: 'row', ref: ref('row'), testId: 'item', ...name, children }, ...children];
+    };
+    const before = row('Budget', false);
+    const after = row('Budget', true);
+    const cache = fakeContext(noEntry.store.read);
+    const host = makeHost(Array<string>(5).fill('/list'), [before, before, row('Forecast', true), after]);
+    let latest: Awaited<ReturnType<typeof host.observe>> | undefined;
+    const session = makeSession(cache, { ...host, latest: () => latest });
+    await session.begin();
+    latest = await host.observe('raw');
+    session.beforeDispatch();
+    session.record({ name: 'tap', node: nodeMap(before).get('action')! });
+    const proposal = [{ node: toggle ? 'action' : 'status', check: 'exact', expected: toggle ? change : 'Paid' }];
+    latest = await host.observe('raw');
+    expect(session.recordChecks(proposal)).toBe('ambiguous-baseline');
+    latest = await host.observe('raw');
+    const checks = session.recordChecks(proposal);
+    if (typeof checks === 'string') throw new Error(checks);
+    await session.conclude('passed', 'updated', undefined, checks);
+    const trace = stagedTrace(cache);
+    expect(trace.verify).toEqual(checks);
+
+    if (toggle) return;
+    const stale = row('Budget', false, true);
+    const tap = vi.fn();
+    const replay = makeSession(entryContext(trace), {
+      ...makeHost(['/list'], [stale]),
+      actions: { tap } as unknown as ExecutorActions,
+    });
+    await replay.begin();
+    expect(tap).not.toHaveBeenCalled();
+    expect(replay.cacheInfo).toMatchObject({ reason: 'end-mismatch', replayedActions: 0 });
+  });
+
   it('requires generated checks that uniquely identify the result within the requested section', async () => {
     const other = { ...savedMarker, ref: { id: 'other', revision: 'r1' } };
     const section: SemanticNode = { role: 'region', ref: { id: 'r', revision: 'r1' }, testId: 'billing', children: [savedMarker] };

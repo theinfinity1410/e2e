@@ -196,13 +196,14 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
   const { target: targetPlace, destination: destinationPlace } = actionEnds(action);
   const target = describePlaced(targetPlace, redaction);
   const destination = describePlaced(destinationPlace, redaction);
-  // A prefix can discard the only part that distinguishes two records.
+  const recorded = recordingTarget(target, targetPlace?.idScope, redaction);
+  const drop = recordingTarget(destination, destinationPlace?.idScope, redaction);
   const unsafeTarget = [targetPlace, destinationPlace].some((place) => {
     if (place?.idScope === 'ambiguous') return true;
     const parent = place?.idScope?.withinTestId;
     if (parent !== undefined && redaction.redact(parent) !== parent) return true;
-    return place?.within !== undefined && (place.within.length > MAX_TRACE_DESCRIPTOR_CHARS || redaction.redact(place.within) !== place.within);
-  });
+    return place?.within !== undefined && redaction.redact(place.within) !== place.within;
+  }) || [recorded, drop].some((end) => end?.within !== undefined && end.within.length > MAX_TRACE_DESCRIPTOR_CHARS);
   const where = describeForSummary(target);
   const safe = (value: string) => quote(redaction.redact(sanitizeText(value)));
   const prose = (() => {
@@ -266,9 +267,9 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
     }
   })();
   return {
-    target: recordingTarget(target, targetPlace?.idScope, redaction),
+    target: recorded,
     summary: bound(prose, MAX_TRACE_SUMMARY_CHARS),
-    ...(destination === undefined ? {} : { destination: recordingTarget(destination, destinationPlace?.idScope, redaction)! }),
+    ...(drop === undefined ? {} : { destination: drop }),
     ...(unsafeTarget ? { unsafeTarget } : {}),
   };
 }
