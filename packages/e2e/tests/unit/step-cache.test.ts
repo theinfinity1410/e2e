@@ -966,36 +966,39 @@ describe('StepTraceSession', () => {
   });
 
   it('takes the step for live progress on a hit, and hands it over only when the model must finish it', async () => {
+    vi.useFakeTimers();
+    vi.setTimerTickMode('nextTimerAsync');
     const log: string[] = [];
-    const paths: (string | undefined)[] = [];
-    const host: StepCacheHost = {
-      ...makeHost([]),
-      observe: async () => {
-        log.push('capture');
-        const path = paths.shift();
-        return { kind: 'semantic', nodes: nodeMap(path === '/customers' ? [savedMarker] : []), viewport: { width: 1280, height: 720 }, ...(path === undefined ? {} : { path }) };
-      },
-      replaying: (active) => log.push(active ? 'cache' : 'model'),
-    };
-    const begin = async (context: AgentCacheContext, ...nextPaths: string[]) => {
+    const begin = async (context: AgentCacheContext, start: string, destination = start) => {
       log.length = 0;
-      paths.push(...nextPaths);
-      const session = makeSession(context, host);
+      let path = start;
+      const host = makeHost([]);
+      const session = makeSession(context, {
+        ...host,
+        remainingMs: () => 1_000,
+        actions: { ...host.actions, navigate: async () => { path = destination; } },
+        observe: async () => {
+          // Polling the same page must keep the same progress owner until hand-off.
+          if (log.at(-1) !== path) log.push(path);
+          return { kind: 'semantic', nodes: nodeMap(path === '/customers' ? [savedMarker] : []), viewport: { width: 1280, height: 720 }, path };
+        },
+        replaying: (active) => log.push(active ? 'cache' : 'model'),
+      });
       const verdict = await session.begin();
       return { session, verdict };
     };
 
     expect((await begin(entryContext({ endPath: '/customers' }), '/pricing', '/customers')).verdict?.status).toBe('passed');
-    expect(log).toEqual(['cache', 'capture', 'capture']);
+    expect(log).toEqual(['cache', '/pricing', '/customers']);
 
     expect((await begin(entryContext({ truncated: true }), '/pricing')).session.cacheInfo).toMatchObject({ mode: 'missed', reason: 'truncated' });
-    expect(log).toEqual(['cache', 'capture', 'model']);
+    expect(log).toEqual(['cache', '/pricing', 'model']);
 
     expect((await begin(entryContext({ endPath: '/customers' }), '/pricing', '/moved-away')).session.replayedPrefix?.stopReason).toBe('end-mismatch');
-    expect(log).toEqual(['cache', 'capture', 'capture', 'model']);
+    expect(log).toEqual(['cache', '/pricing', '/moved-away', 'model']);
 
     await begin(noEntry, '/pricing');
-    expect(log).toEqual(['capture']);
+    expect(log).toEqual(['/pricing']);
   });
 });
 
