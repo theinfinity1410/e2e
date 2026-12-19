@@ -390,6 +390,8 @@ export class ActionDispatcher {
   }
 
   private get session() {
+    // A concurrent verdict can switch the step to inspection while input waits for a fresh node.
+    this.assertMutable('input');
     return this.runtime.engine.session;
   }
 
@@ -674,10 +676,15 @@ export class ActionDispatcher {
     return this.queue.run(() => this.runActionNow(name, body));
   }
 
-  private assertAllowed(name: string): void {
+  private assertMutable(name: string): void {
     if (this.options.trace()?.verifyOnly) {
       throw this.accounting.fatalize(new AgentError('POLICY_DENIED', `replay verification cannot perform ${name}`));
     }
+  }
+
+  /** Assertions may move the viewport but cannot interact with application state. */
+  private assertAllowed(name: string): void {
+    this.assertMutable(name);
     if (this.options.readOnly === true && !ASSERTION_ACTIONS.has(name)) {
       throw this.accounting.fatalize(new AgentError('POLICY_DENIED', `agent.assert cannot perform ${name}`));
     }

@@ -15,7 +15,7 @@ import type { SemanticNode, ViewportPoint } from '../engine/surface.ts';
 import type { RedactedNode } from './observation.ts';
 import { hasCause } from '../internal/errors.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
-import { Deadline, sleep, withTimeout } from '../internal/time.ts';
+import { Deadline, isOperationTimeout, POLL_INTERVAL_MS, sleep, withScopedBudget } from '../internal/time.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
 import { describeTarget } from './actions.ts';
 import {
@@ -24,6 +24,7 @@ import {
   type ExecutorTarget,
   type ReplayHandOffReason,
 } from './executor.ts';
+import type { SettleClock } from './observation.ts';
 import { SETTLE_AFTER, type SettleMode } from './settle-policy.ts';
 
 /**
@@ -76,7 +77,7 @@ export interface ReplayHost {
    * replayed action never lands on a screen still reacting to the previous
    * one, and the pacing can never drift from the executor-facing observe.
    */
-  observe(mode: SettleMode, target?: TraceTargetDescriptor): Promise<ObservedScreen>;
+  observe(mode: SettleMode, target?: TraceTargetDescriptor, clock?: SettleClock): Promise<ObservedScreen>;
   /**
    * Waits for the screen to settle as `mode` asks before a project tool
    * runs. Not one of the screens the replay saw on its way to the end
@@ -406,23 +407,18 @@ export async function verifyEndState(
   // Leave room for a live judgment even on a short step. Strict replay never hands off.
   const reserve = strict ? 0 : Math.min(20_000, Math.floor(remaining / 2));
   const deadline = new Deadline(Math.min(timeoutMs, remaining - reserve));
-  const capture = async (mode: SettleMode) => {
-    const left = deadline.remaining();
-    if (left === 0) throw new Error('verification timed out');
-    return withTimeout(host.observe(mode), left, () => new Error('verification timed out'));
-  };
   try {
-    const bounded: ScreenHost = {
-      get traceEligible() { return host.traceEligible && !deadline.expired(); },
-      signal: host.signal,
-      remainingMs: () => host.remainingMs(),
-      observe: capture,
-    };
-    const present = await pollSettled(bounded, (screen) => holds(screen) || undefined, { kind: 'capture', settle: 'raw' }, deadline.remaining());
-    if (present !== true || !bounded.traceEligible) return false;
-    if (!settle) return true;
-    const settled = await capture('held-still');
-    return settled.kind === 'semantic' && bounded.traceEligible && holds(settled) === true;
+    while (!deadline.expired()) {
+      const present = await pollSettled(host, (screen) => holds(screen) || undefined, { kind: 'capture', settle: 'raw' }, deadline);
+      if (present !== true || !host.traceEligible || deadline.expired()) return false;
+      if (!settle) return true;
+      const settled = await captureBefore(host, 'held-still', deadline);
+      if (settled?.kind !== 'semantic' || !host.traceEligible) return false;
+      const result = holds(settled);
+      if (result !== false) return result === true;
+      await sleep(Math.min(deadline.remaining(), RETRY_DELAYS_MS[0]), host.signal);
+    }
+    return false;
   } catch (cause) {
     if (isReplayFatal(cause, host.signal)) throw cause;
     return false;
@@ -466,7 +462,7 @@ async function relocate(
     waitingForBox ||= found !== undefined;
     if (!refused) last = { kind: 'failed', failure: 'target-not-found' };
     return undefined;
-  }, look, RETRY_TIMEOUT_MS, descriptor);
+  }, look, undefined, descriptor);
   return settled ?? last;
 }
 
@@ -800,33 +796,60 @@ async function checkBeforeDispatch(host: ReplayHost, look: Look): Promise<Semant
   return screen;
 }
 
+/** A timed-out capture must release its queue turn before the live executor can observe. */
+async function captureBefore(host: ScreenHost, mode: SettleMode, deadline: Deadline, target?: TraceTargetDescriptor) {
+  const left = deadline.remaining();
+  if (!left) return undefined;
+  const timeout = new Error('replay capture timed out');
+  try {
+    const screen = await withScopedBudget(left, host.signal, () => timeout, (signal) =>
+      host.observe(mode, target, { signal, remainingMs: () => deadline.remaining() }));
+    return deadline.expired() ? undefined : screen;
+  } catch (cause) {
+    // The engine can hit the same deadline before the outer timer fires.
+    if (isReplayFatal(cause, host.signal)) throw cause;
+    if (cause === timeout || (deadline.remaining() <= POLL_INTERVAL_MS && isOperationTimeout(cause))) return undefined;
+    throw cause;
+  }
+}
+
+/**
+ * Probes the first look, then re-probes fresh raw captures on a fixed
+ * backoff until the probe answers or the wait runs out: a screen
+ * mid-transition gets a few looks before replay gives the step up. The first
+ * look settles as far as the previous action's policy asks, because replay
+ * executes recorded actions far faster than the run that recorded them;
+ * without that wait an action can land while the app is still reacting to
+ * the previous one (a form mid-clear, a list mid-update) and commit
+ * something the recorded run never did. A screen the caller already settled
+ * (the step's start capture) is read as it is.
+ */
 async function pollSettled<T>(
   host: ScreenHost,
   probe: (screen: SemanticScreen) => T | undefined,
   look: Look,
-  timeoutMs = RETRY_TIMEOUT_MS,
+  deadline = new Deadline(RETRY_TIMEOUT_MS),
   target?: TraceTargetDescriptor,
 ): Promise<T | undefined> {
-  const startedMs = Date.now();
-  let screen = look.kind === 'in-hand' ? look.screen : await host.observe(look.settle, target);
-  for (let attempt = 0; ; attempt += 1) {
+  let screen = look.kind === 'in-hand' ? look.screen : await captureBefore(host, look.settle, deadline, target);
+  let wrongPath = look.onPath !== undefined;
+  for (let attempt = 0; screen && !deadline.expired(); attempt += 1) {
     if (screen.kind === 'pixels') throw new ReplayGuardError('the target needs a semantic screen', 'target-not-found');
     if (!host.traceEligible) throw new ReplayGuardError('incomplete screen before the next action', 'action-failed');
     // A delayed navigation can leave the previous screen visible with an identical Pay button.
-    const wrongPath = look.onPath !== undefined && screen.path !== look.onPath;
+    wrongPath = look.onPath !== undefined && screen.path !== look.onPath;
     const answer = wrongPath ? undefined : probe(screen);
     if (answer !== undefined) return answer;
     // The backoff's last delay repeats until the wait runs out: the list
     // shapes the first looks, the timeout bounds them, as the docs promise.
-    const left = timeoutMs - (Date.now() - startedMs);
+    const left = deadline.remaining();
     const delay = Math.min(left, RETRY_DELAYS_MS[attempt] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1]!);
-    if (delay <= 0 || host.remainingMs() <= delay) {
-      if (wrongPath) throw new ReplayGuardError('the recorded screen did not appear before the next action');
-      return undefined;
-    }
+    if (delay <= 0 || host.remainingMs() <= delay) break;
     await sleep(delay, host.signal);
-    screen = await host.observe('raw', target);
+    screen = await captureBefore(host, 'raw', deadline, target);
   }
+  if (wrongPath) throw new ReplayGuardError('the recorded screen did not appear before the next action');
+  return undefined;
 }
 
 function isUncertainCommit(cause: unknown): boolean {

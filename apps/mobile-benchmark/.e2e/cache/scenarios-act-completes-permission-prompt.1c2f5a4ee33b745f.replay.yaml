@@ -29,8 +29,7 @@ steps:
     target:
       role: button
       name: Allow
-      testId: kTCCServiceMicrophone-allow-button
-      withinTestId: kTCCServiceMicrophone-alert
+      alertText: The benchmark records voice notes to gate permission handling.
 
 metadata:
   key: 1c2f5a4ee33b745f3bed09d4ae1f7edb04f37e6ddabf4542188b08e254820321

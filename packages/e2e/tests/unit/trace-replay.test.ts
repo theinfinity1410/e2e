@@ -49,6 +49,13 @@ describe('verifyEndState', () => {
     await expect(verifyEndState(host, () => true, 100, settle)).resolves.toBe(false);
   });
 
+  it('keeps polling after a provisional match disappears while settling', async () => {
+    const host = makeHost({});
+    host.capture = async () => screen(host.looks.length === 2 ? [] : [saved]);
+    await expect(verifyEndState(host, (live) => live.nodes.has('m'), 1000, true)).resolves.toBe(true);
+    expect(host.looks).toEqual(['raw', 'held-still', 'raw', 'held-still']);
+  });
+
   it('returns false on observation errors and rethrows runtime hard stops', async () => {
     const failing = makeHost({});
     failing.capture = async () => { throw new Error('no surface to observe'); };
@@ -280,11 +287,21 @@ describe('replayTrace', () => {
     expect(missingDest.calls).toEqual([]);
   });
 
+  it('does not tap a target first seen after the relocation deadline', async () => {
+    const host = makeHost({});
+    host.capture = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15_001));
+      return screen([upgrade]);
+    };
+    expect(await replayTrace(host, trace([tapUpgrade]))).toMatchObject({ completed: false, executed: 0 });
+    expect(host.calls).toEqual([]);
+  });
+
   it('diverges with target-not-found after the 15s relocation backoff when relocation never matches', async () => {
     const host = makeHost({ nodes: [email] });
     const outcome = await replayTrace(host, trace([tapUpgrade]));
     expect(outcome).toMatchObject({ completed: false, executed: 0, stopReason: 'target-not-found' });
-    expect(host.observations).toBe(33);
+    expect(host.observations).toBe(32);
   });
 
   it('keeps looking while a positioned target is ambiguous, and diverges at once on ambiguity without a recorded position', async () => {
@@ -434,7 +451,7 @@ describe('replayTrace: the recorded control is gone and a twin is left', () => {
     const alone = makeHost({ nodes: [setUp('a')] });
     expect(await replayTrace(alone, trace([{ name: 'tap', summary: 'tap button "Set up"', target: placed }]))).toMatchObject({ completed: false, executed: 0, stopReason: 'target-ambiguous' });
     expect(alone.calls).toEqual([]);
-    expect(alone.observations).toBe(33);
+    expect(alone.observations).toBe(32);
 
     const taps: unknown[] = [];
     const ahead = makeHost({ onAction: (name, detail) => { if (name === 'tap') taps.push(detail); } });

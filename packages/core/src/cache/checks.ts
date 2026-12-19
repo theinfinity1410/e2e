@@ -101,7 +101,12 @@ function candidates(check: ReplayCheck, nodes: readonly RedactedNode[]): Redacte
     if (check.text !== undefined) return normalizeText(node.text ?? '') === normalizeText(check.text);
     return node.role === check.role && (check.name === undefined || normalizeText(node.name ?? '') === normalizeText(check.name));
   });
-  if (check.withinLabel !== undefined && (!parent || resultScopeLabel(parent, matches[0]?.ref.id) !== check.withinLabel)) return undefined;
+  const label = check.withinLabel;
+  if (label !== undefined && (!parent || resultScopeLabel(parent, matches[0]?.ref.id) !== label)) {
+    // Before success the old status may precede the title and have no matching locator to exclude.
+    if (matches.length || exhaustive || !scope.some((node) =>
+      !node.states?.hidden && normalizeText(node.text ?? node.name ?? '') === normalizeText(label))) return undefined;
+  }
   return matches;
 }
 

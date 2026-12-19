@@ -771,10 +771,11 @@ describe('StepTraceSession', () => {
     }
   });
 
-  it.each([{ withinTestId: 'mic' }, { within: 'Enable microphone?' }])('accepts only the targeted alert with scope %j', async (scope) => {
+  it.each([{ withinTestId: 'mic' }, { within: 'Enable microphone?' }, { alertText: 'Record voice notes' }])('accepts only the targeted alert with scope %j', async (scope) => {
     const allow: SemanticNode = { ref: { id: 'allow', revision: 'r1' }, role: 'button', testId: 'allow' };
+    const message: SemanticNode = { ref: { id: 'purpose', revision: 'r1' }, role: 'text', name: 'Record voice notes' };
     const dialog: SemanticNode = {
-      ref: { id: 'prompt', revision: 'r1' }, role: 'alert', testId: 'mic', name: 'Enable microphone?', children: [allow],
+      ref: { id: 'prompt', revision: 'r1' }, role: 'alert', testId: 'mic', name: 'Enable microphone?', children: [allow, message],
     };
     const trace: Partial<ActionTrace> = {
       actions: [
@@ -789,7 +790,8 @@ describe('StepTraceSession', () => {
       ...makeHost(['/home', '/settings', '/settings'], [[], screen, [savedMarker]]),
       actions: { navigate: async () => undefined, tap: async ({ id }: { id: string }) => taps.push(id) } as unknown as ExecutorActions,
     }).begin();
-    expect((await run([dialog, allow]))?.status).toBe('passed');
+    expect((await run([dialog, allow, message]))?.status).toBe('passed');
+    if ('alertText' in scope) expect(await run([{ ...dialog, children: [allow] }, allow])).toBeUndefined();
     const warning: SemanticNode = { ref: { id: 'other', revision: 'r1' }, role: 'alert', name: 'Account locked' };
     expect(await run([dialog, allow, warning])).toBeUndefined();
     expect(taps).toEqual(['allow']);

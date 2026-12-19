@@ -255,7 +255,7 @@ describe('replayTrace: bare-point taps and hovers', () => {
     ).toMatchObject({ completed: true, executed: 1 });
     expect(targets).toEqual(Array.from({ length: 4 }, () => ({ direction: 'down', t: undefined })));
     expect(Date.now() - startedMs).toBe(15_000);
-    expect(fallbackHost.looks).toEqual(['held-still', ...Array.from({ length: 32 }, () => 'raw'), 'held-still', 'held-still', 'held-still']);
+    expect(fallbackHost.looks).toEqual(['held-still', ...Array.from({ length: 31 }, () => 'raw'), 'held-still', 'held-still', 'held-still']);
   });
 
   it('reports completed repeats when a folded small-list scroll loses its list, and hands off when a small or unspanned region is missing', async () => {

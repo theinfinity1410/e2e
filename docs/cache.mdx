@@ -420,11 +420,21 @@ check the hidden `.<filename>.previous` file for your edit. e2e keeps one
 previous version per file and leaves extra conflicting saves in `.bak` files.
 Recover edits before running `e2e cache clear`, which removes previous versions.
 
+Use a filesystem that supports hard links for writable caches. If a writer
+stops during replacement, replay can still read `.<filename>.replacing` when
+the main file is missing. After all writers exit, restore that file to its
+original name or compare it with the newer recording and keep the version
+you want. Remove the leftover `.<16-character key prefix>.lock` to resume writes.
+
+If a system dialog changes its title or test IDs between OS versions, you can
+scope its button by setting `alertText` on the target. The dialog must contain
+that exact message in a visible text node before replay can tap the button.
+
 When recording an action, e2e prefers a stable, unique test ID. Replay
-also checks the exact `buttonLabel` before clicking, including for buttons
+also checks the exact `actionLabel` for links and buttons, including buttons
 found through wrappers. If the ID moves from `Pay` to `Refund`, replay stops.
 To allow a trailing count to change from `Checkout (3)` to `Checkout (5)`,
-edit the target to use `buttonLabel: Checkout ({integer})`.
+edit the target to use `actionLabel: Checkout ({integer})`.
 If an unlabelled wrapper carries the ID and its only child is a button,
 e2e can use the wrapper ID to find that button. Replay stops if a second
 button appears inside the wrapper.
@@ -438,7 +448,7 @@ target:
   testId: delete
   withinTestId: order-123
   within: Order 123
-  buttonLabel: Delete
+  actionLabel: Delete
 ```
 
 When a row has both a test ID and identifying text, replay checks both.

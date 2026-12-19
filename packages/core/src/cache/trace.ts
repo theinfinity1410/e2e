@@ -99,8 +99,10 @@ export interface TraceTargetDescriptor {
   readonly placeholder?: string;
   readonly selector?: string;
   readonly inputPurpose?: string;
-  /** A veto on a button found by ID, never a fallback locator. */
-  readonly buttonLabel?: string;
+  /** A veto on a button or link found by ID, never a fallback locator. */
+  readonly actionLabel?: string;
+  /** Require the app's exact message in a system dialog whose title varies across OS releases. */
+  readonly alertText?: string;
   /** Key of the container the target sat in (a row's first cell); relocation requires the same. */
   readonly within?: string;
   /** A unique ancestor test ID scoping a repeated control. */
@@ -478,7 +480,8 @@ export const DESCRIPTOR_FIELDS = [
   'inputPurpose',
   'within',
   'withinTestId',
-  'buttonLabel',
+  'actionLabel',
+  'alertText',
 ] as const;
 
 /**
@@ -486,7 +489,7 @@ export const DESCRIPTOR_FIELDS = [
  * a test supplied can reappear. `role`, `selector`, and `inputPurpose` are
  * vocabulary, never screen text.
  */
-const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId', 'buttonLabel'] as const;
+const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId', 'actionLabel', 'alertText'] as const;
 
 export type TraceTextMap = (text: string) => string | undefined;
 

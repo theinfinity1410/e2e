@@ -38,6 +38,7 @@ const RECORDING_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-f0-9]{16})\.replay\.yaml$
 const LEGACY_FILE = /^[a-f0-9]{64}\.json(?:\.[a-f0-9]{16}\.tmp)?$/u;
 
 const PREVIOUS_SUFFIX = '.previous';
+const REPLACING_SUFFIX = '.replacing';
 
 /** A crashed writer's unpublished recording. Conflicting .bak files are never cleared. */
 const TEMPORARY_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-f0-9]{16}\.replay\.yaml\.[a-f0-9]{16}\.tmp$/u;
@@ -164,7 +165,7 @@ export class FileCacheStore implements CacheStore {
     const pending = `${file}.${randomBytes(8).toString('hex')}.tmp`;
     try {
       await writeFile(pending, serialized, { mode: 0o600, flag: 'wx' });
-      const published = existing[0] === undefined ? await publish(pending, file) : await this.replace(name, keyHash, pending);
+      const published = await this.commit(name, keyHash, pending, existing.length === 0);
       return published ? { bytes } : undefined;
     } finally {
       await unlink(pending).catch(() => undefined);
@@ -177,8 +178,23 @@ export class FileCacheStore implements CacheStore {
     const names = await this.namesFor(keyHash);
     if (names.length > 1) throw new Error(`${names.length} recordings share key ${keyHash}; none was evicted`);
     if (names[0] === undefined) return;
-    if (!(await this.replace(names[0], keyHash)) || (await this.namesFor(keyHash)).length > 0) {
+    if (!(await this.commit(names[0], keyHash)) || (await this.namesFor(keyHash)).length > 0) {
       throw new Error(`${names[0]} was edited or cannot be read, so it is kept`);
+    }
+  }
+
+  /** Claim the key before moving any file. The claim also tests hard-link support on this volume. */
+  private async commit(name: string, keyHash: string, pending?: string, create = false): Promise<boolean> {
+    const file = join(this.directory, name);
+    const lock = join(this.directory, `.${keyHash.slice(0, RECORDING_NAME_HASH_CHARS)}.lock`);
+    if (!(await publish(pending ?? file, lock))) return false;
+    try {
+      const names = await this.names();
+      if (names.includes(`.${name}${REPLACING_SUFFIX}`)) return false;
+      if (create && pending) return await publish(pending, file);
+      return await this.replace(name, keyHash, pending);
+    } finally {
+      await unlink(lock);
     }
   }
 
@@ -190,7 +206,8 @@ export class FileCacheStore implements CacheStore {
     const recovery = join(this.directory, previous);
     // Keep the displaced inode through the next update. An editor may still have it open for writing.
     if (await this.replaceable(previous, keyHash)) await unlink(recovery);
-    const backup = `${name}.${randomBytes(8).toString('hex')}.bak`;
+    const conflict = `${name}.${randomBytes(8).toString('hex')}.bak`;
+    const backup = pending ? `.${name}${REPLACING_SUFFIX}` : conflict;
     const claimed = join(this.directory, backup);
     try {
       await rename(file, claimed);
@@ -208,13 +225,21 @@ export class FileCacheStore implements CacheStore {
     } finally {
       // If both names were saved concurrently, leave the displaced version in its own backup.
       if (await publish(claimed, restore ? file : recovery)) await unlink(claimed);
+      else if (pending) await rename(claimed, join(this.directory, conflict));
     }
+  }
+
+  /** An interrupted replacement still has an active recording. An eviction never does. */
+  private async activeNames(): Promise<string[]> {
+    const names = await this.names();
+    return [...new Set(names.map((name) => name.startsWith('.') && name.endsWith(REPLACING_SUFFIX)
+      ? name.slice(1, -REPLACING_SUFFIX.length) : name))];
   }
 
   /** Every recording-named file in the directory, read, in name order; none when the directory does not exist. */
   async recordings(): Promise<StoredRecording[]> {
     const recordings: StoredRecording[] = [];
-    for (const name of (await this.names()).toSorted()) {
+    for (const name of (await this.activeNames()).toSorted()) {
       if (!RECORDING_FILE.test(name)) continue;
       const recording = await this.readRecording(name);
       if (recording !== undefined) recordings.push(recording);
@@ -238,12 +263,13 @@ export class FileCacheStore implements CacheStore {
    */
   private async namesFor(keyHash: string): Promise<string[]> {
     const head = keyHash.slice(0, RECORDING_NAME_HASH_CHARS);
-    return (await this.names()).filter((name) => RECORDING_FILE.exec(name)?.[1] === head).toSorted();
+    return (await this.activeNames()).filter((name) => RECORDING_FILE.exec(name)?.[1] === head).toSorted();
   }
 
   /** Reads one recording file; undefined when it vanished since the listing. */
   private async readRecording(name: string): Promise<StoredRecording | undefined> {
-    const loaded = await this.load(name);
+    // The writer may have finished between the two reads.
+    const loaded = await this.load(name) ?? await this.load(`.${name}${REPLACING_SUFFIX}`) ?? await this.load(name);
     if (loaded === undefined) return undefined;
     if ('reason' in loaded) return { name, read: { status: 'invalid', ...loaded } };
     const { text, bytes } = loaded;

@@ -54,12 +54,12 @@ describe('container keys', () => {
     const nodes = new Map([button, wrapper].map((node) => [node.ref.id, node]));
     const idScope = recordingIdScope(button, undefined, nodes, parentsOf(nodes));
     const key = describeAction({ name: 'tap', node: button, idScope: idScope! }, { redact: identity, redactCut: identity }).target!;
-    expect(key).toEqual({ role: 'button', withinTestId: 'checkout', buttonLabel: 'Checkout (3)' });
+    expect(key).toEqual({ role: 'button', withinTestId: 'checkout', actionLabel: 'Checkout (3)' });
     const renamed = redacted({ ...button, name: 'Checkout (5)' });
     nodes.set('b', renamed);
     nodes.set('w', redacted({ ...wrapper, children: [renamed] }));
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
-    const counter = { ...key, buttonLabel: 'Checkout ({integer})' };
+    const counter = { ...key, actionLabel: 'Checkout ({integer})' };
     expect(relocateDescriptor(counter, nodes)).toEqual({ kind: 'found', id: 'b' });
     expect(relocateDescriptor({ ...counter, within: 'Other cart' }, nodes)).toMatchObject({ kind: 'failed' });
     nodes.set('b', redacted({ ...button, name: 'Refund' }));
@@ -71,13 +71,24 @@ describe('container keys', () => {
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
   });
 
+  it('vetoes an ID moved to another link before dispatch', () => {
+    const link = redacted({ ref: { id: 'l', revision: 'r' }, testId: 'open', role: 'link', name: 'Open Budget' });
+    const nodes = new Map([['l', link]]);
+    const idScope = recordingIdScope(link, undefined, nodes, parentsOf(nodes))!;
+    const key = describeAction({ name: 'tap', node: link, idScope }, { redact: identity, redactCut: identity }).target!;
+    nodes.set('l', redacted({ ...link, name: 'Open Forecast' }));
+    expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
+  });
+
   it.each(['row', 'group'])('checks the title of a recycled %s even with unique IDs', (role) => {
     const confirm = redacted({ ref: { id: 'b', revision: 'r' }, role: 'button', name: 'Archive', testId: 'archive' });
     const page = (name: string) => {
       const title = redacted({ ref: { id: 't', revision: 'r' }, role: 'button', name });
+      const menu = redacted({ ref: { id: 'm', revision: 'r' }, role: 'group', name: 'Actions', testId: 'menu', children: [confirm] });
+      const shared = redacted({ ref: { id: 's', revision: 'r' }, role: 'button', name: 'Delete' });
       const scope = redacted({ ref: { id: 'r', revision: 'r' }, testId: 'item', role,
-        ...(role === 'group' ? { name } : {}), children: [confirm, title] });
-      return new Map([scope, confirm, title].map((node) => [node.ref.id, node]));
+        ...(role === 'group' ? { name } : {}), children: [shared, title, role === 'row' ? menu : confirm] });
+      return new Map([scope, confirm, title, shared, ...(role === 'row' ? [menu] : [])].map((node) => [node.ref.id, node]));
     };
     const nodes = page('Budget');
     const parents = parentsOf(nodes);
@@ -90,9 +101,9 @@ describe('container keys', () => {
 
   it('requires the button label even at an explicitly recorded position', () => {
     const nodes = new Map(['Refund', 'Pay'].map((name) => [name, redacted({ ref: { id: name, revision: 'r' }, role: 'button', testId: 'shared', name })]));
-    const key = { role: 'button', testId: 'shared', position: { index: 0, of: 2 }, buttonLabel: 'Pay' };
+    const key = { role: 'button', testId: 'shared', position: { index: 0, of: 2 }, actionLabel: 'Pay' };
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
-    expect(relocateDescriptor({ ...key, buttonLabel: 'Refund' }, nodes)).toEqual({ kind: 'found', id: 'Refund' });
+    expect(relocateDescriptor({ ...key, actionLabel: 'Refund' }, nodes)).toEqual({ kind: 'found', id: 'Refund' });
   });
 
   it('records a calculator key independently of the display but honors an explicit scope', () => {
@@ -102,7 +113,7 @@ describe('container keys', () => {
     const nodes = new Map([button, display, group].map((node) => [node.ref.id, node]));
     const idScope = recordingIdScope(button, '9', nodes, parentsOf(nodes));
     const key = describeAction({ name: 'tap', node: button, within: '9', idScope: idScope! }, { redact: identity, redactCut: identity }).target!;
-    expect(key).toEqual({ role: 'button', testId: 'Seven', buttonLabel: '7' });
+    expect(key).toEqual({ role: 'button', testId: 'Seven', actionLabel: '7' });
     expect(relocateDescriptor({ ...key, within: '0' }, nodes)).toMatchObject({ kind: 'failed' });
     expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
   });
@@ -119,7 +130,7 @@ describe('container keys', () => {
       const within = containerKey('d1', nodes, parents)!;
       const idScope = recordingIdScope(node, within, nodes, parents);
       const target = describeAction({ name: 'tap', node, within, idScope: idScope! }, { redact: identity, redactCut: identity }).target!;
-      expect(target).toEqual({ role: 'button', testId: 'delete', buttonLabel: 'Delete', ...scope });
+      expect(target).toEqual({ role: 'button', testId: 'delete', actionLabel: 'Delete', ...scope });
       expect(relocateDescriptor(target, nodes)).toEqual({ kind: 'found', id: 'd1' });
       const row = nodes.get('r1')!;
       nodes.set('r1', redacted({ ...row, children: [nodes.get('c2')!, node] }));

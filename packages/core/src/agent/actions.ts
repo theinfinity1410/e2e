@@ -1,5 +1,5 @@
 import type { ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { firstLeafText, ownLabel } from './container-label.ts';
+import { enclosingRow, firstLeafText, ownLabel, rowButtons } from './container-label.ts';
 import { redactNode, type NodeRedaction, type RedactedNode } from './observation.ts';
 import {
   isNodeAction,
@@ -101,11 +101,12 @@ export function containerText(
 ): string | undefined {
   const node = nodes.get(id);
   const own = node === undefined ? '' : squash(node.name ?? node.text ?? '');
+  const record = enclosingRow(id, nodes, parents);
   let came = id;
   let cursor = parents.get(id);
   while (cursor !== undefined) {
     const container = nodes.get(cursor);
-    if (container !== undefined && CONTAINER_ROLES.has(container.role ?? '')) {
+    if (container !== undefined && (!record || container === record) && CONTAINER_ROLES.has(container.role ?? '')) {
       // Repeated action labels and icons identify the button, never its row.
       const row = container.role === 'row' || container.role === 'listitem' || container.role === 'article';
       const leaf = namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container, row);
@@ -113,7 +114,7 @@ export function containerText(
       const alert = container.role === 'alert' || container.role === 'alertdialog';
       // A row title can itself open the record. Never use the action being located as that title.
       const label = ownLabel(container);
-      const rowTitle = row && !leaf && !label ? firstLeafText(container, false, id) : undefined;
+      const rowTitle = row && !leaf && !label ? rowButtons(container, id) : undefined;
       const key = alert || (container.role === 'group' && label) ? label : leaf ?? label ?? rowTitle;
       const clean = key === undefined ? '' : collapseText(key);
       return clean === '' || squash(withinKey(clean)) === own ? undefined : clean;
@@ -293,9 +294,9 @@ export function recordingTarget(
 ): TraceTargetDescriptor | undefined {
   if (scope === undefined || scope === 'ambiguous' || !target || target.testId?.includes('<secret:')) return target;
   const { role, testId, inputPurpose, within } = target;
-  const buttonLabel = role === 'button' ? target.name ?? target.text : undefined;
+  const actionLabel = role === 'button' || role === 'link' ? target.name ?? target.text : undefined;
   return {
-    ...(buttonLabel === undefined ? {} : { buttonLabel }),
+    ...(actionLabel === undefined ? {} : { actionLabel }),
     ...(role === undefined ? {} : { role }),
     ...(testId === undefined ? {} : { testId }),
     ...(inputPurpose === undefined ? {} : { inputPurpose }),

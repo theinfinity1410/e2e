@@ -148,6 +148,27 @@ steps:
     }
   });
 
+  it('keeps the displaced recording readable and blocks a second writer during replacement', async () => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, payload);
+    const move = fs.rename;
+    const rename = vi.spyOn(fs, 'rename').mockImplementationOnce(async (source, destination) => {
+      await move(source, destination);
+      await fs.appendFile(destination, '# manual edit\n');
+      const other = new FileCacheStore({ directory, writable: true, maxBytes: MAX_CACHE_WIRE_BYTES });
+      expect(await other.read(KEY)).toMatchObject({ status: 'hit', edited: true });
+      expect(await other.write(KEY, payload)).toBeUndefined();
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(await store.write(KEY, payload)).toBeUndefined();
+      expect(await store.read(KEY)).toMatchObject({ status: 'hit', edited: true });
+    } finally {
+      rename.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
+
   it('retains an in-place save through a handle opened before replacement', async () => {
     const { directory, store } = await makeStore();
     await store.write(KEY, payload);

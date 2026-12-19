@@ -87,7 +87,7 @@ describe('trace cache: the recorded control is gone and its twin is left', () =>
     expect(first.exitCode).toBe(0);
     const targets = await recordedTargets(project);
     expect(targets['sets up without test ids']).toEqual({ role: 'button', name: 'Set up', position: { index: 0, of: 2 } });
-    expect(targets['sets up by test id']).toEqual({ role: 'button', testId: 'setup-primary', buttonLabel: 'Set up' });
+    expect(targets['sets up by test id']).toEqual({ role: 'button', testId: 'setup-primary', actionLabel: 'Set up' });
 
     app.setVariant('renamed');
     const renamed = await withAcceleratedClock(() => runExisting(project, { ...options(), runOptions: { strictCache: true } }));

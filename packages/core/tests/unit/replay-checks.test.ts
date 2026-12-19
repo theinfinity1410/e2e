@@ -42,6 +42,9 @@ describe('replay checks', () => {
     const checks = [{ ...locator, check: 'exact', expected: 'Paid' }] as const;
     const before = [...invoice('invoice-427', 'Pending'), ...other];
     expect(checkFailure(checks, before, [...other, ...paid])).toBeUndefined();
+    const byText = [{ within: 'invoice-427', withinLabel: 'invoice-427', text: 'Paid', check: 'visible' }] as const;
+    expect(checkFailure(byText, before, [...other, ...paid])).toBeUndefined();
+    expect(checkFailure(byText, invoice('invoice-427', 'Pending', 'Other'), paid)).toBe('ambiguous-baseline');
     expect(checkFailure(checks, before, [...other, ...invoice('invoice-427', 'Declined')])).toBeDefined();
     expect(checkFailure(checks, before, other)).toBeDefined();
     expect(checkFailure(checks, before, invoice('invoice-427', 'Paid', 'Forecast'))).toBeDefined();

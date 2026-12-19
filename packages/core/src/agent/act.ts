@@ -436,7 +436,7 @@ class ActDispatch {
     return {
       get traceEligible() { return feed.traceEligible; },
       latest: () => feed.latest && screenOf(feed.latest, this.runtime.engine.session.baseUrl?.origin),
-      observe: async (mode) => screenOf(await this.feed.probe(mode), this.runtime.engine.session.baseUrl?.origin),
+      observe: async (mode, _target, clock) => screenOf(await this.feed.probe(mode, clock), this.runtime.engine.session.baseUrl?.origin),
       actions: this.bindings.actions,
       callTool: (call: ReplayToolCall) => this.replayTool(call),
       signal: this.accounting.signal,

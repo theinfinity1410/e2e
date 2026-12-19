@@ -13,7 +13,7 @@
  * make a node unequal to its own recording.
  */
 
-import { resultScopeLabel } from '../agent/container-label.ts';
+import { enclosingRow, resultScopeLabel } from '../agent/container-label.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { containerKey, describeTarget, parentsOf, type Placement } from '../agent/actions.ts';
 import type { TracePosition, TraceTargetDescriptor } from './trace.ts';
@@ -164,14 +164,10 @@ export function resultLocator(node: RedactedNode, check: unknown, nodes: Readonl
   const testId = stableId(node);
   let within = scope?.withinTestId;
   if (!within) {
-    for (let id = parents.get(node.ref.id); id !== undefined; id = parents.get(id)) {
-      const parent = nodes.get(id);
-      if (!parent) return undefined;
-      if (parent.role === 'row' || parent.role === 'listitem' || parent.role === 'article') {
-        within = stableId(parent);
-        if (!within) return undefined;
-        break;
-      }
+    const row = enclosingRow(node.ref.id, nodes, parents);
+    if (row) {
+      within = stableId(row);
+      if (!within) return undefined;
     }
   }
   const parent = within && [...nodes.values()].find((candidate) => candidate.testId === within);
@@ -182,6 +178,19 @@ export function resultLocator(node: RedactedNode, check: unknown, nodes: Readonl
   if (node.role && node.name && check !== 'pattern') return { ...scoped, role: node.role, name: node.name };
   if (node.text && check !== 'pattern') return { ...scoped, text: node.text };
   return node.role ? { ...scoped, role: node.role } : undefined;
+}
+
+/** Only the nearest dialog owns the control. Its other buttons cannot supply the message. */
+export function enclosingAlert(id: string, nodes: ReadonlyMap<string, RedactedNode>, message?: string): RedactedNode | undefined {
+  const parents = parentsOf(nodes);
+  for (let key = parents.get(id); key !== undefined; key = parents.get(key)) {
+    const node = nodes.get(key);
+    if (node?.role !== 'alert' && node?.role !== 'alertdialog') continue;
+    if (message === undefined || node.children?.some((child) =>
+      child.role === 'text' && !child.states?.hidden && (child.text ?? child.name) === message)) return node;
+    break;
+  }
+  return undefined;
 }
 
 /** A neutral wrapper with a single button can carry its stable identity. */
@@ -214,13 +223,15 @@ export function recordingIdScope(
   const alone = (scope: TraceTargetDescriptor) =>
     tierMatches({ kind: 'strict', descriptor: { testId, ...scope } }, nodes, scope.within).length === 1;
   const unique = alone({});
+  const record = enclosingRow(node.ref.id, nodes, parents);
   let needsScope = !unique;
   // A lone Delete button still belongs to its row. In contrast, the first
   // leaf of an unnamed layout group can just be a calculator display.
   for (let id = parents.get(node.ref.id); id !== undefined; id = parents.get(id)) {
     const parent = nodes.get(id);
     if (parent === undefined) break;
-    const row = parent.role === 'row' || parent.role === 'listitem' || parent.role === 'article';
+    if (record && parent !== record) continue;
+    const row = parent === record;
     const labelled = parent.role === 'alert' || parent.role === 'alertdialog' || (parent.role === 'group' && (parent.name || parent.text));
     if (unique && !row && !labelled) continue;
     const withinTestId = stableId(parent);
@@ -280,11 +291,14 @@ export function relocateDescriptor(
   const positioned = position !== undefined && position.of === matches.length ? matches[position.index] : undefined;
   const id = matches.length === 1 && alone ? matches[0] : positioned;
   if (id !== undefined) {
-    if (descriptor.buttonLabel !== undefined) {
-      const button = describeTarget(nodes.get(id)!);
-      const label = button?.name ?? button?.text;
+    if (descriptor.alertText !== undefined && !enclosingAlert(id, nodes, descriptor.alertText)) {
+      return { kind: 'failed', failure: 'target-not-found' };
+    }
+    if (descriptor.actionLabel !== undefined) {
+      const control = describeTarget(nodes.get(id)!);
+      const label = control?.name ?? control?.text;
       // Only a counter explicitly marked in YAML may vary. A parenthesized year can name the record.
-      if (!label || (label !== descriptor.buttonLabel && label.replace(/ \(\d+\)$/u, ' ({integer})') !== descriptor.buttonLabel)) {
+      if (!label || (label !== descriptor.actionLabel && label.replace(/ \(\d+\)$/u, ' ({integer})') !== descriptor.actionLabel)) {
         return { kind: 'failed', failure: 'target-not-found' };
       }
     }

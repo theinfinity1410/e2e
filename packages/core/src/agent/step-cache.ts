@@ -25,7 +25,7 @@ import { readRecording } from '../cache/store.ts';
 import type { StepCacheInfo } from '../run/steps.ts';
 import type { JsonValue } from '../types.ts';
 import { parentsOf, type RecordableAction } from './actions.ts';
-import { relocateDescriptor, resultLocator } from '../cache/relocate.ts';
+import { enclosingAlert, relocateDescriptor, resultLocator } from '../cache/relocate.ts';
 import { isPlainObject } from '../internal/options.ts';
 import { ActionHookError, AgentError, isAgentError, isModelUnreachable } from './error.ts';
 import { isRuntimeHardStop, type ReplayedPrefix, type StepVerdict } from './executor.ts';
@@ -447,9 +447,9 @@ export class StepTraceSession {
     const newAlert = (screen: SemanticScreen, targeted?: RedactedNode) => last && unexpectedAlert(
       trace.verify, [...redactNodesAgain(last.nodes, this.redaction).values()], [...screen.nodes.values()], targeted,
     );
-    const observe: ReplayHost['observe'] = async (mode, target) => {
-      const screen = await host.observe(mode);
-      if (host.traceEligible && screen.kind === 'semantic') {
+    const observe: ReplayHost['observe'] = async (mode, target, clock) => {
+      const screen = await host.observe(mode, target, clock);
+      if (clock?.remainingMs() !== 0 && host.traceEligible && screen.kind === 'semantic') {
         if (alreadyShowing(screen)) throw new ReplayGuardError('the outcome already showed before the next action');
         if (newAlert(screen, targetedAlert(screen, target))) throw new ReplayGuardError('unexpected alert before the next action');
         this.beforeAction = screen;
@@ -675,17 +675,13 @@ function destinationMatches(trace: ActionTrace, live: string | undefined, nodes?
 
 /** A recorded tap inside a specific dialog expects that dialog. Other alerts still stop the replay. */
 function targetedAlert(screen: SemanticScreen, target?: TraceTargetDescriptor) {
-  if (!target?.within && !target?.withinTestId) return undefined;
+  if (!target?.within && !target?.withinTestId && !target?.alertText) return undefined;
   const match = relocateDescriptor(target, screen.nodes);
   if (match.kind === 'failed') return undefined;
-  const parents = parentsOf(screen.nodes);
-  for (let id = parents.get(match.id); id !== undefined; id = parents.get(id)) {
-    const node = screen.nodes.get(id);
-    if (node?.role !== 'alert' && node?.role !== 'alertdialog') continue;
-    const scoped = target.withinTestId ? node.testId === target.withinTestId : node.name === target.within;
-    return scoped ? node : undefined;
-  }
-  return undefined;
+  const alert = enclosingAlert(match.id, screen.nodes, target.alertText);
+  if (target.alertText) return alert;
+  const scoped = target.withinTestId ? alert?.testId === target.withinTestId : alert?.name === target.within;
+  return scoped ? alert : undefined;
 }
 
 const OPENING_STOPS: ReadonlySet<string> = new Set(['POLICY_DENIED', 'INVALID_CONFIG']);
