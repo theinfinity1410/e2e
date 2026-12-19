@@ -219,7 +219,7 @@ export class StepTraceSession {
   }
 
   get recording(): boolean {
-    return this.recorder !== undefined && !this.preservesRecording;
+    return this.recorder !== undefined && this.host.traceEligible && !this.preservesRecording;
   }
 
   private get preservesRecording(): boolean {

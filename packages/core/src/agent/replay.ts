@@ -60,7 +60,7 @@ export type ReplayToolResult =
 
 // A screen observed during relocation can disqualify the next action, even on a retry.
 export class ReplayGuardError extends Error {
-  readonly reason: 'end-mismatch' | 'target-not-found';
+  readonly reason: 'end-mismatch' | 'target-not-found' | 'action-failed';
 
   constructor(message: string, reason: ReplayGuardError['reason'] = 'end-mismatch') {
     super(message);
@@ -792,7 +792,7 @@ function lookBeforeAction(previous: RecordedAction | undefined, initial: Semanti
 
 async function checkBeforeDispatch(host: ReplayHost, look: Look): Promise<SemanticScreen> {
   const screen = await pollSettled(host, (current) => current, look);
-  if (!screen) throw new ReplayGuardError('incomplete screen before the next action');
+  if (!screen) throw new ReplayGuardError('incomplete screen before the next action', 'action-failed');
   return screen;
 }
 
@@ -807,7 +807,7 @@ async function pollSettled<T>(
   let screen = look.kind === 'in-hand' ? look.screen : await host.observe(look.settle, target);
   for (let attempt = 0; ; attempt += 1) {
     if (screen.kind === 'pixels') throw new ReplayGuardError('the target needs a semantic screen', 'target-not-found');
-    if (!host.traceEligible) throw new ReplayGuardError('incomplete screen before the next action');
+    if (!host.traceEligible) throw new ReplayGuardError('incomplete screen before the next action', 'action-failed');
     // A delayed navigation can leave the previous screen visible with an identical Pay button.
     const wrongPath = look.onPath !== undefined && screen.path !== look.onPath;
     const answer = wrongPath ? undefined : probe(screen);

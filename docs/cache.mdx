@@ -271,7 +271,7 @@ also says so on the step's line, on every run until the step changes:
 | `target-not-found` | A recorded control didn't appear within 15 seconds. For a tap, hover, or drag at a recorded point, that includes a control that stayed hidden or outside the viewport. | If the UI changed, the next passing run updates the cache. Give unnamed controls labels or put them in named containers. |
 | `target-ambiguous` | Multiple controls matched where the recording expected one (or the count of matching controls changed). | Give repeated controls distinct names or use unique test data. |
 | `gap` | An action can't be replayed safely ([see below](#limits-and-gaps)). | Let the agent handle it live, or pass stable values via `params`. |
-| `action-failed` | The app rejected a replayed action. | Check the app. |
+| `action-failed` | An action failed, or replay couldn't read the full screen before the next action. | Check the trace. In a normal run, the agent can finish the remaining actions. |
 | `action-uncertain` | A replayed action failed and may have taken effect; the agent checks the screen before acting. | Check the app. |
 | `viewport-changed` | A coordinate tap/hover/drag was recorded at a different viewport size. | Keep the viewport size consistent. |
 | `end-mismatch` | The result was already present, an unexpected alert appeared, or the final checks failed. The agent can only inspect the outcome during this handoff. | Check for leftover data, flaky banners, or a real regression. |

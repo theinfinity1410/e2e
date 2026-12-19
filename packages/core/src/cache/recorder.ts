@@ -16,7 +16,7 @@
  * state. A poisoned trace still documents what happened; it never replays.
  */
 
-import { canVerify, resemblesCredential, type ReplayCheck } from './checks.ts';
+import { canVerify, readChecks, resemblesCredential, type ReplayCheck } from './checks.ts';
 import { describeAction, type DescribedAction, type PlacedPoint, type RecordableAction } from '../agent/actions.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
@@ -154,9 +154,9 @@ export class TraceRecorder {
     const endPath = this.endsAtGap ? undefined : this.anchorPath(conclusion.endPath);
     // A prefix never reaches the final screen. Its checks could quote the omitted runtime value.
     const prefix = this.truncated || this.endsAtGap;
-    const verify = prefix ? [] : conclusion.verify;
+    const verify = prefix ? [] : readChecks(conclusion.verify);
     if (!verify || !this.canVerify(verify)) return undefined;
-    if (verify.some((check) => Object.values(check).some((value) => this.redact(value) !== value || resemblesCredential(value)))) return undefined;
+    if (verify.some((check) => Object.values(check).some((value) => this.redact(value) !== value))) return undefined;
     return {
       actions: [...this.actions],
       executor: {

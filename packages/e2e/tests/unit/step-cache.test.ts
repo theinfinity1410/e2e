@@ -203,7 +203,7 @@ describe('StepTraceSession', () => {
     expect(cache.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
   });
 
-  it('never stages a passing step after missing semantics, and hands off mid-replay if an action loses semantics', async () => {
+  it('never saves incomplete observations and lets the agent finish after a truncated intermediate screen', async () => {
     const missCache = fakeContext(async () => ({ status: 'miss' }));
     let liveEligible = true;
     const liveSession = makeSession(missCache, { ...makeHost(['/start', '/end']), get traceEligible() { return liveEligible; } });
@@ -219,14 +219,21 @@ describe('StepTraceSession', () => {
     ] });
     let replayEligible = true;
     const visited: string[] = [];
+    const host = makeHost(['/start', '/first']);
     const replaySession = makeSession(replayCache, {
-      ...makeHost(['/start']),
+      ...host,
       get traceEligible() { return replayEligible; },
-      actions: { navigate: async (url: string) => { visited.push(url); replayEligible = false; } } as unknown as ExecutorActions,
+      observe: async (mode) => {
+        if (visited.length) replayEligible = false;
+        return host.observe(mode);
+      },
+      actions: { navigate: async (url: string) => { visited.push(url); } } as unknown as ExecutorActions,
     });
     expect(await replaySession.begin()).toBeUndefined();
     expect(visited).toEqual(['/first']);
     expect(replaySession.replayedPrefix?.replayedActions).toEqual(['opened first']);
+    expect(replaySession.verifyOnly).toBe(false);
+    expect(replaySession.recording).toBe(false);
     await replaySession.conclude('passed', 'finished from pixels', undefined, [savedCheck]);
     expect(replayCache.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
   });

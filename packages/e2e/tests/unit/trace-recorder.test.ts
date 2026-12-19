@@ -40,6 +40,15 @@ const conclusion = {
 };
 
 describe('TraceRecorder', () => {
+  it('keeps numbered locator IDs but refuses credentials in results and known secrets in IDs', () => {
+    const recorder = makeRecorder({ secrets: new Map([['token', 'secret-locator']]) });
+    recorder.record({ name: 'tap', node: upgradeButton });
+    const result = { testId: 'step1Item2Status', within: 'order1Section2', check: 'exact', expected: 'Saved' } as const;
+    expect(recorder.finalize({ ...conclusion, verify: [result] })?.verify).toEqual([result]);
+    expect(recorder.finalize({ ...conclusion, verify: [{ ...result, expected: 'Xk7q-R2p_Lm9Tz4w' }] })).toBeUndefined();
+    expect(recorder.finalize({ ...conclusion, verify: [{ ...result, testId: 'secret-locator' }] })).toBeUndefined();
+  });
+
   it('omits oversized or blank recordedBy identities', () => {
     for (const recordedBy of [
       { provider: 'x'.repeat(301), model: 'A' },
