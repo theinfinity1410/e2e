@@ -206,8 +206,9 @@ describe('e2e cache clear', () => {
     writeFileSync(path.join(directory, recordingName('step', 'c'.repeat(64))), 'torn', 'utf8');
     writeFileSync(path.join(directory, `${'c'.repeat(64)}.json`), '{}', 'utf8');
     writeFileSync(path.join(directory, `${recordingName('step', 'd'.repeat(64))}.0123456789abcdef.tmp`), '', 'utf8');
+    writeFileSync(path.join(directory, `.${recordingName('step', 'd'.repeat(64))}.0123456789abcdef.previous`), '', 'utf8');
     await invoke('cache', 'clear');
-    expect(written(stdoutSpy)).toContain('cleared 4 file(s), 1 of them edited by hand,');
+    expect(written(stdoutSpy)).toContain('cleared 5 file(s), 1 of them edited by hand,');
     expect(readdirSync(root).toSorted()).toEqual(['e2e.config.ts', 'package.json']);
   });
 

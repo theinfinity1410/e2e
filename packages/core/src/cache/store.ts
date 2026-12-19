@@ -107,7 +107,10 @@ export function storeFileKind(name: string): 'recording' | 'legacy' | 'temporary
   if (RECORDING_FILE.test(name)) return 'recording';
   if (LEGACY_FILE.test(name)) return 'legacy';
   if (TEMPORARY_FILE.test(name)) return 'temporary';
-  if (name.startsWith('.') && name.endsWith(PREVIOUS_SUFFIX) && RECORDING_FILE.test(name.slice(1, -PREVIOUS_SUFFIX.length))) return 'temporary';
+  if (name.startsWith('.') && name.endsWith(PREVIOUS_SUFFIX)) {
+    const original = name.slice(1, -PREVIOUS_SUFFIX.length).replace(/\.[a-f0-9]{16}$/u, '');
+    if (RECORDING_FILE.test(original)) return 'temporary';
+  }
   return undefined;
 }
 
@@ -202,11 +205,10 @@ export class FileCacheStore implements CacheStore {
   private async replace(name: string, keyHash: string, pending?: string): Promise<boolean> {
     if (!(await this.replaceable(name, keyHash))) return false;
     const file = join(this.directory, name);
-    const previous = `.${name}${PREVIOUS_SUFFIX}`;
-    const recovery = join(this.directory, previous);
-    // Keep the displaced inode through the next update. An editor may still have it open for writing.
-    if (await this.replaceable(previous, keyHash)) await unlink(recovery);
-    const conflict = `${name}.${randomBytes(8).toString('hex')}.bak`;
+    // An editor can save to this inode even after several later replacements.
+    const version = `${name}.${randomBytes(8).toString('hex')}`;
+    const recovery = join(this.directory, `.${version}${PREVIOUS_SUFFIX}`);
+    const conflict = `${version}.bak`;
     const backup = pending ? `.${name}${REPLACING_SUFFIX}` : conflict;
     const claimed = join(this.directory, backup);
     try {

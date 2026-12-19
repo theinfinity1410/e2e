@@ -294,7 +294,7 @@ export function recordingTarget(
 ): TraceTargetDescriptor | undefined {
   if (scope === undefined || scope === 'ambiguous' || !target || target.testId?.includes('<secret:')) return target;
   const { role, testId, inputPurpose, within } = target;
-  const actionLabel = role === 'button' || role === 'link' ? target.name ?? target.text : undefined;
+  const actionLabel = target.name ?? target.text;
   return {
     ...(actionLabel === undefined ? {} : { actionLabel }),
     ...(role === undefined ? {} : { role }),

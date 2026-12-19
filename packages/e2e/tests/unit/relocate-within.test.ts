@@ -71,12 +71,13 @@ describe('container keys', () => {
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
   });
 
-  it('vetoes an ID moved to another link before dispatch', () => {
-    const link = redacted({ ref: { id: 'l', revision: 'r' }, testId: 'open', role: 'link', name: 'Open Budget' });
-    const nodes = new Map([['l', link]]);
-    const idScope = recordingIdScope(link, undefined, nodes, parentsOf(nodes))!;
-    const key = describeAction({ name: 'tap', node: link, idScope }, { redact: identity, redactCut: identity }).target!;
-    nodes.set('l', redacted({ ...link, name: 'Open Forecast' }));
+  it.each(['link', 'checkbox', 'menuitem', 'other'])('vetoes a reused ID when the label changes (role %s)', (role) => {
+    const control = redacted({ ref: { id: 'l', revision: 'r' }, testId: 'open', role, name: 'Open Budget' });
+    const nodes = new Map([['l', control]]);
+    const idScope = recordingIdScope(control, undefined, nodes, parentsOf(nodes))!;
+    const key = describeAction({ name: 'tap', node: control, idScope }, { redact: identity, redactCut: identity }).target!;
+    expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'l' });
+    nodes.set('l', redacted({ ...control, name: 'Open Forecast' }));
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
   });
 

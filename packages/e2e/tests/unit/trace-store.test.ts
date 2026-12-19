@@ -169,15 +169,16 @@ steps:
     }
   });
 
-  it('retains an in-place save through a handle opened before replacement', async () => {
+  it('retains an in-place save through a handle held across two replacements', async () => {
     const { directory, store } = await makeStore();
     await store.write(KEY, payload);
-    const previous = path.join(directory, `.${FILE}.previous`);
     await using editor = await fs.open(path.join(directory, FILE), 'a');
     expect(await store.write(KEY, { ...payload, summary: 'updated' })).toBeDefined();
+    const previous = (await readdir(directory)).find((name) => name.endsWith('.previous'))!;
+    expect(await store.write(KEY, { ...payload, summary: 'updated again' })).toBeDefined();
     await editor.appendFile('# manual change\n');
-    expect(await readFile(previous, 'utf8')).toContain('# manual change');
-    expect(await store.read(KEY)).toMatchObject({ status: 'hit', entry: { payload: { summary: 'updated' } } });
+    expect(await readFile(path.join(directory, previous), 'utf8')).toContain('# manual change');
+    expect(await store.read(KEY)).toMatchObject({ status: 'hit', entry: { payload: { summary: 'updated again' } } });
   });
 
   it('rejects an edited target or route whose misspelling would remove a replay constraint', async () => {

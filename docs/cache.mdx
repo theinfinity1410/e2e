@@ -416,9 +416,9 @@ Under `--strict-cache`, a stale `agent.act()` recording fails the step.
 Delete the file, or run `e2e cache clear`, to record it again.
 
 If you save through an open editor while e2e replaces or evicts a recording,
-check the hidden `.<filename>.previous` file for your edit. e2e keeps one
-previous version per file and leaves extra conflicting saves in `.bak` files.
-Recover edits before running `e2e cache clear`, which removes previous versions.
+look for your edit in the hidden `.<filename>.<version>.previous` files.
+These copies accumulate until you run `e2e cache clear`. Recover any edits
+first. Conflicting saves in `.bak` files survive a clear.
 
 Use a filesystem that supports hard links for writable caches. If a writer
 stops during replacement, replay can still read `.<filename>.replacing` when
@@ -431,8 +431,8 @@ scope its button by setting `alertText` on the target. The dialog must contain
 that exact message in a visible text node before replay can tap the button.
 
 When recording an action, e2e prefers a stable, unique test ID. Replay
-also checks the exact `actionLabel` for links and buttons, including buttons
-found through wrappers. If the ID moves from `Pay` to `Refund`, replay stops.
+also checks the control's exact `actionLabel` when it has an accessible
+name or visible text. If the ID moves from `Pay` to `Refund`, replay stops.
 To allow a trailing count to change from `Checkout (3)` to `Checkout (5)`,
 edit the target to use `actionLabel: Checkout ({integer})`.
 If an unlabelled wrapper carries the ID and its only child is a button,

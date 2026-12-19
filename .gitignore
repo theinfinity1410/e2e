@@ -20,6 +20,7 @@ dist/
 **/.e2e/artifacts/
 **/.e2e/traces/
 **/.e2e/cache/.*.replay.yaml.previous
+**/.e2e/cache/.*.replay.yaml.*.previous
 **/.e2e/cache/.*.replay.yaml.replacing
 **/.e2e/cache/.*.lock
 # No .e2e/cache/ rule: the benchmarks commit theirs (AGENTS.md, "Committed recordings").

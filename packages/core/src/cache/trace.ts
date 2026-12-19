@@ -99,7 +99,7 @@ export interface TraceTargetDescriptor {
   readonly placeholder?: string;
   readonly selector?: string;
   readonly inputPurpose?: string;
-  /** A veto on a button or link found by ID, never a fallback locator. */
+  /** A veto on a control found by ID, never a fallback locator. */
   readonly actionLabel?: string;
   /** Require the app's exact message in a system dialog whose title varies across OS releases. */
   readonly alertText?: string;
