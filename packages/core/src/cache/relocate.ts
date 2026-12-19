@@ -81,7 +81,7 @@ export interface DescriptorTier {
 export function descriptorTiers(descriptor: TraceTargetDescriptor): readonly DescriptorTier[] {
   if (!isRelocatableDescriptor(descriptor)) return [];
   const strict: DescriptorTier = { kind: 'strict', descriptor };
-  if (descriptor.testId === undefined) return [strict];
+  if (descriptor.testId === undefined || (isIdTarget(descriptor) && testIdShape(descriptor.testId) === undefined)) return [strict];
   const semantic = withoutTestId(descriptor);
   if (isRelocatableDescriptor(semantic) && !isAnonymous(semantic)) return [strict, { kind: 'semantic', descriptor: semantic }];
   const shape = testIdShape(descriptor.testId);
@@ -258,7 +258,7 @@ function isWrappedButton(target: TraceTargetDescriptor): boolean {
 
 /** A recorded ID stands alone. Neither a matching label nor a pixel can settle a duplicate. */
 export function isIdTarget(target: TraceTargetDescriptor): boolean {
-  return isWrappedButton(target) || (target.testId !== undefined && target.position === undefined && isAnonymous(withoutTestId(target)));
+  return isWrappedButton(target) || (target.testId !== undefined && target.position === undefined && target.name === undefined && target.text === undefined);
 }
 
 /**
@@ -294,13 +294,14 @@ export function relocateDescriptor(
     if (descriptor.alertText !== undefined && !enclosingAlert(id, nodes, descriptor.alertText)) {
       return { kind: 'failed', failure: 'target-not-found' };
     }
-    if (descriptor.actionLabel !== undefined) {
+    if (descriptor.actionLabel !== undefined || descriptor.actionLabelPattern !== undefined) {
       const control = describeTarget(nodes.get(id)!);
       const label = control?.name ?? control?.text;
       // Only a counter explicitly marked in YAML may vary. A parenthesized year can name the record.
-      if (!label || (label !== descriptor.actionLabel && label.replace(/ \(\d+\)$/u, ' ({integer})') !== descriptor.actionLabel)) {
-        return { kind: 'failed', failure: 'target-not-found' };
-      }
+      const pattern = descriptor.actionLabelPattern;
+      const matchesLabel = pattern === undefined ? label === descriptor.actionLabel
+        : label !== pattern && label?.replace(/ \(\d+\)$/u, ' ({integer})') === pattern;
+      if (!matchesLabel) return { kind: 'failed', failure: 'target-not-found' };
     }
     return { kind: 'found', id };
   }

@@ -107,6 +107,7 @@ export function storeFileKind(name: string): 'recording' | 'legacy' | 'temporary
   if (RECORDING_FILE.test(name)) return 'recording';
   if (LEGACY_FILE.test(name)) return 'legacy';
   if (TEMPORARY_FILE.test(name)) return 'temporary';
+  if (name.startsWith('.') && name.endsWith(REPLACING_SUFFIX) && RECORDING_FILE.test(name.slice(1, -REPLACING_SUFFIX.length))) return 'temporary';
   if (name.startsWith('.') && name.endsWith(PREVIOUS_SUFFIX)) {
     const original = name.slice(1, -PREVIOUS_SUFFIX.length).replace(/\.[a-f0-9]{16}$/u, '');
     if (RECORDING_FILE.test(original)) return 'temporary';

@@ -29,6 +29,20 @@ describe('replay checks', () => {
     ]) expect(readChecks([saved, clause])).toBeUndefined();
   });
 
+  it('checks every sibling button when the status changes and has no test ID', () => {
+    const row = (text: string, name: string) => {
+      const status = node('status', { text });
+      const buttons = [node('archive', { role: 'button', name: 'Archive' }), node('title', { role: 'button', name })];
+      return [node('row', { role: 'row', testId: 'item', children: [status, ...buttons] }), status, ...buttons] as const;
+    };
+    const paid = row('Paid', 'Budget');
+    const nodes = new Map(paid.map((item) => [item.ref.id, item]));
+    const locator = resultLocator(paid[1], 'exact', nodes, parentsOf(nodes));
+    const checks = [{ ...locator, check: 'exact', expected: 'Paid' }] as const;
+    expect(checkFailure(checks, row('Pending', 'Budget'), paid)).toBeUndefined();
+    expect(checkFailure(checks, row('Pending', 'Forecast'), paid)).toBe('ambiguous-baseline');
+  });
+
   it('keeps a picked result on the intended invoice when rows reorder or disappear', () => {
     const invoice = (id: string, text: string, title = id) => {
       const status = node(id + '-status', { testId: 'result', text });

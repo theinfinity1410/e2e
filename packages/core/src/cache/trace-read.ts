@@ -350,6 +350,8 @@ function readDescriptor(document: unknown): TraceTargetDescriptor | undefined {
     if (value !== '') descriptor[field] = value;
   }
   if (Object.keys(descriptor).length === 0) return undefined;
+  const pattern = raw['actionLabelPattern'];
+  if (pattern !== undefined && (raw['actionLabel'] !== undefined || typeof pattern !== 'string' || !pattern.endsWith(' ({integer})'))) return undefined;
   if (raw['position'] !== undefined) {
     const position = readPosition(raw['position']);
     if (position === undefined) return undefined;

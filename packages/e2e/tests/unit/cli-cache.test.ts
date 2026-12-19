@@ -1,6 +1,6 @@
 /** `e2e cache ls`, `clear`, and `stats` over a real store directory. */
 
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -188,13 +188,18 @@ describe('e2e cache stats', () => {
 });
 
 describe('e2e cache clear', () => {
-  it('deletes the entries and the directory', async () => {
+  it('clears interrupted replacements whether or not a newer recording was published', async () => {
     await seed([
       { keyHash: 'a'.repeat(64), trace: trace(undefined, 1) },
       { keyHash: 'b'.repeat(64), trace: trace(undefined, 1) },
     ]);
+    const directory = path.join(root, CACHE_DIR);
+    const a = recordingName('step', 'a'.repeat(64));
+    const b = recordingName('step', 'b'.repeat(64));
+    renameSync(path.join(directory, a), path.join(directory, `.${a}.replacing`));
+    copyFileSync(path.join(directory, b), path.join(directory, `.${b}.replacing`));
     await invoke('cache', 'clear');
-    expect(written(stdoutSpy)).toContain('cleared 2 file(s)');
+    expect(written(stdoutSpy)).toContain('cleared 3 file(s)');
     expect(readdirSync(root).toSorted()).toEqual(['e2e.config.ts', 'package.json']);
     expect(process.exitCode).toBe(0);
   });
@@ -216,9 +221,12 @@ describe('e2e cache clear', () => {
     const directory = path.join(root, CACHE_DIR);
     mkdirSync(directory, { recursive: true });
     writeFileSync(path.join(directory, 'notes.md'), 'keep me', 'utf8');
+    const lock = '.0123456789abcdef.lock';
+    writeFileSync(path.join(directory, lock), '', 'utf8');
     await invoke('cache', 'clear');
     expect(written(stderrSpy)).toContain('notes.md');
-    expect(readdirSync(directory)).toEqual(['notes.md']);
+    expect(written(stderrSpy)).toContain(`Cache writer lock ${lock}`);
+    expect(readdirSync(directory).toSorted()).toEqual([lock, 'notes.md']);
   });
 
   it('has nothing to clear when the store was never written', async () => {

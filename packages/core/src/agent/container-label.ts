@@ -24,7 +24,7 @@ export function enclosingRow(id: string, nodes: ReadonlyMap<string, RedactedNode
 }
 
 /** In a button-only row the title can be any sibling, including one after a shared action. */
-export function rowButtons(row: RedactedNode, except?: string): string | undefined {
+export function rowButtonLabels(row: RedactedNode, except?: string): string[] {
   const labels: string[] = [];
   const visit = (node: RedactedNode) => {
     if (node.ref.id === except) return;
@@ -36,6 +36,12 @@ export function rowButtons(row: RedactedNode, except?: string): string | undefin
     }
   };
   visit(row);
+  return labels;
+}
+
+/** Keep sibling labels separate even when they contain punctuation. */
+export function rowButtons(row: RedactedNode, except?: string): string | undefined {
+  const labels = rowButtonLabels(row, except);
   return labels.length > 1 ? JSON.stringify(labels) : labels[0];
 }
 

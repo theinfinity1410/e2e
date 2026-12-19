@@ -59,7 +59,8 @@ describe('container keys', () => {
     nodes.set('b', renamed);
     nodes.set('w', redacted({ ...wrapper, children: [renamed] }));
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
-    const counter = { ...key, actionLabel: 'Checkout ({integer})' };
+    expect(relocateDescriptor({ ...key, actionLabel: 'Checkout ({integer})' }, nodes)).toMatchObject({ kind: 'failed' });
+    const counter = { role: 'button', withinTestId: 'checkout', actionLabelPattern: 'Checkout ({integer})' };
     expect(relocateDescriptor(counter, nodes)).toEqual({ kind: 'found', id: 'b' });
     expect(relocateDescriptor({ ...counter, within: 'Other cart' }, nodes)).toMatchObject({ kind: 'failed' });
     nodes.set('b', redacted({ ...button, name: 'Refund' }));
@@ -83,13 +84,14 @@ describe('container keys', () => {
 
   it.each(['row', 'group'])('checks the title of a recycled %s even with unique IDs', (role) => {
     const confirm = redacted({ ref: { id: 'b', revision: 'r' }, role: 'button', name: 'Archive', testId: 'archive' });
-    const page = (name: string) => {
+    const page = (name: string, group = 'Actions') => {
       const title = redacted({ ref: { id: 't', revision: 'r' }, role: 'button', name });
-      const menu = redacted({ ref: { id: 'm', revision: 'r' }, role: 'group', name: 'Actions', testId: 'menu', children: [confirm] });
+      const menu = redacted({ ref: { id: 'm', revision: 'r' }, role: 'group', name: group, testId: 'menu', children: [confirm] });
+      const status = redacted({ ref: { id: 'a', revision: 'r' }, role: 'text', text: 'Active' });
       const shared = redacted({ ref: { id: 's', revision: 'r' }, role: 'button', name: 'Delete' });
       const scope = redacted({ ref: { id: 'r', revision: 'r' }, testId: 'item', role,
-        ...(role === 'group' ? { name } : {}), children: [shared, title, role === 'row' ? menu : confirm] });
-      return new Map([scope, confirm, title, shared, ...(role === 'row' ? [menu] : [])].map((node) => [node.ref.id, node]));
+        ...(role === 'group' ? { name } : {}), children: [status, shared, title, role === 'row' ? menu : confirm] });
+      return new Map([scope, confirm, title, status, shared, ...(role === 'row' ? [menu] : [])].map((node) => [node.ref.id, node]));
     };
     const nodes = page('Budget');
     const parents = parentsOf(nodes);
@@ -98,6 +100,7 @@ describe('container keys', () => {
     const key = describeAction({ name: 'tap', node: confirm, within, idScope }, { redact: identity, redactCut: identity }).target!;
     expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
     expect(relocateDescriptor(key, page('Forecast'))).toMatchObject({ kind: 'failed' });
+    if (role === 'row') expect(relocateDescriptor(key, page('Budget', 'Actions for Forecast'))).toMatchObject({ kind: 'failed' });
   });
 
   it('requires the button label even at an explicitly recorded position', () => {

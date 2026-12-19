@@ -1,7 +1,7 @@
 import type { JsonValue } from '../types.ts';
 import { isLiteral } from '../agent/derived.ts';
 import type { RecordedAction } from './trace.ts';
-import { resultScopeLabel } from '../agent/container-label.ts';
+import { resultScopeLabel, rowButtons } from '../agent/container-label.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { shownText } from '../engine/resolve.ts';
 import { isPlainObject } from '../internal/options.ts';
@@ -104,7 +104,9 @@ function candidates(check: ReplayCheck, nodes: readonly RedactedNode[]): Redacte
   const label = check.withinLabel;
   if (label !== undefined && (!parent || resultScopeLabel(parent, matches[0]?.ref.id) !== label)) {
     // Before success the old status may precede the title and have no matching locator to exclude.
-    if (matches.length || exhaustive || !scope.some((node) =>
+    if (!parent || matches.length || exhaustive) return undefined;
+    const buttons = rowButtons(parent);
+    if ((!buttons || normalizeText(buttons) !== normalizeText(label)) && !scope.some((node) =>
       !node.states?.hidden && normalizeText(node.text ?? node.name ?? '') === normalizeText(label))) return undefined;
   }
   return matches;

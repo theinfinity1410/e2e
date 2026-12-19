@@ -11,7 +11,7 @@
  * enumerate it, so it says so instead of listing an empty directory.
  */
 
-import { readdir, rm, rmdir } from 'node:fs/promises';
+import { readdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import picocolors from 'picocolors';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
@@ -48,6 +48,8 @@ interface CacheContents {
   readonly legacy: readonly string[];
   /** Files in the directory that are not cache-shaped; never touched. */
   readonly foreign: readonly string[];
+  /** Physical names include both sides of an interrupted replacement. */
+  readonly removable: readonly string[];
 }
 
 /**
@@ -109,20 +111,29 @@ async function readContents(directory: string): Promise<CacheContents> {
   const unreadable: { name: string; bytes: number }[] = [];
   const legacy: string[] = [];
   const foreign: string[] = [];
+  const removable: string[] = [];
 
   let names: string[];
   try {
     names = await readdir(directory);
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { directory, entries, unreadable, legacy, foreign };
+      return { directory, entries, unreadable, legacy, foreign, removable };
     }
     throw cause;
   }
   for (const name of names.toSorted()) {
     const kind = storeFileKind(name);
-    if (kind === undefined) foreign.push(name);
-    else if (kind === 'legacy') legacy.push(name);
+    if (kind === undefined) {
+      if (/^\.[a-f0-9]{16}\.lock$/u.test(name)) {
+        process.stderr.write(`Cache writer lock ${name} in ${directory} blocks writes for this key. Remove it only after all writers exit.\n`);
+      } else {
+        foreign.push(name);
+      }
+      continue;
+    }
+    removable.push(name);
+    if (kind === 'legacy') legacy.push(name);
   }
 
   for (const { name, read } of await store.recordings()) {
@@ -142,7 +153,7 @@ async function readContents(directory: string): Promise<CacheContents> {
       targetId: trace.recordedFor?.targetId,
     });
   }
-  return { directory, entries, unreadable, legacy, foreign };
+  return { directory, entries, unreadable, legacy, foreign, removable };
 }
 
 /**
@@ -212,16 +223,15 @@ function stats(contents: CacheContents): number {
  * project's files with it.
  */
 async function clear(contents: CacheContents): Promise<number> {
-  const removable = [
-    ...contents.entries.map((entry) => entry.name),
-    ...contents.unreadable.map((file) => file.name),
-    ...contents.legacy,
-  ];
-  for (const name of removable) {
-    await rm(path.join(contents.directory, name), { force: true });
+  let removed = 0;
+  for (const name of contents.removable) {
+    try {
+      await unlink(path.join(contents.directory, name));
+      removed += 1;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+    }
   }
-  const temporaries = await removeTemporaries(contents.directory);
-  const removed = removable.length + temporaries;
   if (contents.foreign.length === 0) await rmdir(contents.directory).catch(() => undefined);
   const edited = contents.entries.filter((entry) => entry.edited).length;
   process.stdout.write(
@@ -233,23 +243,7 @@ async function clear(contents: CacheContents): Promise<number> {
   return 0;
 }
 
-async function removeTemporaries(directory: string): Promise<number> {
-  const { storeFileKind } = await import('@e2e-dev/core/lib/cache/store');
-  let names: string[];
-  try {
-    names = await readdir(directory);
-  } catch {
-    return 0;
-  }
-  let removed = 0;
-  for (const name of names) {
-    if (storeFileKind(name) !== 'temporary') continue;
-    await rm(path.join(directory, name), { force: true });
-    removed += 1;
-  }
-  return removed;
-}
-
+/** Names what was left alone, so a surprising count has an explanation. */
 function warnAboutSkipped(contents: CacheContents): void {
   if (contents.unreadable.length > 0) {
     process.stderr.write(
