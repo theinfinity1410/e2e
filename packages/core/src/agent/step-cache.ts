@@ -219,7 +219,11 @@ export class StepTraceSession {
   }
 
   get recording(): boolean {
-    return this.recorder !== undefined;
+    return this.recorder !== undefined && !this.preservesRecording;
+  }
+
+  private get preservesRecording(): boolean {
+    return this.edited || (this.info?.reason === 'end-mismatch' && !this.actionsCompleted);
   }
 
   /** Refuse the verdict while the agent can still correct a mistaken observation. */
@@ -348,7 +352,7 @@ export class StepTraceSession {
   async conclude(outcome: StepOutcome, verdictSummary: string | undefined, recordedBy?: RecordedModel, verify?: readonly ReplayCheck[]): Promise<void> {
     const recorder = this.recorder;
     if (recorder === undefined) return;
-    if (this.edited || (this.info?.reason === 'end-mismatch' && !this.actionsCompleted)) {
+    if (this.preservesRecording) {
       this.cache.staged.push({ kind: 'decided', outcome: 'kept', keyHash: this.keyHash, step: this.options.step });
       return;
     }

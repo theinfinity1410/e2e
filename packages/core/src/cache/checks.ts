@@ -41,7 +41,7 @@ export function matchesPattern(expected: string, text: string): boolean {
 export function resemblesCredential(text: string): boolean {
   return text.split(/\s+/u).some((word) =>
     word.length >= 12 && /[0-9]/u.test(word) && /[a-z]/iu.test(word)
-    && (/[!#$%&*+?]/u.test(word) || (/[A-Z]/u.test(word) && /[a-z]/u.test(word) && /^[\w-]+$/u.test(word))),
+    && (/[!#$%&*+?]/u.test(word) || (/\d\D+\d/u.test(word) && /[A-Z]/u.test(word) && /[a-z]/u.test(word) && /^[\w-]+$/u.test(word))),
   );
 }
 
@@ -50,7 +50,8 @@ function isCheck(value: unknown): value is ReplayCheck {
   if (!isPlainObject(value)) return false;
   for (const [key, field] of Object.entries(value)) {
     if (!fields.has(key) || typeof field !== 'string' || field.length > 240 || !field.trim()) return false;
-    if (field.includes('<secret:') || resemblesCredential(field)) return false;
+    if (field.includes('<secret:')) return false;
+    if (key !== 'testId' && key !== 'within' && resemblesCredential(field)) return false;
     for (const char of field) {
       if (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) return false;
     }

@@ -6,7 +6,7 @@
  * (`checkout-pays-by-card.3f2a9c1d0b7e4a51.replay.yaml`); the full digest is
  * inside the file and must match. Reads fail closed: an oversized,
  * unparseable, or mismatched file is a miss, never a repair. Writes go
- * through a temporary file and an atomic rename, so a crashed or concurrent
+ * through a temporary file and an exclusive link, so a crashed or concurrent
  * writer cannot leave a torn entry behind.
  *
  * A recording a person edited (`recording-yaml.ts`) belongs to them: it
@@ -14,18 +14,14 @@
  * neither does it replace a file it cannot read. Only an explicit
  * `e2e cache clear` removes those.
  *
- * There is no locking. Two writers only ever collide on a key when the same
- * step runs concurrently on the same path, and then they are writing the same
- * flow, so last-write-wins is the correct outcome rather than a hazard.
- *
  * The interface exists so a remote store — the cloud's shared cache — can
  * replace the filesystem without the harness noticing.
  */
 
-import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { writeFileAtomic } from '../internal/atomic-write.ts';
 import { errorMessage } from '../internal/errors.ts';
 import { parseRecording, RECORDING_NAME_HASH_CHARS, RECORDING_SUFFIX, recordingSlug, serializeRecording } from './recording-yaml.ts';
 import { buildTraceEntry, TRACE_SCHEMA_VERSION, type ActionTrace, type TraceEntry } from './trace.ts';
@@ -41,7 +37,7 @@ const RECORDING_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-f0-9]{16})\.replay\.yaml$
 /** Files earlier releases wrote, which no longer replay: a JSON entry per key digest and its writer's leftovers. */
 const LEGACY_FILE = /^[a-f0-9]{64}\.json(?:\.[a-f0-9]{16}\.tmp)?$/u;
 
-/** A crashed writer's leftover from `writeFileAtomic`. */
+/** A crashed writer's unpublished recording. Backups may contain edits and are never cleared. */
 const TEMPORARY_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-f0-9]{16}\.replay\.yaml\.[a-f0-9]{16}\.tmp$/u;
 
 export type CacheReadResult =
@@ -111,6 +107,17 @@ export function storeFileKind(name: string): 'recording' | 'legacy' | 'temporary
   return undefined;
 }
 
+/** Publish a complete file only if nobody has saved a new version at its destination. */
+async function publish(source: string, destination: string): Promise<boolean> {
+  try {
+    await link(source, destination);
+    return true;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw cause;
+  }
+}
+
 export class FileCacheStore implements CacheStore {
   readonly writable: boolean;
 
@@ -141,7 +148,6 @@ export class FileCacheStore implements CacheStore {
 
     const existing = await this.namesFor(keyHash);
     if (existing.length > 1) return undefined;
-    if (existing[0] !== undefined && !(await this.replaceable(existing[0], keyHash))) return undefined;
     // An existing file keeps its name, even one a person renamed.
     const name = existing[0] ?? `${recordingSlug(payload.recordedFor)}.${keyHash.slice(0, RECORDING_NAME_HASH_CHARS)}${RECORDING_SUFFIX}`;
 
@@ -151,8 +157,15 @@ export class FileCacheStore implements CacheStore {
     if (bytes > this.maxBytes) return undefined;
 
     await mkdir(this.directory, { recursive: true });
-    await writeFileAtomic(join(this.directory, name), serialized, { mode: 0o600 });
-    return { bytes };
+    const file = join(this.directory, name);
+    const pending = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      await writeFile(pending, serialized, { mode: 0o600, flag: 'wx' });
+      const published = existing[0] === undefined ? await publish(pending, file) : await this.replace(name, keyHash, pending);
+      return published ? { bytes } : undefined;
+    } finally {
+      await unlink(pending).catch(() => undefined);
+    }
   }
 
   /** Rejects rather than delete a recording a person edited or that cannot be read. */
@@ -161,13 +174,33 @@ export class FileCacheStore implements CacheStore {
     const names = await this.namesFor(keyHash);
     if (names.length > 1) throw new Error(`${names.length} recordings share key ${keyHash}; none was evicted`);
     if (names[0] === undefined) return;
-    if (!(await this.replaceable(names[0], keyHash))) {
+    if (!(await this.replace(names[0], keyHash))) {
       throw new Error(`${names[0]} was edited or cannot be read, so it is kept`);
     }
+  }
+
+  /** Check the file actually moved aside, since an editor can save after the initial read. */
+  private async replace(name: string, keyHash: string, pending?: string): Promise<boolean> {
+    if (!(await this.replaceable(name, keyHash))) return false;
+    const file = join(this.directory, name);
+    const backup = `${name}.${randomBytes(8).toString('hex')}.bak`;
+    const claimed = join(this.directory, backup);
     try {
-      await unlink(join(this.directory, names[0]));
+      await rename(file, claimed);
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return pending === undefined;
+      throw cause;
+    }
+
+    let restore = true;
+    try {
+      if (!(await this.replaceable(backup, keyHash))) return false;
+      const published = pending === undefined || await publish(pending, file);
+      restore = false;
+      return published;
+    } finally {
+      // Two editor saves can race the same operation. Keep both versions in that case.
+      if (!restore || await publish(claimed, file)) await unlink(claimed);
     }
   }
 
@@ -231,8 +264,7 @@ export class FileCacheStore implements CacheStore {
    */
   private async replaceable(name: string, keyHash: string): Promise<boolean> {
     const loaded = await this.load(name);
-    if (loaded === undefined) return true;
-    if ('reason' in loaded) return false;
+    if (!loaded || 'reason' in loaded) return false;
     const parsed = parseRecording(loaded.text);
     return parsed !== undefined && !parsed.edited && parsed.keyHash === keyHash;
   }

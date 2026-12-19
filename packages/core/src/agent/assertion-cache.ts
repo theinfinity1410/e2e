@@ -28,12 +28,12 @@ export async function judgeAssertion(
   runtime: AgentContext,
   agent: AgentSelection,
   screen: AgentObservation,
-  request: { instruction: string; params: Readonly<Record<string, JsonValue>> | undefined; vision: VisionMode },
+  request: { instruction: string; params: Readonly<Record<string, JsonValue>> | undefined; vision: VisionMode; hasUniqueParams: boolean },
   judge: (record: boolean) => Promise<JudgmentResponse>,
 ): Promise<JudgmentResponse> {
   const cache = runtime.cache;
   const { instruction, params, vision } = request;
-  if (!cache || vision || screen.kind !== 'semantic') return judge(false);
+  if (!cache || vision || request.hasUniqueParams || screen.kind !== 'semantic') return judge(false);
   if (screen.truncated || screen.pixels) return judge(false);
   const { name, agentContext } = agent;
   const claim = cache.claimKey('assert', instruction, params, { name, context: agentContext });

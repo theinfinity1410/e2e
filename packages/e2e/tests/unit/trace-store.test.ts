@@ -1,9 +1,10 @@
 /** YAML recording file store: atomic writes, fail-to-miss reads, hand edits kept. */
 
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FileCacheStore, MAX_CACHE_WIRE_BYTES } from '@e2e-dev/core/lib/cache/store';
 import type { ActionTrace } from '@e2e-dev/core/lib/cache/trace';
 
@@ -121,6 +122,29 @@ steps:
     expect(await store.write(KEY, payload)).toBeUndefined();
     await expect(store.delete(KEY)).rejects.toThrow('kept');
     expect(await readFile(file, 'utf8')).toBe('steps: [torn');
+  });
+
+  it.each(['replace', 'evict', 'publish'])('keeps an editor save racing a cache %s', async (operation) => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, payload);
+    const file = path.join(directory, FILE);
+    const edited = (await readFile(file, 'utf8')) + '# manual edit\n';
+    const rename = fs.rename;
+    const move = vi.spyOn(fs, 'rename').mockImplementationOnce(async (source, destination) => {
+      if (operation !== 'publish') await writeFile(file, edited);
+      await rename(source, destination);
+      if (operation === 'publish') await writeFile(file, edited);
+    });
+    syncBuiltinESMExports();
+    try {
+      if (operation === 'evict') await expect(store.delete(KEY)).rejects.toThrow('kept');
+      else expect(await store.write(KEY, payload)).toBeUndefined();
+      expect(await readFile(file, 'utf8')).toBe(edited);
+      expect(await readdir(directory)).toEqual([FILE]);
+    } finally {
+      move.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it('rejects an edited target or route whose misspelling would remove a replay constraint', async () => {

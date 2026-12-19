@@ -16,6 +16,8 @@ describe('replay checks', () => {
   it('rejects the entire recording when a clause would lose a constraint', () => {
     const count = { role: 'row', check: 'count', expected: '2' };
     expect(readChecks([saved, count])).toEqual([saved, count]);
+    const invoice = { testId: 'order1Status', within: 'step2Summary', check: 'exact', expected: 'Invoice-1042' };
+    expect(readChecks([invoice])).toEqual([invoice]);
     for (const clause of [
       { ...saved, role: 'status' },
       { ...saved, selector: '.success' },

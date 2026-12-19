@@ -1,6 +1,5 @@
 ---
 'e2e': minor
-'@e2e-dev/acp': patch
 '@e2e-dev/core': minor
 ---
 

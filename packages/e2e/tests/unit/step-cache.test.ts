@@ -676,6 +676,7 @@ describe('StepTraceSession', () => {
     const hitSession = makeSession(hitCtx, { ...hitHost, actions: { tap: async () => undefined } as unknown as ExecutorActions });
     expect(await hitSession.begin()).toBeUndefined();
     expect(hitSession.verifyOnly).toBe(true);
+    expect(hitSession.recording).toBe(false);
     await hitSession.conclude('passed', 'already saved', undefined, [savedCheck]);
     expect(hitCtx.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
     expect(deleted).toBe(0);

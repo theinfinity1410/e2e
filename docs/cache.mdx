@@ -46,11 +46,11 @@ summary still says $25, the judge needs to see that disagreement. e2e
 therefore compares the whole observation as well as running the checks.
 Even an unrelated text change can trigger another model call.
 
-The judge runs live for visual and exploratory assertions, incomplete
-observations, and claims it can't express with these checks. Custom
-executors also judge assertions live. Even under `--strict-cache`, an
-assertion that can't reuse its recording calls the judge. Strict mode
-only requires `agent.act()` to replay without a model.
+The judge runs live for visual and exploratory assertions, assertions with
+`unique()` parameters, incomplete observations, and claims it can't express
+with these checks. Custom executors also judge assertions live. Even under
+`--strict-cache`, an assertion that can't reuse its recording calls the
+judge. Strict mode only requires `agent.act()` to replay without a model.
 
 ## When a recording is written
 
@@ -413,6 +413,10 @@ yours. e2e still replays it but never overwrites or evicts it, even after it
 stops matching the app. Until you fix it, the step runs live on every run.
 Under `--strict-cache`, a stale `agent.act()` recording fails the step.
 Delete the file, or run `e2e cache clear`, to record it again.
+
+If two saves overlap a cache update, e2e leaves the newer edit in place
+and keeps the displaced edit in a sibling `.bak` file. Compare the two
+before removing the backup.
 
 When recording an action, e2e prefers a stable, unique test ID. For
 example, a button with `testId: checkout` can change from `Checkout (3)`

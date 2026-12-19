@@ -96,6 +96,28 @@ async function entryFileState(project: FixtureProject): Promise<{ bytes: string;
   return { bytes: readFileSync(file, 'utf8'), mtimeMs: statSync(file).mtimeMs };
 }
 
+it('keeps assertions with unique parameters live without accumulating one recording per value', async () => {
+  const project = createProject({ 'tests/counter.e2e.ts': `import { test, expect, unique } from 'e2e';
+    test('counter', async ({ app, agent, screen }) => {
+      await app.open();
+      await agent.assert('The {control} button is visible', { params: { control: unique('Increment') } });
+      await expect(screen.getByRole('button', { name: 'Increment' })).toBeVisible();
+    });` });
+  const model = installFakeModel(({ observation }) => ({
+    protocolVersion: 'agent-judgment-2', verdict: 'holds', explanation: 'Increment is visible',
+    verify: [{ node: nodeIdFor(observation, /button "Increment"/), check: 'exact' }],
+  }));
+  try {
+    const result = await runExisting(project, {
+      config: { targets: [counterTarget('counter')], agents: { default: { model } }, cache: 'read-write' },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(await readEntries(project)).toHaveLength(0);
+  } finally {
+    project.cleanup();
+  }
+});
+
 it('rechecks a cached assertion when an unselected part of the evidence changes', async () => {
   const suite = `import { test, expect } from 'e2e';
     test('counter', async ({ app, agent, screen }) => {
@@ -264,6 +286,7 @@ describe('trace cache: edited checks guard the original actions', () => {
         ...original,
         async runStep(context) {
           expect(context.step.instruction).toBe('increment the counter twice');
+          expect(context.recordChecks).toBeUndefined();
           const screen = await context.observe();
           await context.actions.tap({ id: nodeIdFor(screen.text, /button "Increment"/u) });
           return { status: 'passed', summary: 'tapped again' };
