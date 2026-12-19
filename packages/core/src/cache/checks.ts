@@ -1,15 +1,15 @@
 import type { JsonValue } from '../types.ts';
 import { isLiteral } from '../agent/derived.ts';
 import type { RecordedAction } from './trace.ts';
-import { priorScopeLabel, resultScopeLabel, sameRowAfterTap } from '../agent/container-label.ts';
-import type { RedactedNode } from '../agent/observation.ts';
+import { priorScopeLabel, resultScopeLabel, scopeBeforeTap } from '../agent/container-label.ts';
+import { redactNode, type NodeRedaction, type RedactedNode } from '../agent/observation.ts';
 import { shownText } from '../engine/resolve.ts';
 import { isPlainObject } from '../internal/options.ts';
 import { normalizeText } from '../internal/text.ts';
 
 export const REPLAY_PREDICATES = ['visible', 'hidden', 'checked', 'unchecked', 'exact', 'contains', 'pattern', 'value', 'count'] as const;
 export const MAX_VERIFY_CHECKS = 6;
-const fields = new Set(['testId', 'role', 'name', 'text', 'within', 'withinLabel', 'check', 'expected']);
+const fields = new Set(['testId', 'role', 'name', 'text', 'within', 'withinLabel', 'beforeLabel', 'check', 'expected']);
 
 export interface ReplayCheck {
   readonly testId?: string;
@@ -18,6 +18,7 @@ export interface ReplayCheck {
   readonly text?: string;
   readonly within?: string;
   readonly withinLabel?: string;
+  readonly beforeLabel?: string;
   readonly check: (typeof REPLAY_PREDICATES)[number];
   readonly expected?: string;
 }
@@ -59,6 +60,7 @@ function isCheck(value: unknown): value is ReplayCheck {
     }
   }
   if (value['withinLabel'] !== undefined && value['within'] === undefined) return false;
+  if (value['beforeLabel'] !== undefined && value['withinLabel'] === undefined) return false;
   const { testId, role, name, text, check, expected } = value;
   if ([testId, role, text].filter(Boolean).length !== 1 || (name !== undefined && role === undefined)) return false;
   if (!REPLAY_PREDICATES.some((predicate) => predicate === check)) return false;
@@ -78,13 +80,45 @@ export function readChecks(value: unknown): readonly ReplayCheck[] | undefined {
   return checks.every(isCheck) ? checks : undefined;
 }
 
-interface RowTap {
+export interface RowTap {
+  readonly row: RedactedNode;
   readonly id: string;
-  readonly after: readonly RedactedNode[];
+  readonly path: string | undefined;
+}
+
+/** Compare the row at the tap even if a subsequent modal hides it completely. */
+export function bindRowChecks(
+  checks: readonly ReplayCheck[],
+  taps: ReadonlyMap<string, RowTap>,
+  redaction: NodeRedaction,
+  path: string | undefined,
+  after: readonly RedactedNode[],
+): readonly ReplayCheck[] | undefined {
+  const bound: ReplayCheck[] = [];
+  for (const { beforeLabel: _old, ...check } of checks) {
+    const tap = check.within && taps.get(check.within);
+    const single = check.check !== 'hidden' && check.check !== 'count';
+    if (tap && tap.path === path && single && check.withinLabel) {
+      const row = redactNode(tap.row, redaction);
+      const next = after.find((node) => node.testId === check.within && !node.states?.hidden);
+      const result = candidates(check, after)?.[0];
+      if (next && result && !candidates(check, [row])) {
+        const { withinLabel: _label, ...locator } = check;
+        const prior = candidates(locator, [row]);
+        if (!prior || prior.length > 1) return undefined;
+        const beforeLabel = scopeBeforeTap(row, next, tap.id, prior[0]?.ref.id, result.ref.id);
+        if (!beforeLabel) return undefined;
+        bound.push({ ...check, beforeLabel });
+        continue;
+      }
+    }
+    bound.push(check);
+  }
+  return bound;
 }
 
 /** A missing scope cannot prove that a child disappeared. */
-function candidates(check: ReplayCheck, nodes: readonly RedactedNode[], tap?: RowTap): RedactedNode[] | undefined {
+function candidates(check: ReplayCheck, nodes: readonly RedactedNode[], before = false): RedactedNode[] | undefined {
   let scope = nodes;
   let parent: RedactedNode | undefined;
   const exhaustive = check.check === 'hidden' || check.check === 'count';
@@ -106,14 +140,12 @@ function candidates(check: ReplayCheck, nodes: readonly RedactedNode[], tap?: Ro
     if (check.text !== undefined) return normalizeText(node.text ?? '') === normalizeText(check.text);
     return node.role === check.role && (check.name === undefined || normalizeText(node.name ?? '') === normalizeText(check.name));
   });
-  const label = check.withinLabel;
-  if (label !== undefined && (!parent || resultScopeLabel(parent, matches[0]?.ref.id) !== label)) {
-    if (!parent || exhaustive) return undefined;
-    if (!matches.length && priorScopeLabel(parent) === label) return matches;
-    if (!tap) return undefined;
-    const next = tap.after.find((node) => node.testId === check.within && !node.states?.hidden);
-    const result = candidates(check, tap.after)?.[0];
-    if (!next || !result || !sameRowAfterTap(parent, next, tap.id, matches[0]?.ref.id, result.ref.id)) return undefined;
+  if (check.withinLabel !== undefined) {
+    if (!parent) return undefined;
+    const prior = before && ['row', 'listitem', 'article'].includes(parent.role ?? '') ? check.beforeLabel : undefined;
+    const same = (label: string | undefined) => label !== undefined && (label === check.withinLabel || label === prior);
+    if (same(resultScopeLabel(parent, matches[0]?.ref.id))) return matches;
+    if (exhaustive || matches.length || !same(priorScopeLabel(parent))) return undefined;
   }
   return matches;
 }
@@ -136,8 +168,8 @@ function incompleteText(node: RedactedNode): boolean {
 }
 
 /** Ambiguity cannot establish a change, even if only one match has the expected state. */
-function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting = false, tap?: RowTap): boolean | undefined {
-  const matches = candidates(check, nodes, tap);
+function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting = false, phase: 'before' | 'after' = 'after'): boolean | undefined {
+  const matches = candidates(check, nodes, phase === 'before');
   if (!matches || matches.some((node) => node.states?.secure || (node.inputPurpose && node.inputPurpose !== 'none'))) return undefined;
   if (check.check === 'hidden') return matches.length === 0;
   if (check.check === 'count') return matches.length === Number(check.expected);
@@ -215,7 +247,7 @@ export function unrelatedHeading(
 /** Preflight for outcomes already present before dispatch. */
 export function checksHold(checks: readonly ReplayCheck[], nodes: readonly RedactedNode[]): boolean {
   const outcomes = outcomeChecks(checks);
-  return outcomes.length > 0 && outcomes.every((check) => evaluate(check, nodes) === true);
+  return outcomes.length > 0 && outcomes.every((check) => evaluate(check, nodes, false, 'before') === true);
 }
 
 /** Compare alert contents and multiplicity without relying on revision-local refs. */
@@ -249,17 +281,15 @@ export function checkFailure(
   before: readonly RedactedNode[],
   after: readonly RedactedNode[],
   beforeAction: readonly RedactedNode[] = before,
-  tapped?: string,
 ): string | undefined {
   if (checks.length === 0) return 'missing-checks';
   if (unexpectedAlert(checks, beforeAction, after)) return 'unexpected-alert';
   const outcomes = outcomeChecks(checks);
-  const tap = tapped === undefined ? undefined : { id: tapped, after };
   let fresh = false;
   for (const [index, check] of checks.entries()) {
     const supporting = !outcomes.includes(check);
     if (!evaluate(check, after, supporting)) return `check ${index + 1} (${check.check}) failed`;
-    const prior = evaluate(check, before, supporting, tap);
+    const prior = evaluate(check, before, supporting, 'before');
     const exhaustive = check.check === 'hidden' || check.check === 'count';
     if (prior === undefined && !exhaustive) return 'ambiguous-baseline';
     if (prior === false && !supporting) fresh = true;

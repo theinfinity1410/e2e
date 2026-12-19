@@ -69,20 +69,22 @@ export function priorScopeLabel(parent: RedactedNode): string | undefined {
 }
 
 /** A tap may replace or remove its own button. Every other row identifier must survive. */
-export function sameRowAfterTap(before: RedactedNode, after: RedactedNode, tapped: string, priorResult: string | undefined, result: string): boolean {
-  if (before.role !== after.role || !['row', 'listitem', 'article'].includes(before.role ?? '')) return false;
+export function scopeBeforeTap(before: RedactedNode, after: RedactedNode, tapped: string, priorResult: string | undefined, result: string): string | undefined {
+  if (before.role !== after.role || !['row', 'listitem', 'article'].includes(before.role ?? '')) return undefined;
   const prior = rowButtons(before, priorResult);
   const index = prior.findIndex((button) => button.id === tapped);
-  if (index < 0) return false;
+  if (index < 0) return undefined;
   const next = rowButtons(after, result);
   if (next.length === prior.length) next.splice(index, 1);
   prior.splice(index, 1);
-  if (prior.length !== next.length || prior.some((button, i) => button.label !== next[i]?.label)) return false;
+  if (prior.length !== next.length || prior.some((button, i) => button.label !== next[i]?.label)) return undefined;
   const leaf = firstLeafText(after, true, result);
-  if (!leaf && !prior.length && (!ownLabel(after) || ownLabel(before) !== ownLabel(after))) return false;
-  if (firstLeafText(before, true, priorResult) === leaf) return true;
-  // A text-only result can replace the first leaf without matching it on the earlier screen.
-  return priorResult === undefined && firstLeafText(before, true, firstLeaf(before, true)?.ref.id) === leaf;
+  if (!leaf && (ownLabel(before) !== ownLabel(after) || (!prior.length && !ownLabel(after)))) return undefined;
+  if (firstLeafText(before, true, priorResult) !== leaf) {
+    // A text locator may miss the old status preceding the row title.
+    if (priorResult !== undefined || firstLeafText(before, true, firstLeaf(before, true)?.ref.id) !== leaf) return undefined;
+  }
+  return rowLabel(before, priorResult, leaf);
 }
 
 /** A container's own name or text, when it has one. */

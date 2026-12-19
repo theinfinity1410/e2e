@@ -384,11 +384,13 @@ verify:
 | `name` | Accessible name, only together with `role`. Required for a `visible` role check. |
 | `within` | Test ID of a parent to search inside. |
 | `withinLabel` | Identifying text of that parent. This protects results in rows whose IDs get reused. |
+| `beforeLabel` | The same row before its button changed. Replay uses this label only to detect an outcome that already happened. |
 | `check` | `visible`, `hidden`, `checked`, `unchecked`, `exact`, `contains`, `pattern`, `value`, or `count`. |
 | `expected` | The text for `exact` and `contains`, a label with one numeric slot for `pattern`, the field value for `value`, or a whole number in quotes for `count`. |
 
-A row's tapped button can change or disappear, as when `Pay` becomes
-`Receipt`. Replay still checks the recorded row title and other buttons.
+A row button can change or disappear after a tap, even if you confirm in
+a dialog. When `Pay` becomes `Receipt`, replay checks the row title and
+other buttons before and after the change.
 If the row already shows `Paid` before the tap, replay stops even if
 the button still says `Pay`.
 

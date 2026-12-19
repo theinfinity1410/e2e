@@ -870,6 +870,7 @@ export class ActionDispatcher {
             cause,
           });
         }
+        this.options.trace()?.beforeDispatch();
         node = relocated.node;
         observation = relocated.observation;
       }

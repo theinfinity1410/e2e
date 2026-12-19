@@ -473,8 +473,9 @@ describe('StepTraceSession', () => {
   });
 
   it.each([
-    ['Receipt', 'button'], ['Receipt', 'row'], ['removed', 'button'], ['Following', 'button'],
-  ] as const)('accepts a tap changing to %s and keeps the %s title', async (change, titleRole) => {
+    ['Receipt', 'button', 'direct'], ['Receipt', 'row', 'direct'], ['removed', 'button', 'direct'], ['Following', 'button', 'direct'],
+    ['Receipt', 'button', 'dialog'], ['Receipt', 'row', 'modal'],
+  ] as const)('accepts a tap changing to %s and keeps the %s title (%s)', async (change, titleRole, flow) => {
     const toggle = change === 'Following';
     const initial = toggle ? 'Follow' : 'Pay';
     const row = (title: string, done: boolean, paid = done) => {
@@ -484,6 +485,7 @@ describe('StepTraceSession', () => {
       if (titleRole === 'button') {
         children.push({ role: 'text', ref: ref('label'), text: 'Active' }, { role: 'button', ref: ref('title'), name: title });
       }
+      if (titleRole === 'row') children.push({ role: 'button', ref: ref('details'), name: 'Details' });
       if (!toggle) children.push({ role: 'status', ref: ref('status'), testId: 'payment', text: paid ? 'Paid' : 'Pending' });
       if (!done || change !== 'removed') children.push(button);
       const name = titleRole === 'row' ? { name: title } : {};
@@ -492,13 +494,21 @@ describe('StepTraceSession', () => {
     const before = row('Budget', false);
     const after = row('Budget', true);
     const cache = fakeContext(noEntry.store.read);
-    const host = makeHost(Array<string>(5).fill('/list'), [before, before, row('Forecast', true), after]);
+    const dialog = { role: 'button', ref: { id: 'confirm', revision: 'r2' }, name: 'Confirm' };
+    const background = flow === 'modal' ? [] : before;
+    const middle = flow === 'direct' ? [] : [[...background, { role: 'dialog', ref: { id: 'modal', revision: 'r2' }, children: [dialog] }, dialog]];
+    const host = makeHost(Array<string>(6).fill('/list'), [before, before, ...middle, row('Forecast', true), after]);
     let latest: Awaited<ReturnType<typeof host.observe>> | undefined;
     const session = makeSession(cache, { ...host, latest: () => latest });
     await session.begin();
     latest = await host.observe('raw');
     session.beforeDispatch();
     session.record({ name: 'tap', node: nodeMap(before).get('action')! });
+    if (flow !== 'direct') {
+      latest = await host.observe('raw');
+      session.beforeDispatch();
+      session.record({ name: 'tap', node: redacted(dialog) });
+    }
     const proposal = [{ node: toggle ? 'action' : 'status', check: 'exact', expected: toggle ? change : 'Paid' }];
     latest = await host.observe('raw');
     expect(session.recordChecks(proposal)).toBe('ambiguous-baseline');
@@ -674,7 +684,24 @@ describe('StepTraceSession', () => {
     expect(already.cacheInfo).toMatchObject({ reason: 'end-mismatch', replayedActions: 0 });
     expect(navigate).not.toHaveBeenCalled();
 
+    const panel = (name: string, status: SemanticNode) => [{ role: 'group', name, testId: 'panel', ref: { id: 'g', revision: 'r1' }, children: [status] }, status];
     const draft: SemanticNode = { ref: { id: 'd', revision: 'r1' }, role: 'status', name: 'Marker', text: 'draft' };
+    const switched = makeSession(entryContext({
+      startPath: '/form', endPath: '/form',
+      verify: [{ ...savedCheck, within: 'panel', withinLabel: 'Billing' }],
+      actions: [
+        { name: 'tap', summary: 'select billing', target: { role: 'button', name: 'Billing' } },
+        { name: 'tap', summary: 'save', target: { role: 'button', name: 'Save' } },
+      ],
+    }), {
+      ...makeHost(['/form', '/form', '/form'], [
+        [...panel('Shipping', savedMarker), { role: 'button', ref: { id: 'b', revision: 'r1' }, name: 'Billing' }],
+        [...panel('Billing', draft), { role: 'button', ref: { id: 's', revision: 'r2' }, name: 'Save' }],
+        panel('Billing', savedMarker),
+      ]),
+      actions: { tap: async () => undefined } as unknown as ExecutorActions,
+    });
+    expect((await switched.begin())?.status).toBe('passed');
     const submit: SemanticNode = { ref: { id: 's', revision: 'r1' }, role: 'button', name: 'Submit' };
     const host = makeHost(['/form', '/form'], [[submit, draft], [submit, savedMarker]]);
     const produced = makeSession(
@@ -824,7 +851,7 @@ describe('StepTraceSession', () => {
     }
   });
 
-  it.each([true, false])('rechecks the recorded alert after a stale tap (same message %s)', async (same) => {
+  it.each(['unchanged', 'new message', 'already saved'])('rechecks the alert and outcome after a stale tap (%s)', async (state) => {
     const taps: string[] = [];
     const location = 'https://fixture.test/settings';
     const engine = defineEngine({
@@ -833,11 +860,11 @@ describe('StepTraceSession', () => {
         actions: { kinds: LOCATOR_ACTION_KINDS },
         observe: async () => {
           if (taps.length === 2) return engineSnapshot([savedMarker], { location });
-          const text = !taps.length || same ? 'Record voice notes' : 'Share location';
+          const text = taps.length && state === 'new message' ? 'Share location' : 'Record voice notes';
           return engineSnapshot([{ ref: { id: 'dialog', revision: '' }, role: 'alert', name: 'Permission', children: [
             { ref: { id: 'msg', revision: '' }, role: 'text', text },
             { ref: { id: taps.length ? 'new' : 'old', revision: '' }, role: 'button', name: 'Allow', testId: 'allow' },
-          ] }], { location });
+          ] }, ...(taps.length && state === 'already saved' ? [savedMarker] : [])], { location });
         },
         perform: async (ref) => {
           taps.push(ref.id);
@@ -851,9 +878,9 @@ describe('StepTraceSession', () => {
       config: { agents: { default: { executor: { name: 'test', async runStep() { throw new Error('unexpected hand-off'); } } } } },
     });
     const step = fixtures.agent.act('allow voice notes');
-    if (same) await step;
+    if (state === 'unchanged') await step;
     else await expect(step).rejects.toMatchObject({ code: 'REPLAY_STALE' });
-    expect(taps).toEqual(same ? ['old', 'new'] : ['old']);
+    expect(taps).toEqual(state === 'unchanged' ? ['old', 'new'] : ['old']);
   });
 
   it.each([{ withinTestId: 'mic' }, { within: 'Enable microphone?' }, { alertText: 'Record voice notes' }])('accepts only the targeted alert with scope %j', async (scope) => {
