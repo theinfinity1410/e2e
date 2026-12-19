@@ -328,8 +328,15 @@ test('tolerates a missing banner, then expects two buttons', async ({ screen }) 
 
 test('split call', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen.getByRole('button', { name: 'Submit' }))
-    .toHaveCount(2, { timeout: 300 });
+  // A short stack falls back to the call site and never exercises the separate await line.
+  const limit = Error.stackTraceLimit;
+  try {
+    Error.stackTraceLimit = 50;
+    await expect(screen.getByRole('button', { name: 'Submit' }))
+      .toHaveCount(2, { timeout: 300 });
+  } finally {
+    Error.stackTraceLimit = limit;
+  }
 });
 `;
       const { outcome, project } = await runProject(
