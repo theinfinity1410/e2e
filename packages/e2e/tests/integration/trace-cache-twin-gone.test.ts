@@ -87,11 +87,13 @@ describe('trace cache: the recorded control is gone and its twin is left', () =>
     expect(first.exitCode).toBe(0);
     const targets = await recordedTargets(project);
     expect(targets['sets up without test ids']).toEqual({ role: 'button', name: 'Set up', position: { index: 0, of: 2 } });
-    expect(targets['sets up by test id']).toEqual({ role: 'button', testId: 'setup-primary' });
+    expect(targets['sets up by test id']).toEqual({ role: 'button', testId: 'setup-primary', buttonLabel: 'Set up' });
 
     app.setVariant('renamed');
-    const renamed = await runExisting(project, { ...options(), runOptions: { strictCache: true } });
-    expect(renamed.exitCode).toBe(0);
+    const renamed = await withAcceleratedClock(() => runExisting(project, { ...options(), runOptions: { strictCache: true } }));
+    const changed = resultByTitle(renamed, 'sets up by test id').attempts.at(-1)!.steps.find((step) => step.api === 'agent.act');
+    expect(changed?.cache).toMatchObject({ reason: 'target-not-found', replayedActions: 0 });
+    expect(changed?.error?.code).toBe('REPLAY_STALE');
     expect(runs.at(-1)!.statuses).toEqual([]);
 
     const refusal = (title: string) => title === 'sets up by test id' ? 'target-not-found' : 'target-ambiguous';

@@ -236,6 +236,18 @@ export class ObservationFeed {
     );
     this.publish(observation);
     if (observation.kind === 'pixels') return undefined;
+    // A retry during replay must stay on the same record even when the old ID is still unique.
+    if (this.accounting.replayingTrace) {
+      const scope = placement?.idScope;
+      if (!this.traceEligible || observation.path !== previous.path || scope === 'ambiguous') return undefined;
+      const target = scope ? { ...base, ...scope } : scopedBase;
+      const match = relocateDescriptor(target, observation.nodes);
+      if (match.kind !== 'found' || matchedTierRank(target, observation.nodes) !== 0) return undefined;
+      const node = observation.nodes.get(match.id);
+      return node && { node, observation };
+    }
+    // A globally unique testId checks strict matches across the screen first: a unique match follows the control across
+    // container labels, and an ambiguous strict match stops instead of falling back to a semantic neighbor in the old container.
     if (base.testId !== undefined && wasUniqueGlobal) {
       const globalRank = matchedTierRank(base, observation.nodes);
       if (globalRank === 0) {

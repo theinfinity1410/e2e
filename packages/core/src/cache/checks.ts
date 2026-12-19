@@ -108,6 +108,12 @@ export function resultText(node: RedactedNode): string {
   return contents || shownText(node) || '';
 }
 
+/** Text assembled from descendants is unreliable when the engine omitted some of them. */
+function incompleteText(node: RedactedNode): boolean {
+  if (node.states?.hidden || node.states?.secure || node.text?.trim()) return false;
+  return !!node.childrenOutOfView || !!node.children?.some(incompleteText);
+}
+
 /** Ambiguity cannot establish a change, even if only one match has the expected state. */
 function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting = false): boolean | undefined {
   const matches = candidates(check, nodes);
@@ -117,6 +123,7 @@ function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting
   if (matches.length > 1) return undefined;
   const node = matches[0];
   if (!node) return false;
+  if (check.check !== 'checked' && check.check !== 'unchecked' && check.check !== 'value' && incompleteText(node)) return undefined;
   switch (check.check) {
     case 'visible':
       // A stable id alone cannot distinguish a success label from an error in the same slot.
@@ -216,9 +223,14 @@ export function assertionHolds(checks: readonly ReplayCheck[], nodes: readonly R
 }
 
 /** A changed input alone cannot prove a separate outcome, such as submitting the form. */
-export function checkFailure(checks: readonly ReplayCheck[], before: readonly RedactedNode[], after: readonly RedactedNode[]): string | undefined {
+export function checkFailure(
+  checks: readonly ReplayCheck[],
+  before: readonly RedactedNode[],
+  after: readonly RedactedNode[],
+  beforeAction: readonly RedactedNode[] = before,
+): string | undefined {
   if (checks.length === 0) return 'missing-checks';
-  if (unexpectedAlert(checks, before, after)) return 'unexpected-alert';
+  if (unexpectedAlert(checks, beforeAction, after)) return 'unexpected-alert';
   const outcomes = outcomeChecks(checks);
   let fresh = false;
   for (const [index, check] of checks.entries()) {

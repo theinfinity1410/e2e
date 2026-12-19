@@ -99,6 +99,8 @@ export interface TraceTargetDescriptor {
   readonly placeholder?: string;
   readonly selector?: string;
   readonly inputPurpose?: string;
+  /** A veto on a button found by ID, never a fallback locator. */
+  readonly buttonLabel?: string;
   /** Key of the container the target sat in (a row's first cell); relocation requires the same. */
   readonly within?: string;
   /** A unique ancestor test ID scoping a repeated control. */
@@ -131,6 +133,8 @@ export interface TraceTargetDescriptor {
 }
 
 interface ActionBase {
+  /** Exact location observed after navigation within the step, before dispatch. */
+  readonly onPath?: string;
   /** One-line prose summary — the only view a mid-step hand-off notice shows. */
   readonly summary: string;
 }
@@ -474,6 +478,7 @@ export const DESCRIPTOR_FIELDS = [
   'inputPurpose',
   'within',
   'withinTestId',
+  'buttonLabel',
 ] as const;
 
 /**
@@ -481,7 +486,7 @@ export const DESCRIPTOR_FIELDS = [
  * a test supplied can reappear. `role`, `selector`, and `inputPurpose` are
  * vocabulary, never screen text.
  */
-const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId'] as const;
+const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId', 'buttonLabel'] as const;
 
 export type TraceTextMap = (text: string) => string | undefined;
 
@@ -605,7 +610,12 @@ function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedActio
  * `undefined` from `map` makes the whole result `undefined`.
  */
 export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace | undefined {
-  const actions = each(trace.actions, (action) => mapActionText(action, map));
+  const actions = each(trace.actions, (action) => {
+    const mapped = mapActionText(action, map);
+    if (!mapped || action.onPath === undefined) return mapped;
+    const onPath = map(action.onPath);
+    return onPath === undefined ? undefined : { ...mapped, onPath };
+  });
   if (actions === undefined) return undefined;
   const summary = map(trace.summary);
   const startPath = trace.startPath === undefined ? undefined : map(trace.startPath);

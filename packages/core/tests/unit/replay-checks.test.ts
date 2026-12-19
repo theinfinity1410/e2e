@@ -50,6 +50,8 @@ describe('replay checks', () => {
     const checks = [{ testId: 'products', check: 'exact', expected: 'Mug' }] as const;
     expect(checkFailure(checks, [list(mug, plate)], [list(mug)])).toBeUndefined();
     expect(checksHold(checks, [list(mug, plate)])).toBe(false);
+    const partial = node('page', { children: [mug], childrenOutOfView: 1 });
+    expect(checksHold(checks, [list(partial)])).toBe(false);
   });
 
   it('checks a fresh positive reading without accepting zero or an unavailable reading', () => {

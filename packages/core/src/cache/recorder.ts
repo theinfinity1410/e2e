@@ -92,11 +92,14 @@ export class TraceRecorder {
     return this.actions.at(-1)?.name === 'tool';
   }
 
-  record(action: RecordableAction): void {
+  /** Records one committed grammar action. */
+  record(action: RecordableAction, path?: string): void {
     if (!this.endsAtGap) {
       const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
       if (described.unsafeTarget === true) this.truncated = true;
-      this.push(this.toRecorded(action, described));
+      const recorded = this.toRecorded(action, described);
+      const onPath = this.anchorPath(path);
+      this.push(onPath === undefined ? recorded : { ...recorded, onPath });
     }
   }
 
@@ -317,7 +320,7 @@ function fraction(value: number): number {
 }
 
 function sameScroll(a: ScrollAction, b: ScrollAction): boolean {
-  return a.direction === b.direction && sameTarget(a.target, b.target);
+  return a.onPath === b.onPath && a.direction === b.direction && sameTarget(a.target, b.target);
 }
 
 function sameTarget(a: TraceTargetDescriptor | undefined, b: TraceTargetDescriptor | undefined): boolean {

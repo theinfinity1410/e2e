@@ -686,6 +686,7 @@ export class ActionDispatcher {
     this.assertAllowed(name);
     this.accounting.reserveAction();
     await this.before();
+    this.assertAllowed(name);
     this.options.trace()?.beforeDispatch();
     const redaction = { redact: this.runtime.redact, redactCut: this.runtime.redactCut };
     let action: RecordableAction;

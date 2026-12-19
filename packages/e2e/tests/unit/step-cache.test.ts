@@ -345,6 +345,30 @@ describe('StepTraceSession', () => {
     expect(stagedTrace(removed).verify).toEqual([hidden, savedCheck]);
   });
 
+  it('stops before Pay when an intermediate link opens a different order', async () => {
+    const pay = redacted({ ref: { id: 'pay', revision: 'r2' }, role: 'button', name: 'Pay' });
+    const cache = fakeContext(noEntry.store.read);
+    const host = makeHost(['/orders', '/orders/1001', '/receipt'], [[], [pay], [savedMarker]]);
+    let latest: Awaited<ReturnType<typeof host.observe>> | undefined;
+    const session = makeSession(cache, { ...host, latest: () => latest });
+    await session.begin();
+    session.record({ name: 'navigate', url: '/orders/1001' });
+    latest = await host.observe('raw');
+    session.beforeDispatch();
+    session.record({ name: 'tap', node: pay });
+    await session.conclude('passed', 'paid', undefined, [savedCheck]);
+
+    const tap = vi.fn();
+    const replay = makeSession(entryContext(stagedTrace(cache)), {
+      ...makeHost(['/orders', '/orders/1002', '/receipt'], [[], [pay], [savedMarker]]),
+      actions: { navigate: async () => undefined, tap } as unknown as ExecutorActions,
+    });
+    await replay.begin();
+    expect(tap).not.toHaveBeenCalled();
+    expect(replay.cacheInfo).toMatchObject({ reason: 'end-mismatch', replayedActions: 1 });
+    expect(replay.verifyOnly).toBe(true);
+  });
+
   it.each(['/home', '/billing'])('does not save a result already showing before the final action from %s', async (start) => {
     const cache = fakeContext(noEntry.store.read);
     const host = makeHost([start, '/billing', '/billing'], [[], [savedMarker], [savedMarker]]);
@@ -483,6 +507,14 @@ describe('StepTraceSession', () => {
     await other.conclude('passed', 'created the reminder', undefined, [savedCheck]);
     expect(stagedTrace(clean).actions[0]).toMatchObject({ url: '/reminders/new?title={{param:/title|form}}&frequency=Daily' });
     expect(other.cacheInfo).not.toHaveProperty('notRecorded');
+  });
+
+  it('accepts the settled destination after a redirect between generated URLs', async () => {
+    vi.useFakeTimers();
+    vi.setTimerTickMode('nextTimerAsync');
+    const host = makeHost(['/pricing', '/projects/0c1d2e3f4a5b', '/projects/ab12cd34ef56'], [[], [], [savedMarker]]);
+    const redirected = makeSession(entryContext({ endPath: '/projects/95488a620f65', verify: [savedCheck] }), { ...host, remainingMs: () => 5000 });
+    expect((await redirected.begin())?.status).toBe('passed');
   });
 
   it('self-finalizes on a minted-id route match, and refuses non-matching end routes even when checks pass', async () => {
@@ -759,6 +791,7 @@ describe('StepTraceSession', () => {
       });
     };
     expect((await replayTargeted([[home], [off], [on]]).begin())?.status).toBe('passed');
+    expect((await replayTargeted([[home, on], [off], [on]]).begin())?.status).toBe('passed');
     const alreadyOn = replayTargeted([[home], [on]]);
     expect(await alreadyOn.begin()).toBeUndefined();
     expect(alreadyOn.cacheInfo).toMatchObject({ mode: 'agent-concluded', reason: 'end-mismatch', replayedActions: 1 });

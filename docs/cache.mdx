@@ -75,7 +75,9 @@ test('adds an item', async ({ agent, screen }) => {
 ```
 
 Replay checks verify what the app showed. One receipt can hide two charges
-or a payment that the bank later reversed.
+or a payment that the bank later reversed. A stale receipt can also show
+the expected confirmation beside an unrelated warning. Check the order
+reference when it matters.
 
 <Accordion title="Verify a payment against the processor">
 Use [`onAction`](/reference/agent#agent-act) to check a test API during
@@ -414,8 +416,10 @@ Delete the file, or run `e2e cache clear`, to record it again.
 
 When recording an action, e2e prefers a stable, unique test ID. For
 example, a button with `testId: checkout` can change from `Checkout (3)`
-to `Checkout (5)`. The original label stays in the summary for review.
-Replay still checks the control's role and input purpose when recorded.
+to `Checkout (5)`. Replay checks the recorded `buttonLabel` after finding
+the ID. A trailing count in parentheses can change. If the ID moves from
+`Pay` to `Refund`, replay stops before clicking. The same guard applies
+to a button found through its wrapper.
 If an unlabelled wrapper carries the ID and its only child is a button,
 e2e can use the wrapper ID to find that button. Replay stops if a second
 button appears inside the wrapper.
@@ -428,17 +432,26 @@ target:
   role: button
   testId: delete
   withinTestId: order-123
+  within: Order 123
+  buttonLabel: Delete
 ```
 
-Replay stops if that row disappears or the button ID becomes ambiguous
-inside it. Without a stable ID, e2e can use the control's role and name
-or visible text. An action's `within` field identifies its container by
-text. Keep it when it distinguishes records.
+When a row has both a test ID and identifying text, replay checks both.
+This catches a table that reuses a row ID for a different order. Without a
+stable ID, e2e can use the control's role and name or visible text.
+
+For later actions in a step, `onPath` records where the agent saw the
+control. Replay waits for that location before acting. A return to the
+starting page must match this run's starting location. Other intermediate
+paths must match exactly. If the app generates a new order URL every run,
+split creation and payment into separate steps and verify the order
+before paying.
 
 The `verify` checks are independent of the action target. A stable ID can
 identify where to click, but the result still has to match the checks.
 
-Navigation and replay checks share the project's
+Replay waits up to 15 seconds for each action's page and control to appear.
+After the last action, the destination and result checks share the project's
 [`assertionTimeout`](/reference/config#assertiontimeout) (5 seconds by
 default), capped by the remaining step time. Changing the timeout applies
 to existing recordings.
@@ -542,7 +555,11 @@ CI=1 bunx e2e run --strict-cache
 | Stops at a read-only [project tool](/tools#cached-runs) that threw, changed output, or returned uncacheable output | Fails with `REPLAY_MISSING`. |
 
 Both failures exit 2 without a retry, and strict mode never writes or
-deletes cache files. Only the built-in file store can tell a changed cache
+deletes cache files. Actions that ran before the failure still affect the
+app. For example, a missing second recording can leave an order created
+by the first step.
+
+Only the built-in file store can tell a changed cache
 key apart: with a custom `cache.store`, that step fails as missing. `--strict-cache` with the cache off is a config error.
 
 To record a missing step or refresh a stale one:

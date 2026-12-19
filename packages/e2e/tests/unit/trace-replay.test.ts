@@ -40,6 +40,15 @@ describe('verifyEndState', () => {
     await expect(verifySaved(makeHost({ nodes: [upgrade, email], remainingMs: 50 }))).resolves.toBe(false);
   });
 
+  it.each([false, true])('rejects a late verification capture (settle=%s)', async (settle) => {
+    const host = makeHost({});
+    host.capture = async () => {
+      if (!settle || host.looks.at(-1) === 'held-still') await new Promise((resolve) => setTimeout(resolve, 120));
+      return screen([saved]);
+    };
+    await expect(verifyEndState(host, () => true, 100, settle)).resolves.toBe(false);
+  });
+
   it('returns false on observation errors and rethrows runtime hard stops', async () => {
     const failing = makeHost({});
     failing.capture = async () => { throw new Error('no surface to observe'); };
@@ -89,6 +98,19 @@ describe('replayTrace', () => {
     expect(outcome).toMatchObject({ completed: true, executed: 1 });
     expect(host.calls).toEqual(['tap']);
     expect(host.observations).toBe(0);
+  });
+
+  it('waits through a redirect and only acts on the record this run started on', async () => {
+    const taps: unknown[] = [];
+    const host = makeHost({ onAction: (name, target) => { if (name === 'tap') taps.push(target); } });
+    const recorded = { ...trace([{ name: 'back', summary: 'return to account' }, { ...tapUpgrade, onPath: '/accounts/41' }]), startPath: '/accounts/41' };
+    const current = { ...screen([upgrade]), path: '/accounts/42' };
+    const previous = { ...screen([{ ...upgrade, ref: { id: 'other', revision: 'r1' } }]), path: '/accounts/41' };
+    const screens = [previous, current];
+    host.capture = async () => screens.shift() ?? current;
+    const result = await replayTrace(host, recorded, { initial: current });
+    expect(result.completed).toBe(true);
+    expect(taps).toEqual([{ id: 'n1' }]);
   });
 
   it("settles each look as far as the previous action's policy asks: held still after a tap, after the change after a fill", async () => {
@@ -348,6 +370,22 @@ describe('replayTrace: the recorded control is gone and a twin is left', () => {
     const unnamedTarget = { role: 'button', within: 'Tools', position: { index: 0, of: 2 } };
     expect(await replayTrace(unnamedHost, trace([{ ...pin, within: { target: unnamedTarget, fx: 0.5, fy: 0.3 } }]))).toMatchObject({ completed: true, executed: 1 });
     expect(points).toEqual([{ x: 300, y: 60 }]);
+  });
+
+  it('never falls back to a viewport scroll after a truncated capture', async () => {
+    let eligible = true;
+    const calls: string[] = [];
+    const host: ReplayHost = {
+      ...makeHost({ onAction: (name) => { calls.push(name); } }),
+      get traceEligible() { return eligible; },
+      observe: async () => {
+        eligible = false;
+        return screen([]);
+      },
+    };
+    const scroll: RecordedAction = { name: 'scroll', summary: 'scroll down', direction: 'down', target: { role: 'list', name: 'Results' }, spans: 0.8 };
+    expect(await replayTrace(host, trace([scroll]))).toMatchObject({ completed: false, executed: 0 });
+    expect(calls).toEqual([]);
   });
 
   it('hands off a main-list scroll when one twin is left, but still falls back to viewport scroll on ordinary ambiguity', async () => {

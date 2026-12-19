@@ -39,7 +39,7 @@ import {
   type ReplayOutcome,
   type SemanticScreen,
 } from './replay.ts';
-import { redactNodesAgain, type NodeRedaction } from './observation.ts';
+import { redactNodesAgain, type NodeRedaction, type RedactedNode } from './observation.ts';
 import { boundToolOutput } from './tool-output.ts';
 import type { SettleMode } from './settle-policy.ts';
 import { bound } from '../internal/text.ts';
@@ -138,6 +138,8 @@ export class StepTraceSession {
    * nothing and an unconfirmed one still evicts.
    */
   private replayedWhole = false;
+  private actionsCompleted = false;
+  /** The start screen gave no tree to replay against: the miss reads `truncated`, but the recording is whole. */
   private unreadableScreen = false;
   private unconfirmedAction = false;
   /** Set when the replay stopped at a read-only tool that returned other output, threw, or could not replay. */
@@ -202,7 +204,7 @@ export class StepTraceSession {
 
   /** Records one committed grammar action into the step trace. */
   record(action: RecordableAction): void {
-    this.recorder?.record(action);
+    this.recorder?.record(action, this.recorder.recordedCount ? this.beforeAction?.path : undefined);
   }
 
   recordGap(toolName: string): void {
@@ -250,10 +252,15 @@ export class StepTraceSession {
     return redactNodesAgain(start ?? this.startNodes!, this.redaction);
   }
 
+  /** A new alert is relative to the last action even when that action navigates. */
+  private beforeActionNodes(fallback: ObservedNodes): RedactedNode[] {
+    return [...redactNodesAgain(this.beforeAction?.nodes ?? fallback, this.redaction).values()];
+  }
+
   private resultFailure(verify: readonly ReplayCheck[], before: ObservedNodes, after: ObservedNodes): string | undefined {
     const nodes = [...after.values()];
     if (unrelatedHeading(verify, this.options.instruction, this.options.params, nodes)) return 'a heading alone does not establish this result';
-    return checkFailure(verify, [...before.values()], nodes);
+    return checkFailure(verify, [...before.values()], nodes, this.beforeActionNodes(before));
   }
 
   /** Whether the step is currently replaying recorded actions from the cache. */
@@ -341,7 +348,7 @@ export class StepTraceSession {
   async conclude(outcome: StepOutcome, verdictSummary: string | undefined, recordedBy?: RecordedModel, verify?: readonly ReplayCheck[]): Promise<void> {
     const recorder = this.recorder;
     if (recorder === undefined) return;
-    if (this.edited || (this.info?.reason === 'end-mismatch' && this.info?.replayedActions !== this.info?.totalActions)) {
+    if (this.edited || (this.info?.reason === 'end-mismatch' && !this.actionsCompleted)) {
       this.cache.staged.push({ kind: 'decided', outcome: 'kept', keyHash: this.keyHash, step: this.options.step });
       return;
     }
@@ -420,7 +427,9 @@ export class StepTraceSession {
       this.info = this.missed(decision.reason, trace.actions.length, undefined, detail);
       return undefined;
     }
-    if (start?.kind === 'semantic' && checksHold(trace.verify, [...start.nodes.values()])) {
+    const alreadyShowing = (screen: SemanticScreen) =>
+      destinationMatches(trace, screen.path, screen.nodes) && checksHold(trace.verify, [...screen.nodes.values()]);
+    if (start?.kind === 'semantic' && alreadyShowing(start)) {
       this.info = this.missed('end-mismatch', trace.actions.length, undefined, 'the recorded outcome already showed before replay, so no actions ran');
       return undefined;
     }
@@ -430,7 +439,7 @@ export class StepTraceSession {
       const screen = await host.observe(mode);
       if (screen.kind === 'semantic') {
         const nodes = [...screen.nodes.values()];
-        if (checksHold(trace.verify, nodes)) throw new ReplayGuardError('the outcome already showed before the next action');
+        if (alreadyShowing(screen)) throw new ReplayGuardError('the outcome already showed before the next action');
         if (last && unexpectedAlert(trace.verify, [...last.nodes.values()], nodes, targetedAlert(screen, target))) throw new ReplayGuardError('unexpected alert before the next action');
         this.beforeAction = screen;
         last = screen;
@@ -466,6 +475,7 @@ export class StepTraceSession {
       this.replayingTrace = false;
     }
     this.consumedReplay = true;
+    this.actionsCompleted = outcome.completed;
     this.toolStop = outcome.toolStop;
     if (outcome.toolStop?.kind === 'uncacheable') this.recorder?.recordGap(outcome.toolStop.tool);
     const end = outcome.completed && start?.kind === 'semantic' ? await this.endStateMatches(trace, start, last ?? start) : undefined;
@@ -484,38 +494,30 @@ export class StepTraceSession {
   private async endStateMatches(trace: ActionTrace, start: SemanticScreen, last: SemanticScreen): Promise<EndStateCheck> {
     if (!this.host.traceEligible) return { matches: false };
     const prior = [...redactNodesAgain(last.nodes, this.redaction).values()];
-    let arrived: SemanticScreen | undefined;
-    let before = prior;
+    const opening = [...redactNodesAgain(start.nodes, this.redaction).values()];
     let mismatch: string | undefined;
     const holds = (screen: SemanticScreen) => {
       const after = [...screen.nodes.values()];
-      if (!arrived) {
-        if (!destinationMatches(trace, screen.path)) {
-          if (!unexpectedAlert(trace.verify, prior, after)) return false;
-          mismatch = 'unexpected-alert';
-          return 'reject' as const;
-        }
-        arrived = screen;
-        const baseline = last.path === screen.path ? last : start;
-        before = [...redactNodesAgain(baseline.nodes, this.redaction).values()];
-        if (checksHold(trace.verify, before)) {
-          mismatch = 'already-showing';
-          return 'reject' as const;
-        }
+      if (!destinationMatches(trace, screen.path)) {
+        if (!unexpectedAlert(trace.verify, prior, after)) return false;
+        mismatch = 'unexpected-alert';
+        return 'reject' as const;
       }
-      mismatch = checkFailure(trace.verify, before, after);
+      const before = last.path === screen.path ? prior : opening;
+      mismatch = checkFailure(trace.verify, before, after, prior);
       if (mismatch === 'unexpected-alert') return 'reject' as const;
+      if (checksHold(trace.verify, before)) {
+        mismatch = 'already-showing';
+        return 'reject' as const;
+      }
       if (!mismatch && unrelatedHeading(trace.verify, this.options.instruction, this.options.params, after)) {
         mismatch = 'a heading alone does not establish this result';
         return 'reject' as const;
       }
-      return mismatch === undefined && arrived.path === screen.path && destinationMatches(trace, screen.path, screen.nodes);
+      return mismatch === undefined && destinationMatches(trace, screen.path, screen.nodes);
     };
-    const matches = (await verifyEndState(this.host, holds, this.options.assertionTimeout)) && this.host.traceEligible;
-    if (matches && trace.verify.some(({ check }) => check === 'hidden' || check === 'count')) {
-      const settled = await probeScreen(this.host, 'held-still');
-      if (settled?.kind !== 'semantic' || !this.host.traceEligible || holds(settled) !== true) return { matches: false };
-    }
+    const settle = trace.verify.some(({ check }) => check === 'hidden' || check === 'count');
+    const matches = await verifyEndState(this.host, holds, this.options.assertionTimeout, settle);
     return matches ? { matches } : { matches, ...(mismatch === undefined ? {} : { failure: mismatch }) };
   }
 
@@ -569,7 +571,7 @@ export class StepTraceSession {
     // The start capture may predate a secret this step resolved; read with
     // the ledger as it is now, an unchanged node is no delta.
     const before = this.baseline(endPath);
-    if (latest?.kind === 'semantic' && unexpectedAlert(verify, [...before.values()], [...redactNodesAgain(latest.nodes, this.redaction).values()])) {
+    if (latest?.kind === 'semantic' && unexpectedAlert(verify, this.beforeActionNodes(before), [...redactNodesAgain(latest.nodes, this.redaction).values()])) {
       return noChange('unexpected-alert on the last observation before settlement');
     }
     const failure = this.resultFailure(verify, before, endNodes);

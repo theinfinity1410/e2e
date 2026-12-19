@@ -221,7 +221,10 @@ export function recordingIdScope(
     const labelled = parent.role === 'alert' || parent.role === 'alertdialog' || (parent.role === 'group' && (parent.name || parent.text));
     if (unique && !row && !labelled) continue;
     const withinTestId = stableId(parent);
-    if (withinTestId !== undefined && alone({ withinTestId })) return { withinTestId };
+    if (withinTestId !== undefined && alone({ withinTestId })) {
+      // Virtualized rows can reuse the same ID for a different record.
+      return row && within !== undefined ? { withinTestId, within } : { withinTestId };
+    }
     if (row || labelled) {
       needsScope = true;
       break;
@@ -237,6 +240,11 @@ export function recordingIdScope(
 
 function isWrappedButton(target: TraceTargetDescriptor): boolean {
   return target.role === 'button' && !!target.withinTestId && isAnonymous(target);
+}
+
+/** Allow a trailing counter to change without treating prices or record numbers as counters. */
+function buttonIdentity(label: string): string {
+  return label.replace(/ \(\d+\)$/u, ' (#)');
 }
 
 /** A recorded ID stands alone. Neither a matching label nor a pixel can settle a duplicate. */
@@ -271,7 +279,15 @@ export function relocateDescriptor(
     tier.kind === 'strict' && position !== undefined && position.of > 1 && !toldByText && !descriptorTiers(descriptor).some(matchesByPlace);
   const twinned = descriptor.countedOnEarlierLook !== true && (countedNamed || (tier.kind === 'semantic' && descriptor.twinsWithoutTestId === true));
   const alone = matchesByPlace(tier) ? position?.of === 1 : !twinned;
-  if (matches.length === 1 && alone) return { kind: 'found', id: matches[0]! };
+  if (matches.length === 1 && alone) {
+    const id = matches[0]!;
+    if (descriptor.buttonLabel !== undefined) {
+      const button = describeTarget(nodes.get(id)!);
+      const label = button?.name ?? button?.text;
+      if (!label || buttonIdentity(label) !== buttonIdentity(descriptor.buttonLabel)) return { kind: 'failed', failure: 'target-not-found' };
+    }
+    return { kind: 'found', id };
+  }
   const positioned = position !== undefined && position.of === matches.length ? matches[position.index] : undefined;
   if (positioned !== undefined) return { kind: 'found', id: positioned };
   return { kind: 'failed', failure: 'target-ambiguous', candidates: matches, ...(matches.length === 1 && twinned ? { twinLeft: true } : {}) };

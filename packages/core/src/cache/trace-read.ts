@@ -107,7 +107,13 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
   if (!Array.isArray(actionsRaw) || (actionsRaw.length === 0) !== assertion || actionsRaw.length > MAX_TRACE_ACTIONS) {
     return undefined;
   }
-  const actions = each(actionsRaw, readRecordedAction);
+  const actions = each(actionsRaw, (item) => {
+    const rawAction = readObject(item);
+    if (!rawAction) return undefined;
+    const action = readRecordedAction(rawAction);
+    const path = readOptional(rawAction, 'onPath', readInputText);
+    return action && path ? { ...action, ...path } : undefined;
+  });
   if (!actions) return undefined;
   const last = actions.at(-1);
   const prefix = truncated.truncated || last?.name === 'tool';
@@ -146,9 +152,7 @@ function readModifiers(document: unknown): readonly KeyModifier[] | undefined {
   return modifiers;
 }
 
-function readRecordedAction(document: unknown): RecordedAction | undefined {
-  const raw = readObject(document);
-  if (raw === undefined) return undefined;
+function readRecordedAction(raw: Record<string, unknown>): RecordedAction | undefined {
   const summary = readBoundedText(raw['summary'], MAX_TRACE_SUMMARY_CHARS);
   if (summary === undefined) return undefined;
 
