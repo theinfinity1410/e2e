@@ -595,20 +595,23 @@ describe('StepTraceSession', () => {
   });
 
   it('updates stale checks when the executor settled an end-mismatch without acting, or only called a read-only tool', async () => {
-    const noAction = entryContext({ endPath: '/customers', verify: [savedCheck] });
-    const settled = recordingSession(noAction, ['/pricing', '/customers', '/customers'], [[], [], [savedMarker]]);
+    const stale = { ...savedCheck, expected: 'stored' };
+    const noAction = entryContext({ endPath: '/customers', verify: [stale] });
+    const settled = recordingSession(noAction, ['/pricing', '/customers', '/customers'], [[], [savedMarker]]);
     await settled.begin();
     expect(settled.replayedPrefix?.stopReason).toBe('end-mismatch');
     await settled.conclude('passed', 'the customers page is open', undefined, [savedCheck]);
+    expect(stagedTrace(noAction).verify).toEqual([savedCheck]);
     expect(stagedTrace(noAction).actions.map((action) => action.name)).toEqual(['navigate']);
 
     for (const [completed, recorded] of [
       [undefined, 'tool'],
       [{ tool: 'read_status', input: {}, output: { saved: true } }, 'callTool'],
     ] as const) {
-      const withTool = entryContext({ endPath: '/customers', verify: [savedCheck] });
-      const session = recordingSession(withTool, ['/pricing', '/customers', '/customers'], [[], [], [savedMarker]]);
+      const withTool = entryContext({ endPath: '/customers', verify: [stale] });
+      const session = recordingSession(withTool, ['/pricing', '/customers', '/customers'], [[], [savedMarker]]);
       await session.begin();
+      expect(session.replayedPrefix?.stopReason).toBe('end-mismatch');
       session.recordToolCall('read_status', completed);
       await session.conclude('passed', 'the customers page is open', undefined, [savedCheck]);
       expect(stagedTrace(withTool).actions.map((action) => action.name)).toEqual(['navigate', recorded]);
