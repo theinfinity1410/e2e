@@ -180,15 +180,25 @@ export function resultLocator(node: RedactedNode, check: unknown, nodes: Readonl
   return node.role ? { ...scoped, role: node.role } : undefined;
 }
 
-/** Only the nearest dialog owns the control. Its other buttons cannot supply the message. */
+/** A nested dialog owns its own message. A button's label cannot prove what it confirms. */
+function showsMessage(node: RedactedNode, message: string): boolean {
+  if (node.states?.hidden || node.states?.secure || node.role === 'button') return false;
+  if (node.text === message || (!node.children?.length && node.name === message)) return true;
+  return node.children?.some((child) => !isDialog(child) && showsMessage(child, message)) ?? false;
+}
+
+/** Native alerts and regular dialogs both scope their confirmation buttons. */
+function isDialog(node: RedactedNode): boolean {
+  return node.role === 'alert' || node.role === 'alertdialog' || node.role === 'dialog';
+}
+
+/** Only the nearest visible dialog owns the control. */
 export function enclosingAlert(id: string, nodes: ReadonlyMap<string, RedactedNode>, message?: string): RedactedNode | undefined {
   const parents = parentsOf(nodes);
   for (let key = parents.get(id); key !== undefined; key = parents.get(key)) {
     const node = nodes.get(key);
-    if (node?.role !== 'alert' && node?.role !== 'alertdialog') continue;
-    if (message === undefined || node.children?.some((child) =>
-      child.role === 'text' && !child.states?.hidden && (child.text ?? child.name) === message)) return node;
-    break;
+    if (!node || node.states?.hidden) return undefined;
+    if (isDialog(node)) return message === undefined || showsMessage(node, message) ? node : undefined;
   }
   return undefined;
 }
@@ -232,7 +242,7 @@ export function recordingIdScope(
     if (parent === undefined) break;
     if (record && parent !== record) continue;
     const row = parent === record;
-    const labelled = parent.role === 'alert' || parent.role === 'alertdialog' || (parent.role === 'group' && (parent.name || parent.text));
+    const labelled = isDialog(parent) || (parent.role === 'group' && (parent.name || parent.text));
     if (unique && !row && !labelled) continue;
     const withinTestId = stableId(parent);
     if (withinTestId !== undefined && alone({ withinTestId })) {

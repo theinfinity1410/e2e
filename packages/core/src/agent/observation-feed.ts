@@ -15,7 +15,7 @@ import { TestError } from '../internal/errors.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
-import { describeTarget, recordingTarget, withinKey, type Placement } from './actions.ts';
+import { describeTarget, recordingTarget, type Placement } from './actions.ts';
 import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from './executor.ts';
@@ -238,7 +238,8 @@ export class ObservationFeed {
     if (base === undefined) return undefined;
     const wasUniqueGlobal =
       relocateDescriptor(base, previous.nodes).kind === 'found' && matchedTierRank(base, previous.nodes) === 0;
-    const rawWithin = placement?.within === undefined ? undefined : withinKey(placement.within);
+    const rawWithin = placement?.within;
+    // Reject bare positional row labels ("1", "2") as a container discriminator: they stay put when rows reorder.
     const within = rawWithin !== undefined && !POSITIONAL_CONTAINER_KEY.test(rawWithin) ? rawWithin : undefined;
     const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
     const wasUniqueScoped =

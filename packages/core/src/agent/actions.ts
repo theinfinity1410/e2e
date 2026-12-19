@@ -1,5 +1,5 @@
 import type { ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { enclosingRow, firstLeafText, ownLabel, rowButtonLabels, rowButtons } from './container-label.ts';
+import { enclosingRow, firstLeafText, ownLabel, rowLabel } from './container-label.ts';
 import { redactNode, type NodeRedaction, type RedactedNode } from './observation.ts';
 import {
   isNodeAction,
@@ -58,12 +58,7 @@ export type RecordableAction =
 export interface Placement {
   /** The scope where the test ID alone identified this control on the original screen. */
   readonly idScope?: Pick<TraceTargetDescriptor, 'within' | 'withinTestId'> | 'ambiguous';
-  /**
-   * The container's key whole (`containerText`): describing the action
-   * redacts it with the ledger as it is then, and only then cuts it to the
-   * length `containerKey` gives, so a secret learned after the look is
-   * matched whole.
-   */
+  /** Keep the full scope until redaction, including secrets learned after this look. */
   readonly within?: string;
   readonly position?: TracePosition;
   readonly twinsWithoutTestId?: true;
@@ -78,23 +73,8 @@ export interface PlacedPoint extends Placement {
 
 /** Roles whose first text names the thing a control belongs to: a row's key, a list item's title. */
 const CONTAINER_ROLES: ReadonlySet<string> = new Set(['row', 'listitem', 'article', 'group', 'region', 'dialog', 'alert', 'alertdialog', 'tabpanel']);
-/** Longest container key kept. */
-const MAX_WITHIN_CHARS = 80;
-
-export function withinKey(text: string): string {
-  return bound(text, MAX_WITHIN_CHARS);
-}
 
 export function containerKey(
-  id: string,
-  nodes: ReadonlyMap<string, RedactedNode>,
-  parents: ReadonlyMap<string, string>,
-): string | undefined {
-  const text = containerText(id, nodes, parents);
-  return text === undefined ? undefined : withinKey(text);
-}
-
-export function containerText(
   id: string,
   nodes: ReadonlyMap<string, RedactedNode>,
   parents: ReadonlyMap<string, string>,
@@ -114,19 +94,17 @@ export function containerText(
     if (container !== undefined && (!record || container === record) && CONTAINER_ROLES.has(container.role ?? '')) {
       // Repeated action labels and icons identify the button, never its row.
       const row = container.role === 'row' || container.role === 'listitem' || container.role === 'article';
-      const leaf = namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container, row);
+      const leaf = namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container, row || container.role === 'dialog');
       // Native alerts can list Cancel before the title. Scope their buttons by the alert itself.
       const alert = container.role === 'alert' || container.role === 'alertdialog';
       const label = ownLabel(container);
-      // The group can be generic ("Actions") and the first cell can be a shared status.
-      if (groups.length) {
-        const labels = [...groups, ...rowButtonLabels(container, id), leaf, label].filter(Boolean);
-        return collapseText(JSON.stringify(labels));
+      if (row) {
+        if (!groups.length && leaf && squash(leaf) === own) return undefined;
+        return rowLabel(container, id, leaf, groups);
       }
-      const rowTitle = row && !leaf && !label ? rowButtons(container, id) : undefined;
-      const key = alert || (container.role === 'group' && label) ? label : leaf ?? label ?? rowTitle;
+      const key = alert || (container.role === 'group' && label) ? label : leaf ?? label;
       const clean = key === undefined ? '' : collapseText(key);
-      return clean === '' || squash(withinKey(clean)) === own ? undefined : clean;
+      return clean === '' || squash(clean) === own ? undefined : clean;
     }
     came = cursor;
     cursor = parents.get(cursor);
@@ -218,12 +196,12 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
   const { target: targetPlace, destination: destinationPlace } = actionEnds(action);
   const target = describePlaced(targetPlace, redaction);
   const destination = describePlaced(destinationPlace, redaction);
-  // Compared as replay compares keys: a secret past the cut leaves the key, and so the twins counted on it, as they were.
+  // A prefix can discard the only part that distinguishes two records.
   const unsafeTarget = [targetPlace, destinationPlace].some((place) => {
     if (place?.idScope === 'ambiguous') return true;
     const parent = place?.idScope?.withinTestId;
     if (parent !== undefined && redaction.redact(parent) !== parent) return true;
-    return place?.within !== undefined && withinKey(redaction.redact(place.within)) !== withinKey(place.within);
+    return place?.within !== undefined && (place.within.length > MAX_TRACE_DESCRIPTOR_CHARS || redaction.redact(place.within) !== place.within);
   });
   const where = describeForSummary(target);
   const safe = (value: string) => quote(redaction.redact(sanitizeText(value)));
@@ -324,7 +302,7 @@ function describePlaced(placement: ActionEnd | undefined, redaction: NodeRedacti
   if (described === undefined) return undefined;
   return {
     ...described,
-    ...(placement.within === undefined ? {} : { within: withinKey(redaction.redact(placement.within)) }),
+    ...(placement.within === undefined ? {} : { within: redaction.redact(placement.within) }),
     ...(placement.position === undefined ? {} : { position: placement.position }),
     ...(placement.twinsWithoutTestId === undefined ? {} : { twinsWithoutTestId: placement.twinsWithoutTestId }),
     ...(placement.countedOnEarlierLook === undefined ? {} : { countedOnEarlierLook: placement.countedOnEarlierLook }),

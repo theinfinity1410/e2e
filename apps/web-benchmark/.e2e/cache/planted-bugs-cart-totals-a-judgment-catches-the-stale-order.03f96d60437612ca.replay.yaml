@@ -26,7 +26,7 @@ steps:
       role: button
       name: +
       testId: increase-tee
-      within: Organic Cotton Tee
+      within: '["-","Organic Cotton Tee"]'
 
   - name: tap
     summary: tap button "+" in "Organic Cotton Tee"
@@ -34,7 +34,7 @@ steps:
       role: button
       name: +
       testId: increase-tee
-      within: Organic Cotton Tee
+      within: '["-","Organic Cotton Tee"]'
 
 metadata:
   key: 03f96d60437612cade7c6bd1d0ec291efb69e030fa2c6fd77cb84aa3e3acdf0c
@@ -45,4 +45,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: f1db572c5a239861ad641c3055f53032cf9120279adf8c6d97d02d7cbcb8fde4
+# e2e-checksum: 966457c7f9edc42b77076bcb942b48456866910e70f084f77b4ef299f2a25ce9

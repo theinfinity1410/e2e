@@ -16,6 +16,10 @@ import type { ExecutorActions } from '@e2e-dev/core/lib/agent/executor';
 import type { SettleMode } from '@e2e-dev/core/lib/agent/settle-policy';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
+import { defineEngine, EngineError, LOCATOR_ACTION_KINDS } from '@e2e-dev/core/lib/engine/index';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
+import { startWith } from '../helpers/fake-engine.ts';
+import { snapshot as engineSnapshot } from '../helpers/snapshot.ts';
 import { redacted, redactedNodes } from '../helpers/redacted.ts';
 import type { JsonValue } from '@e2e-dev/core/lib/types';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
@@ -771,6 +775,38 @@ describe('StepTraceSession', () => {
     }
   });
 
+  it.each([true, false])('rechecks the recorded alert after a stale tap (same message %s)', async (same) => {
+    const taps: string[] = [];
+    const location = 'https://fixture.test/settings';
+    const engine = defineEngine({
+      name: 'fake', version: '1', platform: 'custom',
+      start: startWith({
+        actions: { kinds: LOCATOR_ACTION_KINDS },
+        observe: async () => {
+          if (taps.length === 2) return engineSnapshot([savedMarker], { location });
+          const text = !taps.length || same ? 'Record voice notes' : 'Share location';
+          return engineSnapshot([{ ref: { id: 'dialog', revision: '' }, role: 'alert', name: 'Permission', children: [
+            { ref: { id: 'msg', revision: '' }, role: 'text', text },
+            { ref: { id: taps.length ? 'new' : 'old', revision: '' }, role: 'button', name: 'Allow', testId: 'allow' },
+          ] }], { location });
+        },
+        perform: async (ref) => {
+          taps.push(ref.id);
+          if (taps.length === 1) throw new EngineError('NODE_STALE', 'remounted', { retryable: true });
+        },
+      }),
+    });
+    const context = entryContext({ startPath: location, actions: [{ name: 'tap', summary: 'allow', target: { role: 'button', testId: 'allow', alertText: 'Record voice notes' } }] });
+    const { fixtures } = await attemptFixtures(engine, {
+      cache: { ...context, mode: 'read-only', strict: { advice: 're-record', recordAdvice: 'record' } },
+      config: { agents: { default: { executor: { name: 'test', async runStep() { throw new Error('unexpected hand-off'); } } } } },
+    });
+    const step = fixtures.agent.act('allow voice notes');
+    if (same) await step;
+    else await expect(step).rejects.toMatchObject({ code: 'REPLAY_STALE' });
+    expect(taps).toEqual(same ? ['old', 'new'] : ['old']);
+  });
+
   it.each([{ withinTestId: 'mic' }, { within: 'Enable microphone?' }, { alertText: 'Record voice notes' }])('accepts only the targeted alert with scope %j', async (scope) => {
     const allow: SemanticNode = { ref: { id: 'allow', revision: 'r1' }, role: 'button', testId: 'allow' };
     const message: SemanticNode = { ref: { id: 'purpose', revision: 'r1' }, role: 'text', name: 'Record voice notes' };
@@ -791,10 +827,16 @@ describe('StepTraceSession', () => {
       actions: { navigate: async () => undefined, tap: async ({ id }: { id: string }) => taps.push(id) } as unknown as ExecutorActions,
     }).begin();
     expect((await run([dialog, allow, message]))?.status).toBe('passed');
-    if ('alertText' in scope) expect(await run([{ ...dialog, children: [allow] }, allow])).toBeUndefined();
+    if ('alertText' in scope) {
+      const body: SemanticNode = { ref: { id: 'body', revision: 'r1' }, role: 'group', children: [{ ...message, role: 'paragraph' }] };
+      expect((await run([{ ...dialog, children: [allow, body] }, allow, body]))?.status).toBe('passed');
+      for (const child of [{ ...body, states: { hidden: true } }, { ...body, role: 'button' }, { ...body, role: 'dialog' }]) {
+        expect(await run([{ ...dialog, children: [allow, child] }, allow, child])).toBeUndefined();
+      }
+    }
     const warning: SemanticNode = { ref: { id: 'other', revision: 'r1' }, role: 'alert', name: 'Account locked' };
     expect(await run([dialog, allow, warning])).toBeUndefined();
-    expect(taps).toEqual(['allow']);
+    expect(taps).toEqual('alertText' in scope ? ['allow', 'allow'] : ['allow']);
   });
 
   it.each([

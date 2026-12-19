@@ -28,7 +28,7 @@ steps:
       name: Accept terms
       testId: accept-terms
       selector: id=accept-terms
-      within: Deterministic agreement paragraph 8 of 14. Nothing in this section is actionabl…
+      within: Deterministic agreement paragraph 8 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.
 
   - name: tap
     summary: tap group "Continue"
@@ -47,4 +47,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 6f3723e830cd69badd5c8e6c014a41cec62df4fdf618859311c91020b7eaeae6
+# e2e-checksum: c2c8035d4cefc5439461d4d4b3bdd3a161ed75bef24492081e75bcca85d06f96

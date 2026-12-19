@@ -34,7 +34,7 @@ steps:
     target:
       role: menuitem
       name: Delete
-      within: Launch Approval Draft
+      within: '["More actions for Launch Approval Draft","Launch Approval Draft"]'
 
   - name: tap
     summary: tap button "Remove" in "Remove Playbook"
@@ -60,4 +60,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: d3b44df8b5636dee1d2604c6b07f1ca19e18855eae04bc528300a28203aa3c45
+# e2e-checksum: edf70386be54e76247e661edd41519df455f42c49180db21caa0030472f2e6c3

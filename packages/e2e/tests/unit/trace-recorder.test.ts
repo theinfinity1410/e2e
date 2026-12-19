@@ -74,11 +74,11 @@ describe('TraceRecorder', () => {
     expect(rowed.finalize(conclusion)?.truncated).toBeUndefined();
   });
 
-  it('poisons a trace whose container key holds a secret learned after the look, and keeps already-redacted or past-cap keys', () => {
+  it('requires the entire row identity to survive redaction and fit the descriptor limit', () => {
     const token = 'tok_live_9f8e7d6c5b4a3210';
     const icon = redacted({ ref: { id: 'i', revision: 'r1' }, role: 'button', name: 'Delete' });
     const learned = makeRecorder({ secrets: new Map([['deployToken', token]]) });
-    learned.record({ name: 'tap', node: icon, within: `Deploy key ${token}` });
+    learned.record({ name: 'tap', node: icon, within: `Deploy key ${'x'.repeat(80)} ${token}` });
     const trace = learned.finalize(conclusion);
     expect(trace?.truncated).toBe(true);
     const serialized = JSON.stringify(trace);
@@ -89,9 +89,9 @@ describe('TraceRecorder', () => {
     known.record({ name: 'tap', node: icon, within: 'Deploy key <secret:deployToken>' });
     expect(known.finalize(conclusion)?.truncated).toBeUndefined();
 
-    const past = makeRecorder({ secrets: new Map([['deployToken', token]]) });
-    past.record({ name: 'tap', node: icon, within: `Deploy key ${'x'.repeat(80)} ${token}` });
-    expect(past.finalize(conclusion)?.truncated).toBeUndefined();
+    const oversized = makeRecorder();
+    oversized.record({ name: 'tap', node: icon, within: 'Shared group '.repeat(25) + 'Budget' });
+    expect(oversized.finalize(conclusion)?.truncated).toBe(true);
   });
 
   it('records durable descriptors and readable summaries, and returns undefined when nothing committed', () => {

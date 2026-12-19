@@ -418,23 +418,30 @@ Delete the file, or run `e2e cache clear`, to record it again.
 If you save through an open editor while e2e replaces or evicts a recording,
 look for your edit in the hidden `.<filename>.<version>.previous` files.
 These copies accumulate until you run `e2e cache clear`. Recover any edits
-first. Conflicting saves in `.bak` files survive a clear.
+first. Stop all runs that write to this cache before clearing it. A concurrent
+writer can restore a recording after the clear.
 
 Use a filesystem that supports hard links for writable caches. If a writer
 stops during replacement, replay can still read `.<filename>.replacing` when
 the main file is missing. After all writers exit, restore that file to its
 original name or compare it with the newer recording and keep the version
 you want. `e2e cache clear` removes both versions. It reports writer locks
-but leaves them in place. Remove the leftover `.<16-character key prefix>.lock` to resume writes.
+but leaves them in place. Both `.<16-character key prefix>.lock` and `.bak`
+files can contain complete recordings. A `.bak` can come from conflicting
+saves or an interrupted eviction. After all writers exit, recover any edits
+and remove leftover locks to resume writes. Remove backups separately if
+you want to erase the cache.
 
 If a system dialog changes its title or test IDs between OS versions, you can
 scope its button by setting `alertText` on the target. The dialog must contain
 that exact message in a visible text node before replay can tap the button.
 
 When recording an action, e2e prefers a stable, unique test ID. Replay
-also checks the control's exact `actionLabel` when it has an accessible
-name or visible text, and preserves a recorded input placeholder. If the ID
-moves from `Pay` to `Refund`, replay stops.
+checks the control's exact `actionLabel` against its accessible name, falling
+back to visible text if there is no name. Either source can supply the same
+label. If the ID moves from `Pay` to `Refund`, replay stops. Replay also checks
+any recorded input placeholder and row or dialog scope, including on a retry
+after the control is replaced.
 To allow a trailing count to change from `Checkout (3)` to `Checkout (5)`,
 replace `actionLabel` with `actionLabelPattern: Checkout ({integer})`.
 If an unlabelled wrapper carries the ID and its only child is a button,

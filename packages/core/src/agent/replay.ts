@@ -349,7 +349,7 @@ export async function replayTrace(
             break;
           }
           const relocated = await relocate(host, planned.list.descriptor, look);
-          if (relocated.kind === 'found') await host.actions.scrollUntil(planned.text, planned.direction, { id: relocated.id });
+          if (relocated.kind === 'found') await host.actions.scrollUntil(planned.text, planned.direction, new ReplayTarget(planned.list.descriptor, relocated));
           else if ((planned.list.spans ?? 0) >= MAIN_LIST_SHARE) await host.actions.scrollUntil(planned.text, planned.direction);
           else return stop(relocated.failure);
           break;

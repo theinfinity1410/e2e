@@ -99,6 +99,17 @@ describe('HandleSession operations', () => {
 });
 
 describe('HandleSession app lifecycle', () => {
+  it('discards a replay capture that returns after its caller abandoned it', async () => {
+    const caller = new AbortController();
+    const session = await openOver({
+      observe: async () => {
+        caller.abort();
+        return { root: { ref: { id: 'late', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } };
+      },
+    });
+    await expect(session.observe({ ...OP, signal: caller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+
   it('lets the handle serve reads while an open is in flight', async () => {
     let finish!: () => void;
     const opening = new Promise<void>((resolve) => { finish = resolve; });

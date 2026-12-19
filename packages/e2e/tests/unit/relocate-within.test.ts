@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { redacted } from '../helpers/redacted.ts';
-import { containerKey, containerText, describeAction, parentsOf } from '@e2e-dev/core/lib/agent/actions';
+import { containerKey, describeAction, parentsOf } from '@e2e-dev/core/lib/agent/actions';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { describePosition, recordingIdScope, relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
 
@@ -82,16 +82,18 @@ describe('container keys', () => {
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
   });
 
-  it.each(['row', 'group'])('checks the title of a recycled %s even with unique IDs', (role) => {
+  it.each([
+    ['row', 'Actions'], ['row', 'Actions '.repeat(12)], ['row', ''], ['group', ''],
+  ])('checks the title of a recycled %s even with unique IDs (group "%s")', (role, groupName) => {
     const confirm = redacted({ ref: { id: 'b', revision: 'r' }, role: 'button', name: 'Archive', testId: 'archive' });
-    const page = (name: string, group = 'Actions') => {
+    const page = (name: string, group = groupName) => {
       const title = redacted({ ref: { id: 't', revision: 'r' }, role: 'button', name });
       const menu = redacted({ ref: { id: 'm', revision: 'r' }, role: 'group', name: group, testId: 'menu', children: [confirm] });
       const status = redacted({ ref: { id: 'a', revision: 'r' }, role: 'text', text: 'Active' });
       const shared = redacted({ ref: { id: 's', revision: 'r' }, role: 'button', name: 'Delete' });
       const scope = redacted({ ref: { id: 'r', revision: 'r' }, testId: 'item', role,
-        ...(role === 'group' ? { name } : {}), children: [status, shared, title, role === 'row' ? menu : confirm] });
-      return new Map([scope, confirm, title, status, shared, ...(role === 'row' ? [menu] : [])].map((node) => [node.ref.id, node]));
+        ...(role === 'group' ? { name } : {}), children: [status, shared, title, group ? menu : confirm] });
+      return new Map([scope, confirm, title, status, shared, ...(group ? [menu] : [])].map((node) => [node.ref.id, node]));
     };
     const nodes = page('Budget');
     const parents = parentsOf(nodes);
@@ -100,7 +102,23 @@ describe('container keys', () => {
     const key = describeAction({ name: 'tap', node: confirm, within, idScope }, { redact: identity, redactCut: identity }).target!;
     expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
     expect(relocateDescriptor(key, page('Forecast'))).toMatchObject({ kind: 'failed' });
-    if (role === 'row') expect(relocateDescriptor(key, page('Budget', 'Actions for Forecast'))).toMatchObject({ kind: 'failed' });
+    if (groupName) expect(relocateDescriptor(key, page('Budget', 'Actions for Forecast'))).toMatchObject({ kind: 'failed' });
+  });
+
+  it('keeps a confirmation in its original dialog even when its ID is unique', () => {
+    const confirm = redacted({ ref: { id: 'b', revision: 'r' }, role: 'button', name: 'Confirm', testId: 'confirm' });
+    const page = (text: string) => {
+      const message = redacted({ ref: { id: 'm', revision: 'r' }, role: 'text', text });
+      const dialog = redacted({ ref: { id: 'd', revision: 'r' }, role: 'dialog', children: [confirm, message] });
+      return new Map([dialog, confirm, message].map((node) => [node.ref.id, node]));
+    };
+    const nodes = page('Archive Budget?');
+    const parents = parentsOf(nodes);
+    const within = containerKey('b', nodes, parents)!;
+    const idScope = recordingIdScope(confirm, within, nodes, parents)!;
+    const key = describeAction({ name: 'tap', node: confirm, within, idScope }, { redact: identity, redactCut: identity }).target!;
+    expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
+    expect(relocateDescriptor(key, page('Archive Forecast?'))).toMatchObject({ kind: 'failed' });
   });
 
   it('requires the button label even at an explicitly recorded position', () => {
@@ -158,7 +176,7 @@ describe('container keys', () => {
     expect(described.summary).toBe('tap button "Delete" in "Budget draft"');
   });
 
-  it('masks a secret learned after the look that the key\'s length limit would cut, and replay still finds the row by it', () => {
+  it('masks a secret learned after the look and still finds the row by its complete key', () => {
     const token = 'tok_live_9f8e7d6c5b4a3210fedcba9876543210';
     const row = (redaction?: SecretLedger) => {
       const cell: SemanticNode = { ref: { id: 'c', revision: 'r' }, role: 'cell', text: `Deploy key ${'x'.repeat(61)} ${token} rotated` };
@@ -166,13 +184,14 @@ describe('container keys', () => {
       const tree: SemanticNode = { ref: { id: 'row', revision: 'r' }, role: 'row', children: [cell, button] };
       return new Map([cell, button, tree].map((node) => [node.ref.id, redacted(node, redaction)]));
     };
+    // Observed before the secret resolved: the tree holds it as the app shows it, even beyond the first 80 characters.
     const seen = row();
-    const within = containerText('d', seen, parentsOf(seen));
+    const within = containerKey('d', seen, parentsOf(seen));
     expect(within).toContain(token);
 
     const ledger = new SecretLedger([['deployToken', token]]);
     const described = describeAction({ name: 'tap', node: seen.get('d')!, within: within! }, ledger);
-    expect(described.target?.within).toBe(`Deploy key ${'x'.repeat(61)} <secre…`);
+    expect(described.target?.within).toBe(`Deploy key ${'x'.repeat(61)} <secret:deployToken> rotated`);
     // The twins were counted on the key as seen, so the recording that keeps this cannot replay (TraceRecorder).
     expect(described.unsafeTarget).toBe(true);
     expect(JSON.stringify(described)).not.toContain(token.slice(0, 6));

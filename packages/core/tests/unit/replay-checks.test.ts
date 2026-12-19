@@ -29,17 +29,19 @@ describe('replay checks', () => {
     ]) expect(readChecks([saved, clause])).toBeUndefined();
   });
 
-  it('checks every sibling button when the status changes and has no test ID', () => {
+  it.each([true, false])('checks every sibling button when the status changes (stable ID %s)', (stable) => {
     const row = (text: string, name: string) => {
-      const status = node('status', { text });
+      const status = node('status', { text, ...(stable && { testId: 'payment' }) });
+      const badge = node('badge', { text: 'Active' });
       const buttons = [node('archive', { role: 'button', name: 'Archive' }), node('title', { role: 'button', name })];
-      return [node('row', { role: 'row', testId: 'item', children: [status, ...buttons] }), status, ...buttons] as const;
+      return [node('row', { role: 'row', testId: 'item', children: [status, badge, ...buttons] }), status, badge, ...buttons] as const;
     };
     const paid = row('Paid', 'Budget');
     const nodes = new Map(paid.map((item) => [item.ref.id, item]));
     const locator = resultLocator(paid[1], 'exact', nodes, parentsOf(nodes));
     const checks = [{ ...locator, check: 'exact', expected: 'Paid' }] as const;
     expect(checkFailure(checks, row('Pending', 'Budget'), paid)).toBeUndefined();
+    expect(checkFailure(checks, row('Pending', 'Budget'), row('Paid', 'Forecast'))).toBeDefined();
     expect(checkFailure(checks, row('Pending', 'Forecast'), paid)).toBe('ambiguous-baseline');
   });
 

@@ -32,7 +32,7 @@ import { FIRST_SCREEN, type EngineCall } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
 import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, normalizeNetworkEvent, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
-import { engineCall, raceAbort } from './timing.ts';
+import { callAborted, engineCall, raceAbort } from './timing.ts';
 import {
   EngineError,
   type GrammarVerb,
@@ -632,6 +632,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
         ...(observeOptions?.scale === undefined ? {} : { scale: observeOptions.scale }),
       });
+      if (operation.signal.aborted) throw callAborted(operation.signal, 'observation');
       const withheld = leftFileApp(snapshot.location, declared.baseUrl);
       if (withheld !== undefined && automated) {
         throw new ConfigurationError('POLICY_DENIED', withheld);

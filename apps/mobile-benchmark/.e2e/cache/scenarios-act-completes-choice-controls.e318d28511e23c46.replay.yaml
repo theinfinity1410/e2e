@@ -23,7 +23,7 @@ steps:
       name: Cheese
       testId: topping-cheese
       selector: id=topping-cheese
-      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
     checked: true
 
   - name: check
@@ -33,7 +33,7 @@ steps:
       name: Olives
       testId: topping-olives
       selector: id=topping-olives
-      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
     checked: true
 
   - name: check
@@ -42,7 +42,7 @@ steps:
       role: switch
       testId: rush-delivery
       selector: id=rush-delivery
-      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
     checked: true
 
   - name: tap
@@ -52,7 +52,7 @@ steps:
       name: Medium
       testId: size-medium
       selector: id=size-medium
-      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
 
   - name: tap
     summary: tap textbox "Ring the doorbell twice" in "Order a Medium pizza with exactly Chees…"
@@ -62,7 +62,7 @@ steps:
       testId: delivery-notes
       placeholder: Ring the doorbell twice
       selector: id=delivery-notes
-      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
 
   - name: dismissKeyboard
     summary: dismiss the keyboard
@@ -74,7 +74,7 @@ steps:
       name: Place order
       testId: place-order
       selector: id=place-order
-      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).
 
 metadata:
   key: e318d28511e23c46b2f37c61f2d029fa5b692c8723722b0be2c89d594800c720
@@ -85,4 +85,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: f1a98d1395a3892690d1823daa18d8f934c596c16bf508bfd6f1f54b91240ab1
+# e2e-checksum: 3382170af5c42768a3beb82fe7dfbf1fa1e207d13d04a9c02308080fa5443d24
