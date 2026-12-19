@@ -19,6 +19,7 @@ dist/
 # Left in older checkouts by runs before results/ held each test's trace page and artifacts.
 **/.e2e/artifacts/
 **/.e2e/traces/
+**/.e2e/cache/.*.replay.yaml.previous
 # No .e2e/cache/ rule: the benchmarks commit theirs (AGENTS.md, "Committed recordings").
 packages/e2e/tests/tmp-projects/
 # The e2e package ships the repository skill (skills/e2e); the build copies it here.

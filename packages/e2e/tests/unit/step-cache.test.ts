@@ -219,7 +219,7 @@ describe('StepTraceSession', () => {
     ] });
     let replayEligible = true;
     const visited: string[] = [];
-    const host = makeHost(['/start', '/first']);
+    const host = makeHost(['/start', '/first'], [[], [savedMarker]]);
     const replaySession = makeSession(replayCache, {
       ...host,
       get traceEligible() { return replayEligible; },
@@ -317,6 +317,27 @@ describe('StepTraceSession', () => {
     expect(stagedTrace(context).verify).toEqual([savedCheck]);
   });
 
+  it('compares intermediate replay alerts after a tool registers a secret', async () => {
+    const ledger = new SecretLedger();
+    const alert: SemanticNode = { ref: { id: 'a', revision: '1' }, role: 'alert', name: 'Code token-2718-value' };
+    const paths = ['/home', '/cart', '/done'];
+    const host = makeHost(paths);
+    const context = entryContext({ actions: [
+      { name: 'navigate', url: '/cart', summary: 'open cart' },
+      { name: 'navigate', url: '/done', summary: 'confirm' },
+    ] });
+    const session = makeSession(context, {
+      ...host,
+      actions: { ...host.actions, navigate: async () => { ledger.register('token', 'token-2718-value'); } },
+      observe: async () => {
+        const path = paths.shift() ?? '/done';
+        const nodes = redactedNodes(path === '/done' ? [savedMarker] : [alert], ledger);
+        return { kind: 'semantic', nodes, path, viewport: { width: 1280, height: 720 } };
+      },
+    }, { redact: ledger.redact, redactCut: ledger.redactCut });
+    expect(await session.begin()).toMatchObject({ status: 'passed' });
+  });
+
   it('stages validated checks on the same route, across navigation and after removal', async () => {
     const heading: SemanticNode = { ref: { id: 'h', revision: 'r1' }, role: 'heading', name: 'Storage' };
     const button: SemanticNode = { ref: { id: 'b', revision: 'r1' }, role: 'button', name: 'Save marker' };
@@ -350,6 +371,21 @@ describe('StepTraceSession', () => {
     const hidden = { within: 'items', role: 'listitem', name: 'Item A', check: 'hidden' } as const;
     await removedSession.conclude('passed', 'deleted', undefined, [hidden, savedCheck]);
     expect(stagedTrace(removed).verify).toEqual([hidden, savedCheck]);
+  });
+
+  it('does not reuse the original path for two navigations chosen from the same screen', async () => {
+    const cache = fakeContext(noEntry.store.read);
+    const host = makeHost(['/home', '/checkout'], [[], [savedMarker]]);
+    const home = { kind: 'semantic' as const, path: '/home', nodes: nodeMap([]), viewport: { width: 1280, height: 720 } };
+    const session = makeSession(cache, { ...host, latest: () => home });
+    await session.begin();
+    for (const url of ['/cart', '/checkout']) {
+      session.beforeDispatch();
+      session.record({ name: 'navigate', url });
+    }
+    await session.conclude('passed', 'checked out', undefined, [savedCheck]);
+    const replay = makeSession(entryContext(stagedTrace(cache)), makeHost(['/home', '/cart', '/checkout'], [[], [], [savedMarker]]));
+    expect(await replay.begin()).toMatchObject({ status: 'passed' });
   });
 
   it('stops before Pay when an intermediate link opens a different order', async () => {

@@ -37,7 +37,9 @@ const RECORDING_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-f0-9]{16})\.replay\.yaml$
 /** Files earlier releases wrote, which no longer replay: a JSON entry per key digest and its writer's leftovers. */
 const LEGACY_FILE = /^[a-f0-9]{64}\.json(?:\.[a-f0-9]{16}\.tmp)?$/u;
 
-/** A crashed writer's unpublished recording. Backups may contain edits and are never cleared. */
+const PREVIOUS_SUFFIX = '.previous';
+
+/** A crashed writer's unpublished recording. Conflicting .bak files are never cleared. */
 const TEMPORARY_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-f0-9]{16}\.replay\.yaml\.[a-f0-9]{16}\.tmp$/u;
 
 export type CacheReadResult =
@@ -104,6 +106,7 @@ export function storeFileKind(name: string): 'recording' | 'legacy' | 'temporary
   if (RECORDING_FILE.test(name)) return 'recording';
   if (LEGACY_FILE.test(name)) return 'legacy';
   if (TEMPORARY_FILE.test(name)) return 'temporary';
+  if (name.startsWith('.') && name.endsWith(PREVIOUS_SUFFIX) && RECORDING_FILE.test(name.slice(1, -PREVIOUS_SUFFIX.length))) return 'temporary';
   return undefined;
 }
 
@@ -174,7 +177,7 @@ export class FileCacheStore implements CacheStore {
     const names = await this.namesFor(keyHash);
     if (names.length > 1) throw new Error(`${names.length} recordings share key ${keyHash}; none was evicted`);
     if (names[0] === undefined) return;
-    if (!(await this.replace(names[0], keyHash))) {
+    if (!(await this.replace(names[0], keyHash)) || (await this.namesFor(keyHash)).length > 0) {
       throw new Error(`${names[0]} was edited or cannot be read, so it is kept`);
     }
   }
@@ -183,6 +186,10 @@ export class FileCacheStore implements CacheStore {
   private async replace(name: string, keyHash: string, pending?: string): Promise<boolean> {
     if (!(await this.replaceable(name, keyHash))) return false;
     const file = join(this.directory, name);
+    const previous = `.${name}${PREVIOUS_SUFFIX}`;
+    const recovery = join(this.directory, previous);
+    // Keep the displaced inode through the next update. An editor may still have it open for writing.
+    if (await this.replaceable(previous, keyHash)) await unlink(recovery);
     const backup = `${name}.${randomBytes(8).toString('hex')}.bak`;
     const claimed = join(this.directory, backup);
     try {
@@ -199,8 +206,8 @@ export class FileCacheStore implements CacheStore {
       restore = false;
       return published;
     } finally {
-      // Two editor saves can race the same operation. Keep both versions in that case.
-      if (!restore || await publish(claimed, file)) await unlink(claimed);
+      // If both names were saved concurrently, leave the displaced version in its own backup.
+      if (await publish(claimed, restore ? file : recovery)) await unlink(claimed);
     }
   }
 

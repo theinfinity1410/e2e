@@ -58,7 +58,10 @@ describe('container keys', () => {
     const renamed = redacted({ ...button, name: 'Checkout (5)' });
     nodes.set('b', renamed);
     nodes.set('w', redacted({ ...wrapper, children: [renamed] }));
-    expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
+    expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
+    const counter = { ...key, buttonLabel: 'Checkout ({integer})' };
+    expect(relocateDescriptor(counter, nodes)).toEqual({ kind: 'found', id: 'b' });
+    expect(relocateDescriptor({ ...counter, within: 'Other cart' }, nodes)).toMatchObject({ kind: 'failed' });
     nodes.set('b', redacted({ ...button, name: 'Refund' }));
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
     nodes.set('b', renamed);
@@ -66,6 +69,30 @@ describe('container keys', () => {
     nodes.set('other', other);
     nodes.set('w', redacted({ ...wrapper, children: [renamed, other] }));
     expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
+  });
+
+  it.each(['row', 'group'])('checks the title of a recycled %s even with unique IDs', (role) => {
+    const confirm = redacted({ ref: { id: 'b', revision: 'r' }, role: 'button', name: 'Archive', testId: 'archive' });
+    const page = (name: string) => {
+      const title = redacted({ ref: { id: 't', revision: 'r' }, role: 'button', name });
+      const scope = redacted({ ref: { id: 'r', revision: 'r' }, testId: 'item', role,
+        ...(role === 'group' ? { name } : {}), children: [confirm, title] });
+      return new Map([scope, confirm, title].map((node) => [node.ref.id, node]));
+    };
+    const nodes = page('Budget');
+    const parents = parentsOf(nodes);
+    const within = containerKey('b', nodes, parents)!;
+    const idScope = recordingIdScope(confirm, within, nodes, parents)!;
+    const key = describeAction({ name: 'tap', node: confirm, within, idScope }, { redact: identity, redactCut: identity }).target!;
+    expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
+    expect(relocateDescriptor(key, page('Forecast'))).toMatchObject({ kind: 'failed' });
+  });
+
+  it('requires the button label even at an explicitly recorded position', () => {
+    const nodes = new Map(['Refund', 'Pay'].map((name) => [name, redacted({ ref: { id: name, revision: 'r' }, role: 'button', testId: 'shared', name })]));
+    const key = { role: 'button', testId: 'shared', position: { index: 0, of: 2 }, buttonLabel: 'Pay' };
+    expect(relocateDescriptor(key, nodes)).toMatchObject({ kind: 'failed' });
+    expect(relocateDescriptor({ ...key, buttonLabel: 'Refund' }, nodes)).toEqual({ kind: 'found', id: 'Refund' });
   });
 
   it('records a calculator key independently of the display but honors an explicit scope', () => {

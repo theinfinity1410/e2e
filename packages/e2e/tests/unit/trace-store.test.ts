@@ -124,27 +124,39 @@ steps:
     expect(await readFile(file, 'utf8')).toBe('steps: [torn');
   });
 
-  it.each(['replace', 'evict', 'publish'])('keeps an editor save racing a cache %s', async (operation) => {
+  it.each(['replace', 'evict', 'publish', 'save during eviction'])('keeps an editor save racing a cache %s', async (operation) => {
     const { directory, store } = await makeStore();
     await store.write(KEY, payload);
     const file = path.join(directory, FILE);
     const edited = (await readFile(file, 'utf8')) + '# manual edit\n';
     const rename = fs.rename;
     const move = vi.spyOn(fs, 'rename').mockImplementationOnce(async (source, destination) => {
-      if (operation !== 'publish') await writeFile(file, edited);
+      const late = operation === 'publish' || operation === 'save during eviction';
+      if (!late) await writeFile(file, edited);
       await rename(source, destination);
-      if (operation === 'publish') await writeFile(file, edited);
+      if (late) await writeFile(file, edited);
     });
     syncBuiltinESMExports();
     try {
-      if (operation === 'evict') await expect(store.delete(KEY)).rejects.toThrow('kept');
+      if (operation === 'evict' || operation === 'save during eviction') await expect(store.delete(KEY)).rejects.toThrow('kept');
       else expect(await store.write(KEY, payload)).toBeUndefined();
       expect(await readFile(file, 'utf8')).toBe(edited);
-      expect(await readdir(directory)).toEqual([FILE]);
+      expect(await store.recordings()).toHaveLength(1);
     } finally {
       move.mockRestore();
       syncBuiltinESMExports();
     }
+  });
+
+  it('retains an in-place save through a handle opened before replacement', async () => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, payload);
+    const previous = path.join(directory, `.${FILE}.previous`);
+    await using editor = await fs.open(path.join(directory, FILE), 'a');
+    expect(await store.write(KEY, { ...payload, summary: 'updated' })).toBeDefined();
+    await editor.appendFile('# manual change\n');
+    expect(await readFile(previous, 'utf8')).toContain('# manual change');
+    expect(await store.read(KEY)).toMatchObject({ status: 'hit', entry: { payload: { summary: 'updated' } } });
   });
 
   it('rejects an edited target or route whose misspelling would remove a replay constraint', async () => {
@@ -186,11 +198,11 @@ steps:
     const { directory, store } = await makeStore();
     await store.write(KEY, payload);
     await store.delete(KEY);
-    expect(await readdir(directory)).toEqual([]);
+    expect(await store.read(KEY)).toEqual({ status: 'miss' });
     await store.delete(KEY);
     const readOnly = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: false });
     await store.write(KEY, payload);
     await readOnly.delete(KEY);
-    expect(await readdir(directory)).toEqual([FILE]);
+    expect(await store.read(KEY)).toMatchObject({ status: 'hit' });
   });
 });

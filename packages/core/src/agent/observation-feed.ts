@@ -4,7 +4,7 @@ import { TestError } from '../internal/errors.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
-import { describeTarget, withinKey, type Placement } from './actions.ts';
+import { describeTarget, recordingTarget, withinKey, type Placement } from './actions.ts';
 import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from './executor.ts';
@@ -240,7 +240,8 @@ export class ObservationFeed {
     if (this.accounting.replayingTrace) {
       const scope = placement?.idScope;
       if (!this.traceEligible || observation.path !== previous.path || scope === 'ambiguous') return undefined;
-      const target = scope ? { ...base, ...scope } : scopedBase;
+      const target = recordingTarget(scopedBase, scope, this.runtime);
+      if (!target || (scope?.within !== undefined && !target.within)) return undefined;
       const match = relocateDescriptor(target, observation.nodes);
       if (match.kind !== 'found' || matchedTierRank(target, observation.nodes) !== 0) return undefined;
       const node = observation.nodes.get(match.id);

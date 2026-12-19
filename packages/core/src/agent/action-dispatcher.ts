@@ -321,6 +321,7 @@ export class ActionDispatcher {
         this.assertAllowed('tool');
         this.accounting.reserveAction();
         await this.before();
+        this.assertAllowed('tool');
         this.typedRun = [];
       }
       const trace = this.accounting.replayingTrace ? undefined : this.options.trace();

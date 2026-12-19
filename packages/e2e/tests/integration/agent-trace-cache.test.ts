@@ -363,12 +363,14 @@ describe('trace cache: unconfirmed traces are withheld and poisoned entries evic
   it('evicts a previously good entry once its flow is implicated in a failure', async () => {
     project = createProject({ 'tests/act.e2e.ts': SUITE });
     await runExisting(project, options());
-    expect(readdirSync(cacheDir(project))).toHaveLength(1);
+    expect(await readEntries(project)).toHaveLength(1);
+    // Same instruction, stricter assertion: the replay self-finalizes, the
+    // assertion fails, and the entry must be evicted rather than kept.
     writeFileSync(path.join(project.dir, 'tests', 'act.e2e.ts'), WRONG_EXPECT_SUITE, 'utf8');
     const outcome = await runExisting(project, options());
     expect(outcome.exitCode).not.toBe(0);
     expect(records.at(-1)!.calls).toBe(0);
-    expect(readdirSync(cacheDir(project))).toHaveLength(0);
+    expect(await readEntries(project)).toHaveLength(0);
   }, 240_000);
 
   it('keeps a recording whose only check is a screenshot comparison the run ignores', async () => {

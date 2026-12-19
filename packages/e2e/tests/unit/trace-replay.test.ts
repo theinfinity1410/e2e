@@ -76,7 +76,9 @@ describe('verifyEndState', () => {
     const startedMs = Date.now();
     await expect(verifySaved(savedAfter(20_000, 120_000), 30_000)).resolves.toBe(true);
     expect(Date.now() - startedMs).toBe(20_000);
+    const handoff = Date.now();
     await expect(verifySaved(savedAfter(20_000, 18_000), 30_000)).resolves.toBe(false);
+    expect(Date.now() - handoff).toBeLessThan(18_000);
   });
 
   it('gives up the long end wait when waitMs expires, or immediately when the surface turns to pixels', async () => {
@@ -98,6 +100,14 @@ describe('replayTrace', () => {
     expect(outcome).toMatchObject({ completed: true, executed: 1 });
     expect(host.calls).toEqual(['tap']);
     expect(host.observations).toBe(0);
+  });
+
+  it('honors an edited path before a first key press', async () => {
+    const host = makeHost({ remainingMs: 50 });
+    const recorded = trace([{ name: 'pressKey', key: 'Enter', summary: 'submit', onPath: '/checkout' }]);
+    const outcome = await replayTrace(host, recorded, { initial: { ...screen([]), path: '/other' } });
+    expect(outcome.completed).toBe(false);
+    expect(host.calls).toEqual([]);
   });
 
   it('waits through a redirect and only acts on the record this run started on', async () => {

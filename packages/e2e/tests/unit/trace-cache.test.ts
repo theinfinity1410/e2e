@@ -167,6 +167,7 @@ describe('trace-2 callTool entry', () => {
   cyclic['self'] = cyclic;
 
   it.each<[string, Record<string, unknown>]>([
+    ['a path the tool cannot enforce', { onPath: '/checkout' }],
     ['no output digest', { outputDigest: undefined }],
     ['an input past the size cap', { input: { body: 'x'.repeat(17_000) } }],
     ['an input holding NaN', { input: { item: Number.NaN } }],

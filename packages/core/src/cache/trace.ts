@@ -640,7 +640,7 @@ export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace
 /** Rewrite locator text and expected values together so both refer to this run. */
 function mapCheckText(check: ReplayCheck, map: TraceTextMap): ReplayCheck | undefined {
   const mapped = { ...check };
-  for (const field of ['testId', 'name', 'text', 'within', 'expected'] as const) {
+  for (const field of ['testId', 'name', 'text', 'within', 'withinLabel', 'expected'] as const) {
     const value = check[field];
     if (value === undefined) continue;
     const next = map(value);

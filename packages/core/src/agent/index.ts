@@ -265,7 +265,7 @@ export function createAgentFixture(runtime: AgentContext): Agent {
         async (invocation) => {
           const observation = await invocation.observe();
           const judgment = await judgeAssertion(
-            runtime, invocation.agent, observation, { instruction: assertion, params, vision, hasUniqueParams: templates.length > 0 },
+            runtime, invocation, observation, { instruction: assertion, params, vision, hasUniqueParams: templates.length > 0 },
             (record) => askJudgment(invocation, assertion, observation, record),
           );
           invocation.note({ explanation: judgment.explanation });

@@ -4,7 +4,9 @@ import { resultLocator } from '../cache/relocate.ts';
 import { readRecording } from '../cache/store.ts';
 import { sha256Hex } from '../internal/ids.ts';
 import type { JsonValue, VisionMode } from '../types.ts';
-import type { AgentContext, AgentSelection } from './invocation.ts';
+import { withAbort, withTimeout } from '../internal/time.ts';
+import { AgentError } from './error.ts';
+import type { AgentContext, Invocation } from './invocation.ts';
 import type { AgentObservation, SemanticAgentObservation } from './observation.ts';
 import type { JudgmentResponse } from './protocol.ts';
 
@@ -26,7 +28,7 @@ function resolveChecks(screen: SemanticAgentObservation, picks: NonNullable<Judg
 /** Recheck a fresh observation without executing any recorded action. A miss still gets a live judge. */
 export async function judgeAssertion(
   runtime: AgentContext,
-  agent: AgentSelection,
+  invocation: Invocation,
   screen: AgentObservation,
   request: { instruction: string; params: Readonly<Record<string, JsonValue>> | undefined; vision: VisionMode; hasUniqueParams: boolean },
   judge: (record: boolean) => Promise<JudgmentResponse>,
@@ -35,15 +37,22 @@ export async function judgeAssertion(
   const { instruction, params, vision } = request;
   if (!cache || vision || request.hasUniqueParams || screen.kind !== 'semantic') return judge(false);
   if (screen.truncated || screen.pixels) return judge(false);
-  const { name, agentContext } = agent;
+  const { name, agentContext } = invocation.agent;
   const claim = cache.claimKey('assert', instruction, params, { name, context: agentContext });
   const { keyHash } = claim;
   const assertionDigest = evidenceDigest(screen);
   const nodes = [...screen.nodes.values()];
-  const read = cache.replayEligible ? await readRecording(cache.store, keyHash) : undefined;
+  invocation.checkDeadline();
+  const read = cache.replayEligible ? await withTimeout(
+    withAbort(() => readRecording(cache.store, keyHash), runtime.engine.signal, () => new AgentError('CANCELLED', 'agent.assert was cancelled')),
+    invocation.deadline.remaining(),
+    () => new AgentError('STEP_TIMEOUT', 'agent.assert timed out reading the replay cache'),
+  ) : undefined;
+  invocation.checkDeadline();
   const saved = read?.status === 'hit' ? read.entry.payload : undefined;
   const details = { entry: keyHash, replayedActions: 0, totalActions: 0 };
   if (saved?.assertionDigest === assertionDigest && assertionHolds(saved.verify, nodes)) {
+    invocation.checkDeadline();
     runtime.steps.attachAgentDetails({ cache: { ...details, mode: 'self-finalized' } });
     return { protocolVersion: 'agent-judgment-2', verdict: 'holds', explanation: 'Verified the recorded assertion on the current screen.' };
   }

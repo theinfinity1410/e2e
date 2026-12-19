@@ -13,6 +13,7 @@
  * make a node unequal to its own recording.
  */
 
+import { resultScopeLabel } from '../agent/container-label.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { containerKey, describeTarget, parentsOf, type Placement } from '../agent/actions.ts';
 import type { TracePosition, TraceTargetDescriptor } from './trace.ts';
@@ -173,7 +174,9 @@ export function resultLocator(node: RedactedNode, check: unknown, nodes: Readonl
       }
     }
   }
-  const scoped = within ? { within } : {};
+  const parent = within && [...nodes.values()].find((candidate) => candidate.testId === within);
+  const withinLabel = parent && resultScopeLabel(parent, node.ref.id);
+  const scoped = within ? { within, ...(withinLabel && { withinLabel }) } : {};
   const needsLabel = check === 'visible' && (node.name || node.text || node.value);
   if (testId && scope && !needsLabel) return { ...scoped, testId };
   if (node.role && node.name && check !== 'pattern') return { ...scoped, role: node.role, name: node.name };
@@ -206,7 +209,7 @@ export function recordingIdScope(
   const testId = stableId(node);
   if (testId === undefined) {
     const withinTestId = wrapperId(node, nodes, parents);
-    return withinTestId ? { withinTestId } : undefined;
+    return withinTestId ? { withinTestId, ...(within && { within }) } : undefined;
   }
   const alone = (scope: TraceTargetDescriptor) =>
     tierMatches({ kind: 'strict', descriptor: { testId, ...scope } }, nodes, scope.within).length === 1;
@@ -223,7 +226,7 @@ export function recordingIdScope(
     const withinTestId = stableId(parent);
     if (withinTestId !== undefined && alone({ withinTestId })) {
       // Virtualized rows can reuse the same ID for a different record.
-      return row && within !== undefined ? { withinTestId, within } : { withinTestId };
+      return (row || labelled) && within !== undefined ? { withinTestId, within } : { withinTestId };
     }
     if (row || labelled) {
       needsScope = true;
@@ -240,11 +243,6 @@ export function recordingIdScope(
 
 function isWrappedButton(target: TraceTargetDescriptor): boolean {
   return target.role === 'button' && !!target.withinTestId && isAnonymous(target);
-}
-
-/** Allow a trailing counter to change without treating prices or record numbers as counters. */
-function buttonIdentity(label: string): string {
-  return label.replace(/ \(\d+\)$/u, ' (#)');
 }
 
 /** A recorded ID stands alone. Neither a matching label nor a pixel can settle a duplicate. */
@@ -279,17 +277,19 @@ export function relocateDescriptor(
     tier.kind === 'strict' && position !== undefined && position.of > 1 && !toldByText && !descriptorTiers(descriptor).some(matchesByPlace);
   const twinned = descriptor.countedOnEarlierLook !== true && (countedNamed || (tier.kind === 'semantic' && descriptor.twinsWithoutTestId === true));
   const alone = matchesByPlace(tier) ? position?.of === 1 : !twinned;
-  if (matches.length === 1 && alone) {
-    const id = matches[0]!;
+  const positioned = position !== undefined && position.of === matches.length ? matches[position.index] : undefined;
+  const id = matches.length === 1 && alone ? matches[0] : positioned;
+  if (id !== undefined) {
     if (descriptor.buttonLabel !== undefined) {
       const button = describeTarget(nodes.get(id)!);
       const label = button?.name ?? button?.text;
-      if (!label || buttonIdentity(label) !== buttonIdentity(descriptor.buttonLabel)) return { kind: 'failed', failure: 'target-not-found' };
+      // Only a counter explicitly marked in YAML may vary. A parenthesized year can name the record.
+      if (!label || (label !== descriptor.buttonLabel && label.replace(/ \(\d+\)$/u, ' ({integer})') !== descriptor.buttonLabel)) {
+        return { kind: 'failed', failure: 'target-not-found' };
+      }
     }
     return { kind: 'found', id };
   }
-  const positioned = position !== undefined && position.of === matches.length ? matches[position.index] : undefined;
-  if (positioned !== undefined) return { kind: 'found', id: positioned };
   return { kind: 'failed', failure: 'target-ambiguous', candidates: matches, ...(matches.length === 1 && twinned ? { twinLeft: true } : {}) };
 }
 
@@ -312,7 +312,10 @@ function tierMatches(tier: DescriptorTier, nodes: ReadonlyMap<string, RedactedNo
   if (isWrappedButton(recorded)) {
     const wrappers = [...nodes.values()].filter((node) => node.testId === recorded.withinTestId);
     const child = wrappers.length === 1 ? wrappers[0]?.children?.[0] : undefined;
-    return child && wrapperId(child, nodes, parentsOf(nodes)) === recorded.withinTestId ? [child.ref.id] : [];
+    parents = parentsOf(nodes);
+    if (!child || wrapperId(child, nodes, parents) !== recorded.withinTestId) return [];
+    if (within !== undefined && containerKey(child.ref.id, nodes, parents) !== within) return [];
+    return [child.ref.id];
   }
   const equal = isAnonymous(recorded) ? fieldsIdentical : fieldsEqual;
   const byId = isIdTarget(recorded);

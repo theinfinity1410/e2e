@@ -30,9 +30,10 @@ describe('replay checks', () => {
   });
 
   it('keeps a picked result on the intended invoice when rows reorder or disappear', () => {
-    const invoice = (id: string, text: string) => {
+    const invoice = (id: string, text: string, title = id) => {
       const status = node(id + '-status', { testId: 'result', text });
-      return [node(id, { role: 'listitem', testId: id, children: [status] }), status] as const;
+      const label = node(id + '-title', { text: title });
+      return [node(id, { role: 'listitem', testId: id, children: [status, label] }), status, label] as const;
     };
     const paid = invoice('invoice-427', 'Paid');
     const other = invoice('invoice-428', 'Paid');
@@ -43,6 +44,8 @@ describe('replay checks', () => {
     expect(checkFailure(checks, before, [...other, ...paid])).toBeUndefined();
     expect(checkFailure(checks, before, [...other, ...invoice('invoice-427', 'Declined')])).toBeDefined();
     expect(checkFailure(checks, before, other)).toBeDefined();
+    expect(checkFailure(checks, before, invoice('invoice-427', 'Paid', 'Forecast'))).toBeDefined();
+    expect(checkFailure(checks, invoice('invoice-427', 'Pending', 'Forecast'), paid)).toBeDefined();
   });
 
   it('checks the entire filtered list when its text lives on its children', () => {

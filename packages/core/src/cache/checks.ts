@@ -1,6 +1,7 @@
 import type { JsonValue } from '../types.ts';
 import { isLiteral } from '../agent/derived.ts';
 import type { RecordedAction } from './trace.ts';
+import { resultScopeLabel } from '../agent/container-label.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { shownText } from '../engine/resolve.ts';
 import { isPlainObject } from '../internal/options.ts';
@@ -8,7 +9,7 @@ import { normalizeText } from '../internal/text.ts';
 
 export const REPLAY_PREDICATES = ['visible', 'hidden', 'checked', 'unchecked', 'exact', 'contains', 'pattern', 'value', 'count'] as const;
 export const MAX_VERIFY_CHECKS = 6;
-const fields = new Set(['testId', 'role', 'name', 'text', 'within', 'check', 'expected']);
+const fields = new Set(['testId', 'role', 'name', 'text', 'within', 'withinLabel', 'check', 'expected']);
 
 export interface ReplayCheck {
   readonly testId?: string;
@@ -16,6 +17,7 @@ export interface ReplayCheck {
   readonly name?: string;
   readonly text?: string;
   readonly within?: string;
+  readonly withinLabel?: string;
   readonly check: (typeof REPLAY_PREDICATES)[number];
   readonly expected?: string;
 }
@@ -56,6 +58,7 @@ function isCheck(value: unknown): value is ReplayCheck {
       if (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) return false;
     }
   }
+  if (value['withinLabel'] !== undefined && value['within'] === undefined) return false;
   const { testId, role, name, text, check, expected } = value;
   if ([testId, role, text].filter(Boolean).length !== 1 || (name !== undefined && role === undefined)) return false;
   if (!REPLAY_PREDICATES.some((predicate) => predicate === check)) return false;
@@ -78,24 +81,28 @@ export function readChecks(value: unknown): readonly ReplayCheck[] | undefined {
 /** A missing scope cannot prove that a child disappeared. */
 function candidates(check: ReplayCheck, nodes: readonly RedactedNode[]): RedactedNode[] | undefined {
   let scope = nodes;
+  let parent: RedactedNode | undefined;
   const exhaustive = check.check === 'hidden' || check.check === 'count';
   if (check.within !== undefined) {
     const parents = nodes.filter((node) => node.testId === check.within && !node.states?.hidden);
     if (parents.length === 0 && !exhaustive) return [];
     if (parents.length !== 1 || (exhaustive && parents[0]?.childrenOutOfView)) return undefined;
-    const descendants = [...(parents[0]?.children ?? [])];
+    parent = parents[0];
+    const descendants = [...(parent?.children ?? [])];
     for (const child of descendants) {
       if (child.children) descendants.push(...child.children);
     }
     scope = descendants;
   }
   if (exhaustive && scope.some((node) => node.childrenOutOfView)) return undefined;
-  return scope.filter((node) => {
+  const matches = scope.filter((node) => {
     if (node.states?.hidden) return false;
     if (check.testId !== undefined) return node.testId === check.testId;
     if (check.text !== undefined) return normalizeText(node.text ?? '') === normalizeText(check.text);
     return node.role === check.role && (check.name === undefined || normalizeText(node.name ?? '') === normalizeText(check.name));
   });
+  if (check.withinLabel !== undefined && (!parent || resultScopeLabel(parent, matches[0]?.ref.id) !== check.withinLabel)) return undefined;
+  return matches;
 }
 
 /**

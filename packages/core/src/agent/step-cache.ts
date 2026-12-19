@@ -131,6 +131,7 @@ export class StepTraceSession {
   /** Baseline for proving the generated checks changed during this step. */
   private startNodes: ObservedNodes | undefined;
   private beforeAction: SemanticScreen | undefined;
+  private actedFrom: ObservedNodes | undefined;
   /**
    * True once the cache finished the step on its own: every recorded action
    * replayed and the recorded end state held. Such a step stages its entry
@@ -204,7 +205,11 @@ export class StepTraceSession {
 
   /** Records one committed grammar action into the step trace. */
   record(action: RecordableAction): void {
-    this.recorder?.record(action, this.recorder.recordedCount ? this.beforeAction?.path : undefined);
+    // Batched actions can share a look. Only the first one knows its starting path.
+    const before = this.beforeAction;
+    const fresh = before && before.nodes !== this.actedFrom;
+    this.recorder?.record(action, this.recorder.recordedCount && fresh ? before.path : undefined);
+    this.actedFrom = before?.nodes;
   }
 
   recordGap(toolName: string): void {
@@ -439,12 +444,14 @@ export class StepTraceSession {
     }
     const host = this.host;
     let last = start?.kind === 'semantic' ? start : undefined;
+    const newAlert = (screen: SemanticScreen, targeted?: RedactedNode) => last && unexpectedAlert(
+      trace.verify, [...redactNodesAgain(last.nodes, this.redaction).values()], [...screen.nodes.values()], targeted,
+    );
     const observe: ReplayHost['observe'] = async (mode, target) => {
       const screen = await host.observe(mode);
-      if (screen.kind === 'semantic') {
-        const nodes = [...screen.nodes.values()];
+      if (host.traceEligible && screen.kind === 'semantic') {
         if (alreadyShowing(screen)) throw new ReplayGuardError('the outcome already showed before the next action');
-        if (last && unexpectedAlert(trace.verify, [...last.nodes.values()], nodes, targetedAlert(screen, target))) throw new ReplayGuardError('unexpected alert before the next action');
+        if (newAlert(screen, targetedAlert(screen, target))) throw new ReplayGuardError('unexpected alert before the next action');
         this.beforeAction = screen;
         last = screen;
       }
@@ -458,7 +465,7 @@ export class StepTraceSession {
       // A final read-only tool can legitimately run after the UI already shows success.
       settle: async (mode) => {
         const screen = await host.observe(mode);
-        if (last && screen.kind === 'semantic' && unexpectedAlert(trace.verify, [...last.nodes.values()], [...screen.nodes.values()])) {
+        if (host.traceEligible && screen.kind === 'semantic' && newAlert(screen)) {
           throw new ReplayGuardError('unexpected alert before the next tool');
         }
       },
@@ -521,7 +528,7 @@ export class StepTraceSession {
       return mismatch === undefined && destinationMatches(trace, screen.path, screen.nodes);
     };
     const settle = trace.verify.some(({ check }) => check === 'hidden' || check === 'count');
-    const matches = await verifyEndState(this.host, holds, this.options.assertionTimeout, settle);
+    const matches = await verifyEndState(this.host, holds, this.options.assertionTimeout, settle, !!this.cache.strict);
     return matches ? { matches } : { matches, ...(mismatch === undefined ? {} : { failure: mismatch }) };
   }
 

@@ -112,6 +112,7 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
     if (!rawAction) return undefined;
     const action = readRecordedAction(rawAction);
     const path = readOptional(rawAction, 'onPath', readInputText);
+    if (path?.onPath !== undefined && (action?.name === 'tool' || action?.name === 'callTool')) return undefined;
     return action && path ? { ...action, ...path } : undefined;
   });
   if (!actions) return undefined;

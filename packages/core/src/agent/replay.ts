@@ -305,7 +305,7 @@ export async function replayTrace(
       continue;
     }
     // A step may start on a new record each run. Returning to it must land on this run's record.
-    const onPath = action.onPath !== undefined && action.onPath === trace.startPath ? options.initial?.path ?? action.onPath : action.onPath;
+    const onPath = position > 0 && action.onPath !== undefined && action.onPath === trace.startPath ? options.initial?.path ?? action.onPath : action.onPath;
     const look = { ...lookBeforeAction(previous, initial), onPath };
     const planned = planCall(action, host.actions);
     if (planned.kind === 'gap') {
@@ -319,7 +319,7 @@ export async function replayTrace(
       // and scrolling can hide the result before the next relocation.
       const unscoped = planned.kind === 'free' ||
         ((planned.kind === 'scroll' || planned.kind === 'scrollUntil') && !planned.list);
-      if (position > 0 && unscoped) await checkBeforeDispatch(host, look);
+      if (unscoped && (position > 0 || onPath !== undefined)) await checkBeforeDispatch(host, look);
       switch (planned.kind) {
         case 'targeted': {
           const relocated = await relocate(host, planned.descriptor, look);
@@ -400,8 +400,12 @@ export async function verifyEndState(
   holds: (screen: SemanticScreen) => boolean | 'reject',
   timeoutMs: number,
   settle = false,
+  strict = false,
 ): Promise<boolean> {
-  const deadline = new Deadline(Math.min(timeoutMs, host.remainingMs()));
+  const remaining = host.remainingMs();
+  // Leave room for a live judgment even on a short step. Strict replay never hands off.
+  const reserve = strict ? 0 : Math.min(20_000, Math.floor(remaining / 2));
+  const deadline = new Deadline(Math.min(timeoutMs, remaining - reserve));
   const capture = async (mode: SettleMode) => {
     const left = deadline.remaining();
     if (left === 0) throw new Error('verification timed out');
