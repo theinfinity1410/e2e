@@ -1,4 +1,14 @@
-import { diagnosticCall, type SemanticNode } from '../engine/surface.ts';
+/**
+ * What one step has seen of the screen, and how it looks again.
+ *
+ * The feed owns every capture of a step: the settle that reads an action's
+ * result after its effect, the ring of recent observations an id is resolved
+ * against, the pixel decision (masking proven), and the executor's redacted
+ * view of a capture. Nothing else in the step observes
+ * the engine; the dispatcher and the pixel tier ask the feed.
+ */
+
+import { diagnosticCall, EngineError, type SemanticNode } from '../engine/surface.ts';
 import { hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
 import { withAbort } from '../internal/time.ts';
 import { TestError } from '../internal/errors.ts';
@@ -400,7 +410,7 @@ export class ObservationFeed {
         const operation = clock ? { ...base, signal: AbortSignal.any([clock.signal, base.signal]), timeoutMs: Math.min(base.timeoutMs, clock.remainingMs()) } : base;
         const observe = () => this.runtime.engine.session.observe(diagnostic ? diagnosticCall(operation) : operation, { automated: true, pixels, pixelFallback: this.options.pixelsAllowed });
         if (!clock) return observe();
-        if (operation.timeoutMs <= 0) throw new Error('replay capture timed out');
+        if (operation.timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', 'replay capture timed out', { retryable: false });
         return withAbort(observe, operation.signal, () => new Error('replay capture cancelled'));
       },
       guard: (cause) => this.accounting.checkpoint(cause),
