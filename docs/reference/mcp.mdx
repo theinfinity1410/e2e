@@ -872,7 +872,7 @@ On screen, closest to what the locator asked for:
 - **Rerun.** `close_session`, then `open_session {test}` again. Each session
   loads the config and the test files fresh, files they import included.
 - **Replay cache.** The test reads and writes the cache as a run's first
-  attempt: steps replay, and a new recording is saved once a later check
+  attempt: steps replay, and a new recording is saved once the test body
   passes. A failure evicts the entries no check confirmed. The cache settles
   when the body ends, so an `afterEach` check confirms nothing.
   [`cache.strict`](/reference/config#cache) holds as in a run.

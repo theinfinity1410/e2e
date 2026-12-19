@@ -1,9 +1,18 @@
+/**
+ * A `complete_step` the model sends in the same turn as the step's last
+ * action waits for that action and is refused if it failed or had no
+ * visible effect. A verdict sent before seeing the result is never cached.
+ * A call after the verdict in the same turn never runs.
+ * Real Playwright observations and actions on the fixture app.
+ */
+
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createToolLoopExecutor } from '@e2e-dev/core/lib/agent/tool-loop';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
+import { cacheConfig, readEntries } from '../helpers/trace-cache.ts';
 import { resultByTitle, runProject } from '../helpers/run-project.ts';
 
 function counterSuite(count: number): string {
@@ -76,7 +85,7 @@ describe('a verdict sent in the same turn as the last action', () => {
     });
     const { outcome, project } = await runProject(
       { 'tests/counter.e2e.ts': COUNTER_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model } } } },
     );
     try {
       const result = resultByTitle(outcome, 'increments the counter');
@@ -88,6 +97,51 @@ describe('a verdict sent in the same turn as the last action', () => {
       expect(step.metrics!.modelCalls).toBe(1);
       expect(loopCalls).toHaveLength(1);
       expect(loopCalls[0]!.system).toContain('send that action and then complete_step with status "passed" in one reply');
+    } finally {
+      project.cleanup();
+    }
+  }, 120_000);
+
+  it('rejects a wrong result and records a corrected node check without repeating the tap', async () => {
+    let node = '';
+    const model = installFakeLoopModel((call) => {
+      if (call.turn === 1) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/) } }];
+      if (call.turn === 2) node = nodeIdFor(call.lastToolResult, /status/);
+      const expected = call.turn === 2 ? '2' : '1';
+      return [{ toolName: 'complete_step', input: { ...PASSED, verify: [{ node, check: 'exact', expected }] } }];
+    });
+    const { outcome, project } = await runProject(
+      { 'tests/counter.e2e.ts': COUNTER_SUITE },
+      { appUrl: app.url, config: cacheConfig(model) },
+    );
+    try {
+      const result = resultByTitle(outcome, 'increments the counter');
+      expect(result.attempts.at(-1)!.error?.message ?? '').toBe('');
+      expect(loopCalls[2]?.lastToolResult).toContain('Rejected: check 1 (exact) failed');
+      expect(loopCalls[2]?.toolNames).toEqual(['complete_step', 'observe', 'screenshot']);
+      expect(loopCalls).toHaveLength(3);
+      const [recording] = await readEntries(project);
+      expect(recording?.entry.payload.actions).toHaveLength(1);
+      expect(recording?.entry.payload.verify).toMatchObject([{ check: 'exact', expected: '1' }]);
+      expect(recording?.entry.payload.verify[0]).not.toHaveProperty('node');
+    } finally {
+      project.cleanup();
+    }
+  }, 120_000);
+
+  it('does not cache a guessed result even when the guess happens to match', async () => {
+    const model = installFakeLoopModel((call) => [
+      { toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/) } },
+      { toolName: 'complete_step', input: { ...PASSED, verify: [{ role: 'status', check: 'exact', expected: '1' }] } },
+    ]);
+    const { outcome, project } = await runProject(
+      { 'tests/counter.e2e.ts': COUNTER_SUITE },
+      { appUrl: app.url, config: cacheConfig(model) },
+    );
+    try {
+      expect(resultByTitle(outcome, 'increments the counter').status).toBe('passed');
+      expect(loopCalls).toHaveLength(1);
+      expect(await readEntries(project)).toEqual([]);
     } finally {
       project.cleanup();
     }
@@ -105,7 +159,7 @@ describe('a verdict sent in the same turn as the last action', () => {
     });
     const { outcome, project } = await runProject(
       { 'tests/dead-end.e2e.ts': DEAD_END_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model } } } },
     );
     try {
       const result = resultByTitle(outcome, 'taps the dead end button');
@@ -132,7 +186,7 @@ describe('a verdict sent in the same turn as the last action', () => {
     });
     const { outcome, project } = await runProject(
       { 'tests/continue.e2e.ts': CONTINUE_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model } } } },
     );
     try {
       const result = resultByTitle(outcome, 'taps through to the second view');
@@ -161,7 +215,7 @@ describe('a verdict sent in the same turn as the last action', () => {
     });
     const { outcome, project } = await runProject(
       { 'tests/counter.e2e.ts': COUNTER_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model } } } },
     );
     try {
       const result = resultByTitle(outcome, 'increments the counter');
@@ -192,7 +246,7 @@ describe('a verdict sent in the same turn as the last action', () => {
     });
     const { outcome, project } = await runProject(
       { 'tests/counter.e2e.ts': COUNTER_SUITE },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model } } } },
     );
     try {
       const result = resultByTitle(outcome, 'increments the counter');
@@ -217,7 +271,7 @@ describe('a verdict sent in the same turn as the last action', () => {
     });
     const { outcome, project } = await runProject(
       { 'tests/counter.e2e.ts': counterSuite(0) },
-      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model } } } },
     );
     try {
       const result = resultByTitle(outcome, 'increments the counter');
@@ -247,7 +301,7 @@ describe('a verdict sent in the same turn as the last action', () => {
       const executor = checkExecutor(tool({ description: 'Run the check', inputSchema: z.object({}), execute }));
       const { outcome, project } = await runProject(
         { 'tests/check.e2e.ts': TOOL_SUITE },
-        { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model, executor } } } },
+        { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model, executor } } } },
       );
       try {
         const result = resultByTitle(outcome, 'runs the check');
@@ -279,7 +333,7 @@ describe('a verdict sent in the same turn as the last action', () => {
       const executor = checkExecutor(check);
       const { outcome, project } = await runProject(
         { 'tests/check.e2e.ts': TOOL_SUITE },
-        { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model, executor } } } },
+        { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', cache: 'off', agents: { default: { model, executor } } } },
       );
       try {
         const result = resultByTitle(outcome, 'runs the check');

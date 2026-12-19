@@ -1,3 +1,15 @@
+/**
+ * The grammar verbs beyond tap and type: hover (by id and at a point), the
+ * tap variants, drag, check, upload, scroll_to, back, and resize_viewport.
+ * Each flow is one row: the instruction, the scripted model that answers it,
+ * and the check that pins its outcome. The scripted model calls each tool once against the
+ * gestures page; under test is the runner half: each verb reaches the engine
+ * as its own action, is recorded with a readable summary, an upload is
+ * authorized against the project root before anything runs, and a recorded
+ * flow of these verbs replays zero-turn from the trace cache on the next run.
+ */
+
+import type { ActionTrace } from '@e2e-dev/core/lib/cache/trace';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { imagePointFor, installFakeLoopModel, loopCalls, nodeIdFor, type LoopCall, type LoopToolCall } from '../helpers/fake-loop-model.ts';
@@ -7,7 +19,10 @@ interface Flow {
   readonly title: string;
   readonly instruction: string;
   readonly check: string;
-  readonly replays?: true;
+  /** The checks to offer when recording this flow for the second pass. */
+  readonly verify?: ActionTrace['verify'];
+  readonly liveOnly?: boolean;
+  /** The tool calls for the turn with `calls` results so far; undefined concludes the step. */
   readonly script: (calls: number, call: LoopCall) => readonly LoopToolCall[] | undefined;
   readonly verdict?: 'failed';
 }
@@ -19,7 +34,7 @@ const FLOWS: readonly Flow[] = [
     title: 'hovers the menu trigger and taps what it reveals',
     instruction: 'hover the account menu and redeem the voucher',
     check: `await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('redeemed');`,
-    replays: true,
+    verify: [{ text: 'redeemed', check: 'visible' }],
     script: (calls, call) => {
       if (calls === 0) return [{ toolName: 'hover', input: { target: nodeIdFor(call.prompt, /"Account"/) } }];
       if (calls === 1) return [{ toolName: 'tap', input: { target: nodeIdFor(call.lastToolResult, /button "Redeem"/) } }];
@@ -50,7 +65,7 @@ const FLOWS: readonly Flow[] = [
     title: 'drags the card onto the done column',
     instruction: 'drag the design review card to the done column',
     check: `await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('Design review is done');`,
-    replays: true,
+    verify: [{ text: 'Design review is done', check: 'visible' }],
     script: (calls, call) =>
       calls === 0
         ? [{ toolName: 'drag', input: { target: nodeIdFor(call.prompt, /"Design review"/), to: nodeIdFor(call.prompt, /"Done column"/) } }]
@@ -58,10 +73,12 @@ const FLOWS: readonly Flow[] = [
   },
   {
     title: 'checks the box and leaves a checked box alone',
+    liveOnly: true,
     instruction: 'agree to the terms, then make sure the box stays checked',
     check: `await expect(screen.getByLabel('Agree to terms')).toBeChecked();
   await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('agreed: true');`,
-    replays: true,
+    verify: [{ role: 'checkbox', name: 'Agree to terms', check: 'checked' }],
+    // The same check twice: the second finds the box already checked and flips nothing.
     script: (calls, call) =>
       calls <= 1 ? [{ toolName: 'check', input: { target: nodeIdFor(call.prompt, /checkbox "Agree to terms"/), checked: true } }] : undefined,
   },
@@ -69,7 +86,7 @@ const FLOWS: readonly Flow[] = [
     title: 'checks a radio the pick replaces with its summary',
     instruction: 'pick Express delivery',
     check: `await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('delivery: Express');`,
-    replays: true,
+    verify: [{ text: 'delivery: Express', check: 'visible' }],
     script: (calls, call) =>
       calls === 0 ? [{ toolName: 'check', input: { target: nodeIdFor(call.prompt, /radio "Express"/), checked: true } }] : undefined,
   },
@@ -77,7 +94,7 @@ const FLOWS: readonly Flow[] = [
     title: 'uploads a project file',
     instruction: 'attach the fixture file',
     check: `await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('attached: attachment.txt');`,
-    replays: true,
+    verify: [{ text: 'attached: attachment.txt', check: 'visible' }],
     script: (calls, call) =>
       calls === 0 ? [{ toolName: 'upload', input: { target: nodeIdFor(call.prompt, /"Attachment"/), files: ['fixtures/attachment.txt'] } }] : undefined,
   },
@@ -92,14 +109,14 @@ const FLOWS: readonly Flow[] = [
     title: 'scrolls a listed node into view',
     instruction: 'scroll to the footnote',
     check: `await expect(screen.getByLabel('Footnote state')).toHaveText('in view');`,
-    replays: true,
+    verify: [{ text: 'in view', check: 'visible' }],
     script: (calls, call) => (calls === 0 ? [{ toolName: 'scroll_to', input: { target: nodeIdFor(call.prompt, /"Footnote"/) } }] : undefined),
   },
   {
     title: 'pages a windowed list to a row it has not rendered',
     instruction: 'scroll the ledger to the golden row',
     check: `await expect(screen.getByLabel('Ledger state')).toHaveText('golden in view');`,
-    replays: true,
+    verify: [{ text: 'golden in view', check: 'visible' }],
     script: (calls, call) =>
       calls === 0 ? [{ toolName: 'scroll_to', input: { text: 'Row 24', target: nodeIdFor(call.prompt, /list "Ledger"/) } }] : undefined,
   },
@@ -107,7 +124,7 @@ const FLOWS: readonly Flow[] = [
     title: 'selects one word with a repeated press and sees the selection',
     instruction: 'select the last word of the memo',
     check: `await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('selected: approved');`,
-    replays: true,
+    verify: [{ text: 'selected: approved', check: 'visible' }],
     script: (calls, call) => {
       const memo = nodeIdFor(call.prompt, /textbox "Memo"/);
       if (calls === 0) return [{ toolName: 'tap', input: { target: memo } }];
@@ -119,15 +136,16 @@ const FLOWS: readonly Flow[] = [
     title: 'tabs from the terms checkbox to the memo with one repeated press',
     instruction: 'tab from the terms checkbox to the memo',
     check: `await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('selected: release approved');`,
-    replays: true,
+    verify: [{ text: 'selected: release approved', check: 'visible' }],
     script: (calls, call) =>
       calls === 0 ? [{ toolName: 'press', input: { target: nodeIdFor(call.prompt, /checkbox "Agree to terms"/), key: 'Tab', times: 2 } }] : undefined,
   },
   {
     title: 'opens a page and comes back',
+    liveOnly: true,
     instruction: 'open the about page and come back',
     check: `await expect(screen.getByRole('heading', { name: 'Gestures' })).toBeVisible();`,
-    replays: true,
+    verify: [{ role: 'heading', name: 'Gestures', check: 'visible' }],
     script: (calls, call) => {
       if (calls === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /link "About"/) } }];
       if (calls === 1) return [{ toolName: 'back', input: {} }];
@@ -136,9 +154,10 @@ const FLOWS: readonly Flow[] = [
   },
   {
     title: 'redeems the voucher, then resizes to a phone width',
+    liveOnly: true,
     instruction: 'redeem the voucher and check the page on a phone',
     check: `await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('redeemed');`,
-    replays: true,
+    verify: [{ text: 'redeemed', check: 'visible' }],
     script: (calls, call) => {
       if (calls === 0) return [{ toolName: 'hover', input: { target: nodeIdFor(call.prompt, /"Account"/) } }];
       if (calls === 1) return [{ toolName: 'tap', input: { target: nodeIdFor(call.lastToolResult, /button "Redeem"/) } }];
@@ -185,7 +204,7 @@ function actModel(call: LoopCall) {
   const flow = FLOWS.find((candidate) => call.prompt.includes(candidate.instruction));
   const scripted = flow?.script(call.toolResults.length, call);
   if (scripted !== undefined) return scripted;
-  return [{ toolName: 'complete_step', input: { status: flow?.verdict ?? 'passed', summary: call.lastToolResult.slice(0, 1_500) || 'done' } }];
+  return [{ toolName: 'complete_step', input: { status: flow?.verdict ?? 'passed', verify: call.lastToolResult.includes('Rejected:') ? undefined : flow?.verify, summary: call.lastToolResult.slice(0, 1_500) || 'done' } }];
 }
 
 function exactTitle(title: string): RegExp {
@@ -369,7 +388,7 @@ describe('agent.act grammar verbs', () => {
 });
 
 describe('agent.act grammar verbs: record then zero-turn replay', () => {
-  const flows = FLOWS.filter((flow) => flow.replays === true);
+  const flows = FLOWS.filter((flow) => flow.verify !== undefined);
   let secondRun: RunOutcome;
   let secondRunModelCalls = 0;
 
@@ -396,10 +415,16 @@ describe('agent.act grammar verbs: record then zero-turn replay', () => {
   it('replays hover, drag, check, upload, and scroll into view without a model call, and runs a round trip that changed nothing live', () => {
     expect(secondRun.exitCode).toBe(0);
     expect(secondRun.results.filter((result) => result.status !== 'skipped').map((result) => result.test.title).toSorted()).toEqual(flows.map((flow) => flow.title).toSorted());
-    const roundTrip = actStepOf(secondRun, 'opens a page and comes back');
-    expect(roundTrip.cache).toMatchObject({ mode: 'missed', reason: 'no-entry' });
-    expect(secondRunModelCalls).toBe(roundTrip.metrics!.modelCalls);
-    for (const flow of flows.filter((entry) => entry.title !== 'opens a page and comes back')) {
+    // The round trip changes nothing. The second checkbox call and
+    // viewport resize happen after the result they would claim as fresh.
+    let expectedLiveCalls = 0;
+    for (const flow of flows.filter((entry) => entry.liveOnly)) {
+      const step = actStepOf(secondRun, flow.title);
+      expect(step.cache, flow.title).toMatchObject({ mode: 'missed', reason: 'no-entry' });
+      expectedLiveCalls += step.metrics!.modelCalls;
+    }
+    expect(secondRunModelCalls).toBe(expectedLiveCalls);
+    for (const flow of flows.filter((entry) => !entry.liveOnly)) {
       const step = actStepOf(secondRun, flow.title);
       expect(step.cache, flow.title).toMatchObject({ mode: 'self-finalized' });
       expect(step.metrics!.modelCalls, flow.title).toBe(0);

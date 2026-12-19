@@ -1,0 +1,41 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Huge Virtualized List
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: scroll to Row 0512 and tap it; the list has 600 rows and off-screen rows are not in the tree"
+summary: Scrolled the virtualized list to Row 0512 and tapped it. The screen confirms “Found Row 0512.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Found Row 0512
+
+steps:
+  - name: scrollUntil
+    summary: scroll down until "Row 0512" shows (45 screens)
+    text: Row 0512
+    direction: down
+
+  - name: tap
+    summary: tap group "Row 0512"
+    target:
+      role: group
+      name: Row 0512
+      testId: row-512
+      selector: id=row-512
+
+metadata:
+  key: 3808a576178f2ea21c7de4c64e4ce88b5f0f2e5f547344bd5a335bb4203dcebf
+  recordedAt: 2026-12-18T22:42:51.756Z
+  call: c747003dd6fd6810c6da4ad93c9f84d77522a9152ec71dc8ebad43ae8c635420
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 4c1b0b236aae5985aa7010142653ee6704eecf9470c2630b50cdc4d9d9e7de0a

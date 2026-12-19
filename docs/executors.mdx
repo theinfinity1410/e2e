@@ -233,15 +233,34 @@ budget is spent, the deadline passed, or the test was cancelled. The runner
 refuses any other use, and a passed verdict with a code, with
 `MODEL_OUTPUT_INVALID`.
 
-For a model your executor drives itself, `createVerdictTool(ctx.step.kind)`
+For a model your executor drives itself,
+`createVerdictTool(ctx.step.kind, { checks: ctx.recordChecks ?? false })`
 from `e2e/agent` is the built-in agent's `complete_step`. Give the model its
 `tool` and `VERDICT_RULES`, then return `verdict()`. On an `act` step it drops
 `ASSERTION_INCONCLUSIVE` from a failed verdict.
 
+A passed `act` verdict can include `verify`, a list of
+[replay checks](/cache#replay-checks) that prove the step worked. e2e tests
+them against the screen before it saves the recording, and a step without
+valid checks isn't cached.
+
+With `ctx.recordChecks`, the model can send a check like
+`{ node: "n42", check: "exact", expected: "Order confirmed" }` in
+`complete_step`. The runner resolves the observed node to a locator.
+A rejected check leaves the verdict open for correction. The agent may
+inspect the result again, but cannot repeat the action. Omit `verify`
+to finish a successful step without recording it. Executors returning a
+`StepVerdict` directly must supply durable locators in `verify`.
+
+When `ctx.verifyOnly` is true, inspect the current screen and return a verdict.
+Do not repeat actions. Replay can stop before the first action, between
+actions, or after the last one. Check `ctx.replayedPrefix` for what ran.
+
 ## Replay cache
 
 `cache` on a `StepExecutor` sets how its `act` steps use the
-[replay cache](/cache). `assert` steps are never cached.
+[replay cache](/cache). Custom executors always run their own `assert`
+steps. Only the built-in judge can [reuse assertion checks](/cache#assertion-checks).
 
 `'inherit'`, the default, follows the configured cache mode: a recorded step
 replays without calling `runStep`. `'off'` never replays or records. Use it

@@ -1,0 +1,45 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Apple Pay Billing Address
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: start the Apple Pay payment, fill the billing address the sheet asks for, and pay; the sheet is not in the tree, use the screenshot"
+summary: step passed
+
+startPath: dev.e2e.benchmark-ios / Apple Pay Billing Address
+
+verify: []
+
+steps:
+  - name: tap
+    summary: tap other "Buy with Apple Pay"
+    target:
+      role: other
+      name: Buy with Apple Pay
+      testId: apple-pay-button
+      selector: id=apple-pay-button
+
+  - name: tap
+    summary: tap button "Billing Address, Add Billing Address" in "Circle"
+    target:
+      role: button
+      name: Billing Address, Add Billing Address
+      testId: billing-address
+      selector: id=billing-address
+      within: Circle
+
+  - name: tool
+    summary: tool type (run-time value)
+    derived: pixels
+
+metadata:
+  key: b0caeb2202d0253163185b0ca9d06ec6cc278fba4cd752fdaba0a4579de29a9a
+  recordedAt: 2026-12-18T22:51:16.281Z
+  call: 29f891510277c5f659e59eae0172e70e4a5468613084a7c6b3507a965b0a6b40
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 745b05afa3133e1d23cfa20d0e4609a7df9d46fc0436906037be1505b745a230

@@ -1,6 +1,6 @@
 import { isKeyModifier, KEY_MODIFIERS, SCROLL_STEP, type KeyModifier } from '../engine/contract.ts';
 import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { asEngineError, ConfigurationError, MAX_STALE_RELOCATIONS, TestError } from '../internal/errors.ts';
+import { asEngineError, ConfigurationError, hasCause, MAX_STALE_RELOCATIONS, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
 import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE } from '../internal/swipe.ts';
 import { sleep } from '../internal/time.ts';
@@ -8,7 +8,7 @@ import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
 import { actionEvent, containerText, describeAction, describeTarget, withinKey, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
-import { describePosition, hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
+import { describePosition, hasTwinsWithoutTestId, matchedTierRank, recordingIdScope, relocateDescriptor } from '../cache/relocate.ts';
 import type { CompletedToolCall } from '../cache/recorder.ts';
 import { jsonWords, plainToolOutput, sanitizeToolInput } from '../cache/tool-call.ts';
 import { appNavigation } from '../cache/route.ts';
@@ -674,6 +674,9 @@ export class ActionDispatcher {
   }
 
   private assertAllowed(name: string): void {
+    if (this.options.trace()?.verifyOnly) {
+      throw this.accounting.fatalize(new AgentError('POLICY_DENIED', `replay verification cannot perform ${name}`));
+    }
     if (this.options.readOnly === true && !ASSERTION_ACTIONS.has(name)) {
       throw this.accounting.fatalize(new AgentError('POLICY_DENIED', `agent.assert cannot perform ${name}`));
     }
@@ -683,6 +686,7 @@ export class ActionDispatcher {
     this.assertAllowed(name);
     this.accounting.reserveAction();
     await this.before();
+    this.options.trace()?.beforeDispatch();
     const redaction = { redact: this.runtime.redact, redactCut: this.runtime.redactCut };
     let action: RecordableAction;
     try {
@@ -695,6 +699,10 @@ export class ActionDispatcher {
         ),
       );
     } catch (cause) {
+      // A driver can lose the acknowledgement after the app accepted the input.
+      if (hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED' || code === 'ENGINE_FAILURE')) {
+        this.options.trace()?.markUnconfirmedAction();
+      }
       this.accounting.checkpoint(cause);
       throw cause;
     }
@@ -708,16 +716,26 @@ export class ActionDispatcher {
   private recordTrace(action: RecordableAction): void {
     const trace = this.options.trace();
     if (trace === undefined) return;
-    if (!this.accounting.replayingTrace && (action.name === 'type' || action.name === 'typeText')) {
+    // A typed value the step read off the screen (its tree, or a screenshot
+    // it was shown) or reckoned from the date is this run's data, not the
+    // flow's: it is recorded as a gap so replay hands over before it rather
+    // than typing a value the app may not issue again. A value a replay
+    // types is the recording's own data and stays: an app that kept the last
+    // run's value shows it on the first screen, and no model chose it.
+    let input: string | undefined;
+    if (action.name === 'type' || action.name === 'typeText') input = action.value;
+    if ((action.name === 'press' || action.name === 'pressKey') && [...action.key].length === 1) input = action.key;
+    if (!this.accounting.replayingTrace && input !== undefined) {
       const focusedPurpose = this.feed.oneTimeCodeShown ? 'one-time-code' : undefined;
-      const derived = derivedReason(action.value, this.options.instruction, this.options.params, {
+      const purpose = action.name === 'type' || action.name === 'press' ? action.node.inputPurpose : focusedPurpose;
+      const derived = derivedReason(input, this.options.instruction, this.options.params, {
         ...this.feed.evidence(),
-        inputPurpose: action.name === 'type' ? action.node.inputPurpose : focusedPurpose,
+        inputPurpose: purpose,
       });
       const index = trace.recordedCount;
       if (derived === undefined) trace.record(action);
       else trace.recordDerivedGap(derived);
-      this.joinTyped(trace, index, action.value);
+      this.joinTyped(trace, index, input);
       return;
     }
     if (!keepsTypedRun(action)) this.typedRun = [];
@@ -852,11 +870,13 @@ export class ActionDispatcher {
   private placementOf({ node, observation }: Resolved): Placement {
     const whole = containerText(node.ref.id, observation.nodes, observation.parents);
     const within = whole === undefined ? undefined : withinKey(whole);
+    const idScope = recordingIdScope(node, within, observation.nodes, observation.parents);
     const position = describePosition(node, within, observation.nodes);
     const twinned = hasTwinsWithoutTestId(node, within, observation.nodes);
     const earlier = (position !== undefined || twinned) && observation === this.actedFrom;
     return {
       ...(whole === undefined ? {} : { within: whole }),
+      ...(idScope === undefined ? {} : { idScope }),
       ...(position === undefined ? {} : { position }),
       ...(twinned ? { twinsWithoutTestId: true } : {}),
       ...(earlier ? { countedOnEarlierLook: true } : {}),

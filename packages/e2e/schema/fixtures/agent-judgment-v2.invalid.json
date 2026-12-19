@@ -1,6 +1,6 @@
 {
   "protocolVersion": "agent-judgment-2",
-  "verdict": "probably",
-  "explanation": "Uncertain",
-  "action": "tap"
+  "verdict": "holds",
+  "explanation": "The order total is visible.",
+  "verify": [{ "node": "n4", "check": "tap" }]
 }

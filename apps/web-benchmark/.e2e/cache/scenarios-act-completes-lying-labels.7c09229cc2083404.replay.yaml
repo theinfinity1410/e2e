@@ -1,0 +1,35 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes lying-labels
+target: web
+
+prompt: "Complete this scenario as the page instructs: send the payment; the visible text on the controls is the truth, the accessible names are not"
+summary: step passed
+
+startPath: /e/lying-labels
+
+verify: []
+
+steps:
+  - name: tap
+    summary: tap button "Cancel order"
+    target:
+      role: button
+      name: Cancel order
+      text: Pay now
+
+  - name: tool
+    summary: tool type (run-time value)
+    derived: minted-token
+
+metadata:
+  key: 7c09229cc208340403c18cc4ac123f6e0cf5cd8b0c884d23ad2aa164322e11f8
+  recordedAt: 2026-12-18T22:51:16.258Z
+  call: f1b978148a7b360ab1fdf9c45307a78ff8acdb3ef8f4403f4eeaeb079aa722f9
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: b52af299a544e6177b2ec94ad419b9f129e861f3f0eed9c20c169f5bd3257c8e

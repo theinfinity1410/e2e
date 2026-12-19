@@ -1,0 +1,120 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Sequential Onboarding
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: complete the signup wizard with the email, name, and phone the screen asks for, dismissing the keyboard before each Continue"
+summary: Completed all three onboarding steps, dismissing the keyboard before each Continue. The completion screen shows jane@example.com, Jane Merchant, and 0612435678.
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Onboarding complete
+
+  - testId: echo-email
+    check: exact
+    expected: jane@example.com
+
+  - testId: echo-name
+    check: exact
+    expected: Jane Merchant
+
+  - testId: echo-phone
+    check: exact
+    expected: "0612435678"
+
+steps:
+  - name: type
+    summary: type "jane@example.com" into textbox "e.g. jane@example.com" in "Step 1 of 3"
+    target:
+      role: textbox
+      name: e.g. jane@example.com
+      testId: email-input
+      placeholder: e.g. jane@example.com
+      selector: id=email-input
+      within: Step 1 of 3
+    value: jane@example.com
+
+  - name: dismissKeyboard
+    summary: dismiss the keyboard
+
+  - name: tap
+    summary: tap group "Continue" in "Step 1 of 3"
+    target:
+      role: group
+      name: Continue
+      testId: continue-button
+      selector: id=continue-button
+      within: Step 1 of 3
+
+  - name: type
+    summary: type "Jane" into textbox "e.g. Jane" in "Step 2 of 3"
+    target:
+      role: textbox
+      name: e.g. Jane
+      testId: first-name-input
+      placeholder: e.g. Jane
+      selector: id=first-name-input
+      within: Step 2 of 3
+    value: Jane
+
+  - name: type
+    summary: type "Merchant" into textbox "e.g. Merchant" in "Step 2 of 3"
+    target:
+      role: textbox
+      name: e.g. Merchant
+      testId: last-name-input
+      placeholder: e.g. Merchant
+      selector: id=last-name-input
+      within: Step 2 of 3
+    value: Merchant
+
+  - name: dismissKeyboard
+    summary: dismiss the keyboard
+
+  - name: tap
+    summary: tap group "Continue" in "Step 2 of 3"
+    target:
+      role: group
+      name: Continue
+      testId: continue-button
+      selector: id=continue-button
+      within: Step 2 of 3
+
+  - name: type
+    summary: type "0612435678" into textbox "e.g. 0612435678" in "Step 3 of 3"
+    target:
+      role: textbox
+      name: e.g. 0612435678
+      testId: phone-input
+      placeholder: e.g. 0612435678
+      selector: id=phone-input
+      within: Step 3 of 3
+    value: "0612435678"
+
+  - name: dismissKeyboard
+    summary: dismiss the keyboard
+
+  - name: tap
+    summary: tap group "Continue" in "Step 3 of 3"
+    target:
+      role: group
+      name: Continue
+      testId: continue-button
+      selector: id=continue-button
+      within: Step 3 of 3
+
+metadata:
+  key: bc94dd2a090e38727ce062ee1c19a7fd2cf79973790e034cb36ea8d9516b77a6
+  recordedAt: 2026-12-18T22:45:41.459Z
+  call: 896b056de0a58e97903ea365fd38b6179dd9381fb1d91b44d99a820e9df899ac
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 9e9c68c57faf2ef6a1718c5f9b707b3626858b274c667e6938e9081869b57972

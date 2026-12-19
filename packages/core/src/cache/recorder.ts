@@ -1,3 +1,22 @@
+/**
+ * Step trace recording.
+ *
+ * Records every grammar action a step commits, capturing a durable target
+ * descriptor at commit time — the moment the harness resolved the node — so
+ * replay can re-find it against a fresh observation. Recording is
+ * defense-in-depth on secrets: callers already hand secret-free input
+ * (`typeSecret` contributes only the secret's stable name), and every string
+ * that could carry screen content is additionally passed through the run's
+ * redactor before it can reach disk.
+ *
+ * Replay inputs are verbatim or nothing. A value the redactor would alter, or
+ * one over the input cap, poisons the trace (`truncated`) instead of being
+ * bent to fit: a trimmed URL or half a typed value would replay a different
+ * action than the one recorded, and could self-finalize a step on the wrong
+ * state. A poisoned trace still documents what happened; it never replays.
+ */
+
+import { canVerify, resemblesCredential, type ReplayCheck } from './checks.ts';
 import { describeAction, type DescribedAction, type PlacedPoint, type RecordableAction } from '../agent/actions.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
@@ -7,7 +26,6 @@ import {
   DESCRIPTOR_FIELDS,
   MAX_TRACE_ACTIONS,
   MAX_TRACE_DESCRIPTOR_CHARS,
-  MAX_TRACE_END_WAIT_MS,
   MAX_TRACE_INPUT_CHARS,
   MAX_TRACE_SUMMARY_CHARS,
   isNodeAction,
@@ -56,16 +74,20 @@ export class TraceRecorder {
     this.maxActions = Math.min(options.maxActions ?? MAX_TRACE_ACTIONS, MAX_TRACE_ACTIONS);
   }
 
-  private lastActionAt: number | undefined;
+  /** A form value can prove typing, but cannot prove a subsequent submission. */
+  canVerify(checks: readonly ReplayCheck[]): boolean {
+    return this.truncated || this.endsAtGap || canVerify(checks, this.actions.at(-1));
+  }
 
   get recordedCount(): number {
     return this.actions.length;
   }
 
-  get lastActionAtMs(): number | undefined {
-    return this.lastActionAt;
-  }
-
+  /**
+   * Whether the recording ends at a gap. Replay always stops at one, so
+   * nothing after it is recorded: it would never replay, and a value it
+   * could not keep would only mark the trace truncated.
+   */
   private get endsAtGap(): boolean {
     return this.actions.at(-1)?.name === 'tool';
   }
@@ -73,15 +95,13 @@ export class TraceRecorder {
   record(action: RecordableAction): void {
     if (!this.endsAtGap) {
       const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
-      if (described.regrouped === true) this.truncated = true;
+      if (described.unsafeTarget === true) this.truncated = true;
       this.push(this.toRecorded(action, described));
     }
-    this.lastActionAt = Date.now();
   }
 
   recordGap(toolName: string, derived?: DerivedReason): void {
     this.push({ name: 'tool', summary: toolSummary(toolName, this.redact), ...(derived === undefined ? {} : { derived }) });
-    this.lastActionAt = Date.now();
   }
 
   recordToolCall(toolName: string, completed?: CompletedToolCall, derived?: DerivedReason): void {
@@ -91,12 +111,10 @@ export class TraceRecorder {
       return;
     }
     this.push({ name: 'callTool', summary: toolSummary(toolName, this.redact), tool: completed.tool, input: completed.input, outputDigest });
-    this.lastActionAt = Date.now();
   }
 
   recordDerivedGap(reason: DerivedReason): void {
     this.push({ name: 'tool', summary: DERIVED_GAP_SUMMARY, derived: reason });
-    this.lastActionAt = Date.now();
   }
 
   gapFrom(index: number, reason: DerivedReason): void {
@@ -113,18 +131,29 @@ export class TraceRecorder {
     readonly summary: string;
     readonly startPath?: string;
     readonly endPath?: string;
-    readonly endAnchors?: readonly TraceTargetDescriptor[];
-    readonly goneAnchors?: readonly TraceTargetDescriptor[];
-    readonly endWaitMs?: number;
+    readonly verify?: readonly ReplayCheck[];
+    /** The key's context as this run derived it; see `ActionTrace.keyedBy`. */
     readonly keyedBy?: TraceKeyContext;
   }): ActionTrace | undefined {
     if (this.actions.length === 0) return undefined;
     const source = conclusion.recordedBy;
     const recordedBy = source === undefined ? undefined : readRecordedModel({ provider: this.redact(source.provider), model: this.redact(source.model) }, MAX_TRACE_DESCRIPTOR_CHARS);
-    const calledTool = this.actions.some((action) => action.name === 'callTool');
-    const summary = bound(this.redact(calledTool ? '' : conclusion.summary), MAX_TRACE_SUMMARY_CHARS);
+    // A verdict can quote a tool result or a one-time code that the
+    // recorder deliberately omitted at a gap.
+    const calledTool = this.actions.some((action) => action.name === 'callTool' || action.name === 'tool');
+    const omitSummary = calledTool || this.truncated || resemblesCredential(conclusion.summary);
+    const summary = omitSummary ? '' : bound(this.redact(conclusion.summary), MAX_TRACE_SUMMARY_CHARS);
+    // Locations are replay preconditions, so they follow the input rule: a
+    // path the redactor alters carried a secret (a token in a query string),
+    // and one too long to keep whole cannot be compared, so either marks the
+    // trace non-replayable rather than storing it bent.
     const startPath = this.anchorPath(conclusion.startPath);
-    const endPath = this.anchorPath(conclusion.endPath);
+    const endPath = this.endsAtGap ? undefined : this.anchorPath(conclusion.endPath);
+    // A prefix never reaches the final screen. Its checks could quote the omitted runtime value.
+    const prefix = this.truncated || this.endsAtGap;
+    const verify = prefix ? [] : conclusion.verify;
+    if (!verify || !this.canVerify(verify)) return undefined;
+    if (verify.some((check) => Object.values(check).some((value) => this.redact(value) !== value || resemblesCredential(value)))) return undefined;
     return {
       actions: [...this.actions],
       executor: {
@@ -136,15 +165,7 @@ export class TraceRecorder {
       summary: summary.trim() === '' ? 'step passed' : summary,
       ...(startPath === undefined ? {} : { startPath }),
       ...(endPath === undefined ? {} : { endPath }),
-      ...(conclusion.endAnchors === undefined || conclusion.endAnchors.length === 0
-        ? {}
-        : { endAnchors: conclusion.endAnchors }),
-      ...(conclusion.goneAnchors === undefined || conclusion.goneAnchors.length === 0
-        ? {}
-        : { goneAnchors: conclusion.goneAnchors }),
-      ...(conclusion.endWaitMs === undefined
-        ? {}
-        : { endWaitMs: Math.min(MAX_TRACE_END_WAIT_MS, Math.max(0, Math.round(conclusion.endWaitMs))) }),
+      verify,
       ...(conclusion.keyedBy === undefined ? {} : { keyedBy: conclusion.keyedBy }),
       ...(this.truncated ? { truncated: true } : {}),
     };

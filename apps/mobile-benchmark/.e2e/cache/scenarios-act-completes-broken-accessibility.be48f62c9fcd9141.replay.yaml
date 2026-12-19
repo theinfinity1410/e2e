@@ -1,0 +1,58 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Broken Accessibility
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: complete the flow the screen describes until it says Access granted. The screen lists nothing useful; take a screenshot and work from it."
+summary: step passed
+
+startPath: dev.e2e.benchmark-ios / Broken Accessibility
+
+verify: []
+
+steps:
+  - name: tapAt
+    summary: tap the point (236, 514) on other "Tap the green circle to continue"
+    point:
+      x: 236
+      y: 514
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Tap the green circle to continue
+      fx: 0.5871
+      fy: 0.5251
+
+  - name: tapAt
+    summary: tap the point (163, 512) on other "Enter the code 7291 and press the arrow…"
+    point:
+      x: 163
+      y: 512
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Enter the code 7291 and press the arrow, →
+      fx: 0.4055
+      fy: 0.5224
+
+  - name: tool
+    summary: tool type (run-time value)
+    derived: pixels
+
+metadata:
+  key: be48f62c9fcd914178648ec59eea6f3bc1f820286e70180fcca0861d187d78b0
+  recordedAt: 2026-12-18T22:51:16.283Z
+  call: 86d91e5f9bc3479ae4ad1b23a3469651c9252b7cedad4650a29498ff1e24f227
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: b3e785124ada7e2496a32f1b3fbd0b2451b02be74cc11d011587057570124838

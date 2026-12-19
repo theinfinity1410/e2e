@@ -8,6 +8,19 @@
   "properties": {
     "protocolVersion": { "const": "agent-judgment-2" },
     "explanation": { "type": "string", "maxLength": 8192 },
+    "verify": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node", "check"],
+        "properties": {
+          "node": { "type": "string", "minLength": 1, "maxLength": 240 },
+          "check": { "enum": ["exact", "checked", "unchecked"] }
+        }
+      }
+    },
     "verdict": { "enum": ["holds", "fails", "inconclusive"] }
   }
 }

@@ -1,0 +1,47 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes promo-storefront
+target: web
+
+prompt: "Complete this scenario as the page instructs: buy any one product, dismissing the promotional overlays that get in the way, until the order is confirmed"
+summary: Accepted the cookie banner, then tapped Buy now on Wireless Headphones; the item now shows "Order confirmed".
+
+startPath: /e/promo-storefront
+endPath: /e/promo-storefront
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Order confirmed
+
+  - testId: deal-headphones
+    check: contains
+    expected: Order confirmed
+
+steps:
+  - name: tap
+    summary: tap button "Accept"
+    target:
+      role: button
+      name: Accept
+      testId: accept-cookies
+
+  - name: tap
+    summary: tap button "Buy now" in "Wireless Headphones"
+    target:
+      role: button
+      name: Buy now
+      testId: buy-headphones
+      within: Wireless Headphones
+
+metadata:
+  key: 4f2e778fda049072194eaee4fcc1c2e2411fb760dec5d2afe880a9d58206edca
+  recordedAt: 2026-12-18T22:39:48.712Z
+  call: 44b535a29e0292f1aececa6983410cc4644095c9249b0cbdbc1a545bb0ac80cb
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: anthropic/claude-fable-5.2
+
+# e2e-checksum: 33287ef7f7c7b552c12338ea071bd2e544727d1b6e2e217e6426fe58a3bbe7b9

@@ -1,0 +1,41 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act filters the list and the URL carries the filter
+target: web
+
+prompt: filter the product list down to the mug
+summary: Filtered by “mug”. Only Titanium Mug remains, and the URL is /e/filter-deep-link?q=mug.
+
+startPath: /e/filter-deep-link
+endPath: /e/filter-deep-link?q=mug
+
+verify:
+  - testId: filter-input
+    check: value
+    expected: mug
+
+  - testId: product-list
+    check: exact
+    expected: Titanium Mug
+
+steps:
+  - name: type
+    summary: type "mug" into textbox "Filter products"
+    target:
+      role: textbox
+      name: Filter products
+      testId: filter-input
+      placeholder: Filter products
+    value: mug
+
+metadata:
+  key: 6df2fd5f6d85c9634c55a5a47f75ce44d18e7e5db9c14300b0570aef6cb7bf91
+  recordedAt: 2026-12-18T22:41:45.124Z
+  call: ca52ea5033c3e4bd3116987e840ee1f4f952acb99e9f6c4c46351f5d030d8fe8
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: 402edd16b467e8b06fe02356c7ddc978024e07300d80b68dd89fe3efe8a4dddd

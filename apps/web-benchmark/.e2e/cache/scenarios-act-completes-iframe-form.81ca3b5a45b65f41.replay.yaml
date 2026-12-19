@@ -1,0 +1,28 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes iframe-form
+target: web
+
+prompt: "Complete this scenario as the page instructs: read the coupon code shown in one frame and apply it through the form in the other frame"
+summary: step passed
+
+startPath: /e/iframe-form
+
+verify: []
+
+steps:
+  - name: tool
+    summary: tool type (run-time value)
+    derived: minted-token
+
+metadata:
+  key: 81ca3b5a45b65f419eca0228e5bc01d6cdc1501e9f88ae3228967e6c5301693c
+  recordedAt: 2026-12-18T22:51:16.257Z
+  call: 46f2e66299e3aab0f80a8d7be0dc736f0b3f4f8c8262eb18dc2209d2e74caa5d
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 214c79eefcd299ff4c961fb31d72bace1527162e81ea5417e64ea43111994453

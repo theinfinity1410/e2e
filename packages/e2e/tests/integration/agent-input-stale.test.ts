@@ -45,7 +45,7 @@ describe('secret fill stale retry', () => {
         async runStep(context) {
           const observation = await context.observe();
           await context.actions.typeSecret({ id: nodeIdFor(observation.text, /textbox "Password"/) }, 'member.password');
-          return { status: 'passed', summary: 'filled' };
+          return { status: 'passed', summary: 'filled', verify: [{ role: 'status', name: 'Saved', check: 'visible' }] };
         },
       };
       const project = createProject({ 'tests/input.e2e.ts': SUITE });

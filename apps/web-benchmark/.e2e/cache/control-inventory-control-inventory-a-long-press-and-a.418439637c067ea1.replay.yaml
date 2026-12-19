@@ -1,0 +1,48 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/control-inventory.e2e.ts::control inventory::a long press and a double click are chosen over a plain tap
+target: web
+
+prompt: long-press the Hold me button until its state reads long-pressed, then double-click the Double-click me button
+summary: Long-pressed Hold me until Hold state read long-pressed, then double-clicked Double-click me; its state reads double-clicked.
+
+startPath: /e/control-inventory
+endPath: /e/control-inventory
+
+verify:
+  - role: status
+    name: Hold state
+    check: exact
+    expected: long-pressed
+
+  - role: status
+    name: Double-click state
+    check: exact
+    expected: double-clicked
+
+steps:
+  - name: longPress
+    summary: long-press button "Hold me" in "Gestures"
+    target:
+      role: button
+      name: Hold me
+      within: Gestures
+
+  - name: doubleTap
+    summary: double-tap button "Double-click me" in "Gestures"
+    target:
+      role: button
+      name: Double-click me
+      within: Gestures
+
+metadata:
+  key: 418439637c067ea1f3dd462dffe749b9c40e7ea3eee3164613634b5643d091db
+  recordedAt: 2026-12-18T22:32:12.606Z
+  call: c24234b26f5c3c69e3f684d232c159af357cfa2cd788eb5386ece8646c51fea7
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: fe898c82ec00c6c0e006d34b6d7108d7d70beb4cfa0bd55e12d3c57b4abe4452

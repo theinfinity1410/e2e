@@ -1,0 +1,55 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Error Recovery
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: retry the failed load, then delete the draft and confirm"
+summary: Retried the failed draft load, selected Delete draft, and confirmed deletion. The screen shows “Draft deleted.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Draft deleted
+
+steps:
+  - name: tap
+    summary: 'tap group "Retry" in "Network error: could not load drafts"'
+    target:
+      role: group
+      name: Retry
+      testId: retry-button
+      selector: id=retry-button
+      within: "Network error: could not load drafts"
+
+  - name: tap
+    summary: tap group "Delete draft" in "Drafts"
+    target:
+      role: group
+      name: Delete draft
+      testId: delete-draft
+      selector: id=delete-draft
+      within: Drafts
+
+  - name: tap
+    summary: tap group "Delete" in "Delete this draft?"
+    target:
+      role: group
+      name: Delete
+      testId: confirm-delete
+      selector: id=confirm-delete
+      within: Delete this draft?
+
+metadata:
+  key: c1b59568a56b28cc22df68820903854b4d9f54ed4b33ddc9da80ba4eac477957
+  recordedAt: 2026-12-18T22:44:25.517Z
+  call: b4f096c9abd12a6927a05490f2561727ed9adcaf9687de953ea9ff2c31f36fe2
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 91b5243d0fc02776577413ecdf2fd894aeb5c98817ed92f28b63a29ca8e24c47

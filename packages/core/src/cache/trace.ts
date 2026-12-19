@@ -1,3 +1,18 @@
+/**
+ * `trace-2` entry format.
+ *
+ * A trace stores a passing step's replayable actions, its verified checks
+ * and provenance. The YAML file also stores the full key so a truncated
+ * file name can never select a different entry.
+ *
+ * Actions are a discriminated union: each variant carries exactly the typed
+ * input its grammar action needs, so validation in `trace-read.ts` is the
+ * one owner of replayability — a document that reads back as an entry
+ * replays verbatim, and a document this runner cannot replay verbatim comes
+ * back as `undefined`, never as a repaired or partially trusted entry.
+ */
+
+import { readChecks, type ReplayCheck } from './checks.ts';
 import type { KeyModifier } from '../engine/contract.ts';
 import { timestamp } from '../internal/ids.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
@@ -6,7 +21,7 @@ import type { RecordedModel } from './trace-fields.ts';
 
 export type { RecordedModel } from './trace-fields.ts';
 
-export const TRACE_SCHEMA_VERSION = 'trace-1';
+export const TRACE_SCHEMA_VERSION = 'trace-2';
 
 export const MAX_TRACE_ACTIONS = 50;
 
@@ -21,9 +36,7 @@ export function targetLabel(target: Pick<TraceTargetDescriptor, 'role' | 'name' 
   return label === '' ? role : `${role} ${JSON.stringify(bound(label, 40))}`;
 }
 
-export const MAX_TRACE_ANCHORS = 8;
-export const MAX_TRACE_END_WAIT_MS = 120_000;
-
+/** A membership test over a closed list of names, typed as the names themselves: the read sites need no cast. */
 export function oneOf<T extends string>(values: readonly T[]): (value: unknown) => value is T {
   const set: ReadonlySet<unknown> = new Set(values);
   return (value): value is T => set.has(value);
@@ -88,6 +101,8 @@ export interface TraceTargetDescriptor {
   readonly inputPurpose?: string;
   /** Key of the container the target sat in (a row's first cell); relocation requires the same. */
   readonly within?: string;
+  /** A unique ancestor test ID scoping a repeated control. */
+  readonly withinTestId?: string;
   /**
    * Set only when the other fields matched several controls on the recording
    * screen (one unlabeled "Set up" per card): which of them the target was.
@@ -113,25 +128,7 @@ export interface TraceTargetDescriptor {
    * the count was trusted.
    */
   readonly countedOnEarlierLook?: true;
-  /**
-   * An anchor's states that were on, sorted; anchors only. A switch turned
-   * on is the same control before and after, so its state is what tells
-   * the step's effect from a tap that did nothing.
-   */
-  readonly states?: readonly TraceAnchorState[];
-  /**
-   * An anchor's current input value, redacted and bounded like its text;
-   * anchors only, and never a secure field's, which is never observed. A
-   * field typed into or an option selected is the same control before and
-   * after, so its value is the step's effect.
-   */
-  readonly value?: string;
 }
-
-/** The node states an anchor records: the ones a step sets on a control it leaves on screen. */
-export const TRACE_ANCHOR_STATES = ['checked', 'expanded', 'pressed', 'selected'] as const;
-
-export type TraceAnchorState = (typeof TRACE_ANCHOR_STATES)[number];
 
 interface ActionBase {
   /** One-line prose summary — the only view a mid-step hand-off notice shows. */
@@ -282,7 +279,7 @@ export type PointPathActionName = 'dragAt' | 'swipeAt';
  * with a durable descriptor contained the point, the point's place inside
  * that node's box is kept too, and replay re-finds the node and acts at the
  * same place in its live box, so a layout shift moves the point with it.
- * The end anchors decide whether the action did what it did the first time.
+ * The replay checks decide whether the action did what it did the first time.
  */
 export interface PointAction extends ActionBase, TracePointEnd {
   readonly name: PointActionName;
@@ -315,7 +312,7 @@ export interface PointDragAction extends ActionBase {
 /**
  * Keyboard input to whatever held focus, replayed as given: the focus it
  * relies on is the effect of the recorded actions before it (a bare-point tap
- * on a drawn field), and the end anchors decide whether it landed.
+ * on a drawn field), and the replay checks decide whether it landed.
  */
 export interface TypeTextAction extends ActionBase {
   readonly name: 'typeText';
@@ -388,12 +385,23 @@ export type RecordedAction =
   | ToolGapAction
   | CallToolAction;
 
+/** The file store keeps the human labels and one lookup digest for strict misses. */
+export interface RecordingSource {
+  readonly testId: string;
+  readonly targetId: string;
+  readonly actor?: string;
+  readonly callIndex?: number;
+  readonly callDigest: string | null;
+}
+
 export interface ActionTrace {
+  /** A check-only assertion must see the same evidence the judge evaluated. */
+  readonly assertionDigest?: string;
   readonly actions: readonly RecordedAction[];
-  /** Executor that produced the trace: provenance, never part of the key, which names the agent instead. */
+  /** The executor for a live trace, or the step kind for a recording read from disk. */
   readonly executor: { readonly name: string; readonly version?: string };
   /** Which test, target, and instruction recorded it; absent on older entries. */
-  readonly recordedFor?: TraceProvenance;
+  readonly recordedFor?: TraceProvenance | RecordingSource;
   /** Configured model when recorded; absent on older or unattributed entries. */
   readonly recordedBy?: RecordedModel;
   /** The recorded run's verdict summary. */
@@ -411,30 +419,8 @@ export interface ActionTrace {
    * hands off instead of passing.
    */
   readonly endPath?: string;
-  /**
-   * Descriptors of nodes that were on screen when the step passed and were
-   * not there when it began — the recorded run's verification, made
-   * mechanical. A full replay self-finalizes only while every anchor is
-   * present again; a flow whose actions replayed but whose effect did not
-   * (a save that never committed, an unnamed form left behind) hands off
-   * instead of passing on mechanics alone.
-   */
-  readonly endAnchors?: readonly TraceTargetDescriptor[];
-  /**
-   * Descriptors of nodes that were on screen when the step began and were
-   * gone when it passed: a delete, a dismissed dialog, a cleared draft. A
-   * full replay self-finalizes only while every one of them is gone again,
-   * so a removal that did not happen hands off instead of passing with no
-   * anchor to check.
-   */
-  readonly goneAnchors?: readonly TraceTargetDescriptor[];
-  /**
-   * How long the recorded run took from its first action to its passing
-   * verdict, plus a margin. A replay waits up to this long for the anchors to
-   * appear: the recorded run waited for its effect too (a report that takes
-   * half a minute), and the click alone proves nothing.
-   */
-  readonly endWaitMs?: number;
+  /** Checks that must all pass before a complete replay can finish. */
+  readonly verify: readonly ReplayCheck[];
   /** Set when recording overflowed a cap; the trace documents, never replays. */
   readonly truncated?: boolean;
   /**
@@ -444,7 +430,7 @@ export interface ActionTrace {
    * (an engine minor, the replay policy, the app's identity); absent on older
    * entries.
    */
-  readonly keyedBy?: TraceKeyContext;
+  readonly keyedBy?: TraceKeyContext | string;
 }
 
 /**
@@ -487,10 +473,15 @@ export const DESCRIPTOR_FIELDS = [
   'selector',
   'inputPurpose',
   'within',
-  'value',
+  'withinTestId',
 ] as const;
 
-const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'value'] as const;
+/**
+ * The descriptor fields that carry text read off the screen, where a value
+ * a test supplied can reappear. `role`, `selector`, and `inputPurpose` are
+ * vocabulary, never screen text.
+ */
+const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId'] as const;
 
 export type TraceTextMap = (text: string) => string | undefined;
 
@@ -605,6 +596,14 @@ function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedActio
   }
 }
 
+/**
+ * Applies `map` to every recorded string a screen value can appear in: typed
+ * and selected values, navigated URLs, project-tool inputs, both location
+ * paths, target and check text, and the prose summaries. Keys (`press`), secret names,
+ * executor identity, and provenance are vocabulary and are left alone. The
+ * one list of text-bearing fields lives here, beside the union it walks;
+ * `undefined` from `map` makes the whole result `undefined`.
+ */
 export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace | undefined {
   const actions = each(trace.actions, (action) => mapActionText(action, map));
   if (actions === undefined) return undefined;
@@ -616,21 +615,27 @@ export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace
   if (summary === undefined || startMissing || endMissing) {
     return undefined;
   }
-  const endAnchors = trace.endAnchors === undefined ? undefined : mapDescriptors(trace.endAnchors, map);
-  if (trace.endAnchors !== undefined && endAnchors === undefined) return undefined;
-  const goneAnchors = trace.goneAnchors === undefined ? undefined : mapDescriptors(trace.goneAnchors, map);
-  if (trace.goneAnchors !== undefined && goneAnchors === undefined) return undefined;
+  const verify = each(trace.verify, (check) => mapCheckText(check, map));
+  if (verify === undefined || (verify.length > 0 && readChecks(verify) === undefined)) return undefined;
   return {
     ...trace,
     actions,
     summary,
     ...(startPath === undefined ? {} : { startPath }),
     ...(endPath === undefined ? {} : { endPath }),
-    ...(endAnchors === undefined ? {} : { endAnchors }),
-    ...(goneAnchors === undefined ? {} : { goneAnchors }),
+    verify,
   };
 }
 
-function mapDescriptors(descriptors: readonly TraceTargetDescriptor[], map: TraceTextMap): TraceTargetDescriptor[] | undefined {
-  return each(descriptors, (descriptor) => mapDescriptorText(descriptor, map));
+/** Rewrite locator text and expected values together so both refer to this run. */
+function mapCheckText(check: ReplayCheck, map: TraceTextMap): ReplayCheck | undefined {
+  const mapped = { ...check };
+  for (const field of ['testId', 'name', 'text', 'within', 'expected'] as const) {
+    const value = check[field];
+    if (value === undefined) continue;
+    const next = map(value);
+    if (next === undefined) return undefined;
+    mapped[field] = next;
+  }
+  return mapped;
 }

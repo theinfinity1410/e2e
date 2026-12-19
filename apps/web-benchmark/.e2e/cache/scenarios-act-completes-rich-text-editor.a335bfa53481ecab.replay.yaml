@@ -1,0 +1,101 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes rich-text-editor
+target: web
+
+prompt: 'Complete this scenario as the page instructs: type "release approved" into the editor, make exactly the word approved bold, and check the document'
+summary: Entered “release approved,” selected only “approved” and applied bold (visually verified), then checked the document. The page shows “Document approved.”
+
+startPath: /e/rich-text-editor
+endPath: /e/rich-text-editor
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Document approved
+
+steps:
+  - name: type
+    summary: type "release approved" into textbox "editor"
+    target:
+      role: textbox
+      testId: editor
+    value: release approved
+
+  - name: press
+    summary: press "Control+Shift+ArrowLeft" on textbox "release approved"
+    target:
+      role: textbox
+      text: release approved
+      testId: editor
+    key: Control+Shift+ArrowLeft
+
+  - name: press
+    summary: press "ArrowRight" on textbox "release approved"
+    target:
+      role: textbox
+      text: release approved
+      testId: editor
+    key: ArrowRight
+
+  - name: press
+    summary: press "Shift+ArrowLeft" on textbox "release approved"
+    target:
+      role: textbox
+      text: release approved
+      testId: editor
+    key: Shift+ArrowLeft
+
+  - name: pressKey
+    summary: press "Shift+ArrowLeft" on the focused field
+    key: Shift+ArrowLeft
+
+  - name: pressKey
+    summary: press "Shift+ArrowLeft" on the focused field
+    key: Shift+ArrowLeft
+
+  - name: pressKey
+    summary: press "Shift+ArrowLeft" on the focused field
+    key: Shift+ArrowLeft
+
+  - name: pressKey
+    summary: press "Shift+ArrowLeft" on the focused field
+    key: Shift+ArrowLeft
+
+  - name: pressKey
+    summary: press "Shift+ArrowLeft" on the focused field
+    key: Shift+ArrowLeft
+
+  - name: pressKey
+    summary: press "Shift+ArrowLeft" on the focused field
+    key: Shift+ArrowLeft
+
+  - name: pressKey
+    summary: press "Shift+ArrowLeft" on the focused field
+    key: Shift+ArrowLeft
+
+  - name: tap
+    summary: tap button "B"
+    target:
+      role: button
+      name: B
+      testId: bold-button
+
+  - name: tap
+    summary: tap button "Check document"
+    target:
+      role: button
+      name: Check document
+      testId: check-button
+
+metadata:
+  key: a335bfa53481ecabcab6f60ac2a84399725cf1c471ae2c13c3f06a069e0c9faa
+  recordedAt: 2026-12-18T22:34:04.725Z
+  call: 13e534e2a068c1a0af488412260aaf09139116ec80daaf7a679169d71b479e1e
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 53203debddaf50c119164adf5c3280f4d561bf64595f703b4a5daeb6b3d82ec0

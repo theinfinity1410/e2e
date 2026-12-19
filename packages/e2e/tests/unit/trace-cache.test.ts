@@ -1,9 +1,10 @@
+/** trace-2 entry format and the replay decision. */
+
 import { describe, expect, it } from 'vitest';
 import { decideTraceReplay } from '@e2e-dev/core/lib/cache/decide';
 import {
   buildTraceEntry,
   MAX_TRACE_ACTIONS,
-  MAX_TRACE_ANCHORS,
   MAX_TRACE_INPUT_CHARS,
   type ActionTrace,
   type RecordedAction,
@@ -27,6 +28,7 @@ const gap: RecordedAction = { name: 'tool', summary: 'tool seed_cart' };
 
 function trace(overrides: Partial<ActionTrace> = {}): ActionTrace {
   return {
+    verify: [{ text: 'Upgraded', check: 'visible' }],
     actions: [tap],
     executor: { name: 'example-agent', version: '1' },
     summary: 'upgraded the plan',
@@ -45,7 +47,7 @@ function entryOf(payload: ActionTrace): TraceEntry {
   return entry!;
 }
 
-describe('trace-1 entry', () => {
+describe('trace-2 entry', () => {
   it.each(['provider', 'model'] as const)('bounds recorded %s without losing the hit', (field) => {
     const recordedBy = { provider: 'test', model: 'A', [field]: 'x'.repeat(300) };
     expect(entryOf(trace({ recordedBy })).payload.recordedBy).toEqual(recordedBy);
@@ -70,7 +72,7 @@ describe('trace-1 entry', () => {
       gap,
     ];
     const entry = entryOf(trace({ actions }));
-    expect(entry.schemaVersion).toBe('trace-1');
+    expect(entry.schemaVersion).toBe('trace-2');
     expect(entry.payload.actions).toEqual(actions);
     expect(entry.payload.executor).toEqual({ name: 'example-agent', version: '1' });
     expect(entry.payload.startPath).toBe('/settings');
@@ -94,24 +96,14 @@ describe('trace-1 entry', () => {
     expect(entryOf(trace({ actions })).payload.actions).toEqual(actions);
   });
 
-  it('round-trips the postcondition: end path and end anchors', () => {
-    const endAnchors = [
-      { role: 'status', name: 'Marker', text: 'saved' },
-      { text: 'Playbook saved' },
-    ];
-    const entry = entryOf(trace({ endPath: '/settings', endAnchors }));
-    expect(entry.payload.endPath).toBe('/settings');
-    expect(entry.payload.endAnchors).toEqual(endAnchors);
-    expect(entryOf(trace({ endAnchors: [] })).payload.endAnchors).toBeUndefined();
-  });
-
-  it('round-trips both sides of the delta, anchor states included, and a long location whole', () => {
-    const goneAnchors = [{ role: 'listitem', name: 'Item A' }];
-    const endAnchors = [{ role: 'switch', name: 'Email notifications', states: ['checked' as const, 'pressed' as const] }];
-    const longPath = `/search?q=${'x'.repeat(1_000)}`;
-    const entry = entryOf(trace({ startPath: longPath, endAnchors, goneAnchors }));
-    expect(entry.payload).toMatchObject({ startPath: longPath, endAnchors, goneAnchors });
-    expect(entryOf(trace({ goneAnchors: [] })).payload.goneAnchors).toBeUndefined();
+  it('round-trips replay checks and both locations without clipping a long query', () => {
+    const verify = [
+      { role: 'switch', name: 'Email notifications', check: 'checked' },
+      { testId: 'banner', check: 'exact', expected: 'Saved' },
+    ] as const;
+    const startPath = `/search?q=${'x'.repeat(1_000)}`;
+    const entry = entryOf(trace({ startPath, endPath: '/settings', verify }));
+    expect(entry.payload).toMatchObject({ startPath, endPath: '/settings', verify });
   });
 
   it('drops unknown fields instead of carrying them', () => {
@@ -125,9 +117,9 @@ describe('trace-1 entry', () => {
 
   it.each([
     ['not an object', 'nope'],
-    ['wrong schema version', { schemaVersion: 'cache-1', payload: trace() }],
-    ['missing createdAt', { schemaVersion: 'trace-1', payload: trace() }],
-    ['unparseable createdAt', { schemaVersion: 'trace-1', createdAt: 'not-a-date', payload: trace() }],
+    ['wrong schema version', { ...buildTraceEntry(trace()), schemaVersion: 'trace-1' }],
+    ['missing createdAt', { schemaVersion: 'trace-2', payload: trace() }],
+    ['unparseable createdAt', { schemaVersion: 'trace-2', createdAt: 'not-a-date', payload: trace() }],
     ['empty actions', withPayload({ actions: [] })],
     [
       'too many actions',
@@ -151,26 +143,18 @@ describe('trace-1 entry', () => {
     ['non-string descriptor field', withPayload({ actions: [{ name: 'tap', summary: 'tap', target: { role: 7 } }] })],
     ['empty descriptor', withPayload({ actions: [{ name: 'tap', summary: 'tap', target: {} }] })],
     ['missing executor name', withPayload({ executor: { name: '' } })],
-    ['non-array anchors', withPayload({ endAnchors: { role: 'status' } })],
-    ['empty anchor descriptor', withPayload({ endAnchors: [{}] })],
-    ['non-string anchor field', withPayload({ endAnchors: [{ text: 42 }] })],
-    [
-      'too many anchors',
-      withPayload({ endAnchors: Array.from({ length: MAX_TRACE_ANCHORS + 1 }, (_, i) => ({ text: `a${i}` })) }),
-    ],
-    ['non-array gone anchors', withPayload({ goneAnchors: { role: 'status' } })],
-    ['too many gone anchors', withPayload({ goneAnchors: Array.from({ length: MAX_TRACE_ANCHORS + 1 }, (_, i) => ({ text: `a${i}` })) })],
-    ['unknown anchor state', withPayload({ endAnchors: [{ role: 'switch', states: ['focused'] }] })],
-    ['unsorted anchor states', withPayload({ endAnchors: [{ role: 'switch', states: ['selected', 'checked'] }] })],
-    ['repeated anchor state', withPayload({ endAnchors: [{ role: 'switch', states: ['checked', 'checked'] }] })],
-    ['empty anchor states', withPayload({ endAnchors: [{ role: 'switch', name: 'On', states: [] }] })],
+    ['hidden alone cannot prove the action', withPayload({ verify: [{ role: 'button', name: 'Pay', check: 'hidden' }] })],
+    ['a substring alone also accepts Not Paid', withPayload({ verify: [{ testId: 'outcome', check: 'contains', expected: 'Paid' }] })],
+    ['missing checks', withPayload({ verify: undefined })],
+    ['no checks on a complete trace', withPayload({ verify: [] })],
+    ['invalid check alongside a valid one', withPayload({ verify: [...trace().verify, { testId: 'banner', check: 'contains' }] })],
     ['oversized start path', withPayload({ startPath: `/${'x'.repeat(MAX_TRACE_INPUT_CHARS + 1)}` })],
   ])('rejects %s', (_label, document) => {
     expect(readTraceEntry(document)).toBeUndefined();
   });
 });
 
-describe('trace-1 callTool entry', () => {
+describe('trace-2 callTool entry', () => {
   const call: RecordedAction = {
     name: 'callTool',
     summary: 'tool read_inbox',
@@ -203,7 +187,7 @@ function withPayload(overrides: Record<string, unknown>): unknown {
 
 describe('decideTraceReplay', () => {
   it('never replays a truncated trace', () => {
-    expect(decideTraceReplay(entryOf(trace({ truncated: true })), '/settings')).toEqual({
+    expect(decideTraceReplay(entryOf(trace({ truncated: true, verify: [] })), '/settings')).toEqual({
       action: 'miss',
       reason: 'truncated',
     });

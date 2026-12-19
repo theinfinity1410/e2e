@@ -1,0 +1,75 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Flattened Registration Form
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: fill the registration form with first name Ada, last name Lovelace, email ada@example.com, and password Lovelace1815, then sign up until it says Account created. The screen lists nothing useful; take a screenshot and work from it."
+summary: Filled the registration form with Ada Lovelace, ada@example.com, and the requested password, then submitted it. The screen confirms “Account created.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - text: Account created
+    check: visible
+
+steps:
+  - name: type
+    summary: type "Ada" into textbox in "Create your benchmark account" (1 of 3)
+    target:
+      role: textbox
+      within: Create your benchmark account
+      position:
+        index: 0
+        of: 3
+    value: Ada
+
+  - name: type
+    summary: type "Lovelace" into textbox in "Create your benchmark account" (1 of 2)
+    target:
+      role: textbox
+      within: Create your benchmark account
+      position:
+        index: 0
+        of: 2
+    value: Lovelace
+
+  - name: type
+    summary: type "ada@example.com" into textbox in "Create your benchmark account" (1 of 1)
+    target:
+      role: textbox
+      within: Create your benchmark account
+      position:
+        index: 0
+        of: 1
+    value: ada@example.com
+
+  - name: type
+    summary: type "Lovelace1815" into textbox in "Create your benchmark account" (1 of 1)
+    target:
+      role: textbox
+      inputPurpose: password
+      within: Create your benchmark account
+      position:
+        index: 0
+        of: 1
+    value: Lovelace1815
+
+  - name: tap
+    summary: tap group "CREATE ACCOUNT" in "Create your benchmark account"
+    target:
+      role: group
+      name: CREATE ACCOUNT
+      within: Create your benchmark account
+
+metadata:
+  key: 43320c4f405f193e3f18768c5e8f18e27a0d35251f05f11a87d9b4606fa55b80
+  recordedAt: 2026-12-18T22:43:14.416Z
+  call: f36abe8951a9c79da6a7cdc468436c2f5b9473f4de897946de7f880c51335f4c
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: e7546ecb0699172336fa8dd67a22ddfa1b3e326151c43ac6d6d0857717e09ca2

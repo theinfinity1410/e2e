@@ -32,7 +32,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
   }
 
   const recordings = (cacheDir: string): string[] =>
-    existsSync(cacheDir) ? readdirSync(cacheDir, { recursive: true }).map(String).filter((file) => file.endsWith('.json')) : [];
+    existsSync(cacheDir) ? readdirSync(cacheDir, { recursive: true }).map(String).filter((file) => file.endsWith('.replay.yaml')) : [];
 
   it('refuses an aborted signal with CANCELLED before the engine prepares, for direct and prepared launches', async () => {
     const fake = createFakeEngine({ preparedWorkers: 1 });

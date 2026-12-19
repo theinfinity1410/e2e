@@ -1,0 +1,43 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Flattened Login
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: log in with the email and password the screen shows as a hint. The screen lists nothing useful; take a screenshot and work from it."
+summary: step passed
+
+startPath: dev.e2e.benchmark-ios / Flattened Login
+
+verify: []
+
+steps:
+  - name: tapAt
+    summary: tap the point (162, 451) on other "Use tester@tester.army / <secret:benchm…"
+    point:
+      x: 162
+      y: 451
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Use tester@tester.army / <secret:benchmark.password>, Email, Password, SIGN IN
+      fx: 0.403
+      fy: 0.442
+
+  - name: tool
+    summary: tool type (run-time value)
+    derived: pixels
+
+metadata:
+  key: 43cf418c2a203e54ca08579ba48de58c3c38217daf67e988cd14dab00c32b151
+  recordedAt: 2026-12-18T22:49:43.014Z
+  call: 61daded35feac748e763da46f53cfdbba38e5b195d9bcb34948631953b4730ba
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: da48f3d800c884abab2f278099a3febe8eed6ba0d9c5bd46b868d679b0f781c1

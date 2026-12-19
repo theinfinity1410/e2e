@@ -1,3 +1,51 @@
+/**
+ * Whether a value the executor typed was derived at run time, and by which
+ * rule, so the trace must not replay it.
+ *
+ * A value the instruction or the params spell out — "Nimbus Paper Co", 4.25,
+ * a param's string — is the step's literal input and replays verbatim. A
+ * value the step read off the screen (a code, a reference the app minted),
+ * or reckoned from the calendar, belongs to THIS run: the next run's app may
+ * issue another, and a replay that typed the old one would act out a stale
+ * flow and self-finalize on the wrong state. Such an action is recorded as a
+ * gap instead: replay performs everything before it and hands the step over,
+ * so the executor derives the value afresh from what it sees and remembers.
+ * A value the model composed itself (a plausible name, an email, a note)
+ * is the flow's data as much as a literal would be, and replays.
+ *
+ * Each rule answers with its own `DerivedReason`, so the report can say which
+ * one fired and each is pinned on its own:
+ *
+ * - `pixels`: the model was shown a screenshot this step, whose text the
+ *   tree does not list, so any value that is not literal may have been read
+ *   off the image.
+ * - `whole-node`: the value is the whole of what some node said (its name or
+ *   its text, whitespace-normalized).
+ * - `minted-token`: the value is data-shaped (one token, with a digit: a
+ *   code, a count, a reference) and some node showed it as a word of its own.
+ *   The digit is a glyph test standing in for provenance: "1" typed beside a
+ *   "Row 1" label is flagged too, and the executor runs that part live. Also
+ *   any value typed into a field the app marks as a one-time code: the app
+ *   issues that code per run, and a code split over one box per digit puts a
+ *   single digit in each fill, which no screen shows as a word of its own.
+ *   Typing into the focused field names no field, so in a step whose screens
+ *   listed a one-time-code field its value is judged as if it went into one.
+ * - `date`: a date or a clock time, which the model reckons from today.
+ *
+ * Values typed in a row into several fields are also judged joined
+ * (`derivedJoinReason`), after each piece is judged on its own above: a code
+ * the screen showed and the model typed three and three, or one digit per
+ * box, is the whole code once its pieces join, even where no one piece is a
+ * word of the screen. The recording becomes a gap from the first piece on.
+ *
+ * A bare word inside a sentence is none of these: "one" typed on a page that
+ * lists "Row one" is the model's own choice, and the recording replays it.
+ * So is a name inside a greeting ("Jane" under "Welcome back, Jane"); when
+ * that name was in fact read off the screen, the replay types last run's
+ * value and self-finalizes, backstopped only when the value resurfaces in the
+ * replay checks.
+ */
+
 import type { DerivedReason } from '../cache/trace.ts';
 import type { SemanticNode } from '../engine/surface.ts';
 import { CLOCK_TIME, DAY_MONTH_DATE, ISO_DATE, MONTH_DAY_DATE } from '../internal/dates.ts';
@@ -51,7 +99,9 @@ function shownReason(needle: string, shown: Iterable<string>): 'whole-node' | 'm
   return mintedToken ? 'minted-token' : undefined;
 }
 
-function isLiteral(needle: string, instruction: string, params: Readonly<Record<string, JsonValue>> | undefined): boolean {
+/** Whether the instruction or a param spells the value out: the step's literal input, which replays verbatim. */
+export function isLiteral(value: string, instruction: string, params: Readonly<Record<string, JsonValue>> | undefined): boolean {
+  const needle = normalize(value);
   return normalize(instruction).includes(needle) || paramStrings(params).some((text) => normalize(text).includes(needle));
 }
 

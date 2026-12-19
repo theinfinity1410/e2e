@@ -388,6 +388,7 @@ async function openSession(family: Family, own: ContextLifetime, options: Contex
   }));
   opened.steps.limitHistory();
   own.closeAttempt = async () => {
+    // Cancellation cuts running calls immediately. Settle only completed steps.
     const settlement = opened.budget.signal.aborted ? undefined : failures.settlement(opened.steps);
     opened.cancel();
     const errors: ClosingFailure[] = [];

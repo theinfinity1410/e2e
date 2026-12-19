@@ -1,0 +1,45 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Async States
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: wait for the screen to load, scroll up on the reward area to refresh it, then claim the reward"
+summary: Waited for the screen to load, scrolled up on the reward area to refresh it, and claimed the reward. The screen now displays “Reward claimed.”
+
+startPath: dev.e2e.benchmark-ios / Async States
+endPath: dev.e2e.benchmark-ios / Async States
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Reward claimed
+
+steps:
+  - name: scroll
+    summary: scroll up on scroll-view "Pull down to refresh and reveal your re…"
+    direction: up
+    target:
+      role: scroll-view
+      name: Pull down to refresh and reveal your reward
+    spans: 0.8673
+
+  - name: tap
+    summary: tap other "Claim reward"
+    target:
+      role: other
+      name: Claim reward
+      testId: claim-button
+      selector: id=claim-button
+      twinsWithoutTestId: true
+
+metadata:
+  key: 285b4f3a766332a5c3fc7083f7bb3798d0d9efa3034be7812b9ac91d876e8c64
+  recordedAt: 2026-12-18T22:38:18.450Z
+  call: 5b39043d683e8dab3261fb6eaaab6e27b93d6061f80c161af82a31fbbdcdb135
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 780516c272d1d61611215eb2745c810cb0342ac605022010c4245c56a1993f14

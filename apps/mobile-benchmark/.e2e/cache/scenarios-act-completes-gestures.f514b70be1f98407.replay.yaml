@@ -1,0 +1,70 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Gestures
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: long-press the first target, swipe the card left, then double-tap the last target"
+summary: Long-pressed the first target, swiped the card left, and double-tapped the last target. The screen confirms “All gestures completed.”
+
+startPath: dev.e2e.benchmark-ios / Gestures
+endPath: dev.e2e.benchmark-ios / Gestures
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: All gestures completed
+
+steps:
+  - name: longPress
+    summary: long-press other "Hold me"
+    target:
+      role: other
+      name: Hold me
+      testId: long-press-target
+      selector: id=long-press-target
+
+  - name: swipeAt
+    summary: Swipe left across the card
+    from:
+      point:
+        x: 261
+        y: 531
+      within:
+        target:
+          role: other
+          testId: swipe-target
+        fx: 0.8
+        fy: 0.5
+    to:
+      point:
+        x: 141
+        y: 531
+      within:
+        target:
+          role: other
+          testId: swipe-target
+        fx: 0.2
+        fy: 0.5
+    viewport:
+      width: 402
+      height: 874
+
+  - name: doubleTap
+    summary: double-tap other "Double-tap me"
+    target:
+      role: other
+      name: Double-tap me
+      testId: double-tap-target
+      selector: id=double-tap-target
+
+metadata:
+  key: f514b70be1f98407cdc5089030d24ffd1fa498c2e6ba33cf42131d6725224be7
+  recordedAt: 2026-12-18T22:37:59.615Z
+  call: dc7a761693b526b85a659db12914453da9e5fe50592285e8fc1b2525fd542da5
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 9bd423750608a0177c8d0fd3e0e63dbeb783c67ed332b6dc13832d8a1300f1da

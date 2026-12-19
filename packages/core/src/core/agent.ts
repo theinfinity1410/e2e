@@ -10,5 +10,6 @@ export type {
   ExecutorPixels, ExecutorQuestion, ExecutorStep, ExecutorTarget, ExecutorVerb, PointDragResult, PointHit,
   PointTapResult, ReplayedPrefix, ReplayHandOffReason, StepExecutor, StepExecutorContext, StepVerdict, StepVerdictStatus,
 } from '../agent/executor.ts';
+export type { ReplayCheck } from '../cache/checks.ts';
 export type { StepCacheInfo } from '../run/steps.ts';
 export * from '../agent/public.ts';

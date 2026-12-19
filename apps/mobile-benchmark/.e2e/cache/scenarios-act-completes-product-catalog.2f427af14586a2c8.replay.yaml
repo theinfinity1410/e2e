@@ -1,0 +1,65 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Product Catalog
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: open Trail Mix 500 g (not a look-alike), set the quantity to 2, add it to the cart, then open the cart"
+summary: Selected Trail Mix 500 g, set the quantity to 2, added it to the cart, and opened the cart. The cart shows “2 × Trail Mix 500 g” and confirms the order is ready.
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - text: 2 × Trail Mix 500 g
+    check: visible
+
+  - testId: success-message
+    check: exact
+    expected: "Order ready: 2 × Trail Mix 500 g"
+
+steps:
+  - name: tap
+    summary: tap group "Trail Mix, 500 g · $6.99" in "Add exactly 2 × Trail Mix 500 g to the …"
+    target:
+      role: group
+      name: Trail Mix, 500 g · $6.99
+      testId: product-trail-mix-500
+      selector: id=product-trail-mix-500
+      within: Add exactly 2 × Trail Mix 500 g to the cart, then review the cart
+
+  - name: tap
+    summary: tap group "+"
+    target:
+      role: group
+      name: +
+      testId: quantity-increase
+      selector: id=quantity-increase
+
+  - name: tap
+    summary: tap group "Add to cart"
+    target:
+      role: group
+      name: Add to cart
+      testId: add-to-cart
+      selector: id=add-to-cart
+
+  - name: tap
+    summary: tap group "Cart (2)" in "Add exactly 2 × Trail Mix 500 g to the …"
+    target:
+      role: group
+      name: Cart (2)
+      testId: open-cart
+      selector: id=open-cart
+      within: Add exactly 2 × Trail Mix 500 g to the cart, then review the cart
+
+metadata:
+  key: 2f427af14586a2c880bc5f2d8c32abfb547a72bfd2ae352b53893e38e112ee75
+  recordedAt: 2026-12-18T22:46:12.325Z
+  call: 2636afeb110133eefcdc90d5d4a2aa2e5cc179bdeaf24e071872dfbc4489d40b
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: a3d22fae50f56becc510291f96e3d8e53ad93b8faced8e3dffa91271589f4918

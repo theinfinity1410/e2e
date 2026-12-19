@@ -1,6 +1,7 @@
 import { redactToolResult } from './redaction.ts';
 import type { StepResult, Tool, ToolSet } from 'ai';
 import { z } from 'zod';
+import { MAX_VERIFY_CHECKS, REPLAY_PREDICATES, readChecks } from '../cache/checks.ts';
 import { isTapActionName, type NodeActionName, type PointActionName } from '../cache/trace.ts';
 import { KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
@@ -108,6 +109,55 @@ export interface VerdictTool {
 }
 
 /**
+ * How the model writes `verify` on a step recorded for replay, in the
+ * field's description: the one place every executor that offers the
+ * verdict tool, ACP's included, shows its model.
+ */
+const CHECKS_RULE =
+  'This step is recorded for replay. With a passed verdict, send verify: one to six checks a replay runs on the screen to confirm it reached the same outcome. ' +
+  'Write each check from a screen you have seen after the step\'s last action, never from what you expect it to show. ' +
+  'Check what this step changed, on its own subject and with its exact amount (the row of the item it added, the total after the change, the box it ticked), not the page chrome or anything already true before the step. ' +
+  'For a result on screen, send its current node id and the property to check, e.g. {"node":"n42","check":"exact","expected":"Order confirmed"}. The runner builds a locator. For hidden or count use a locator instead, scoped by a parent testId in within. ' +
+  'Use the smallest set that proves the result. Check exact result text, including the subject and amount. A heading alone cannot prove a submission. Use contains only alongside a positive result. Never quote passwords, tokens or codes in a check or summary. Include the exact content of any new alert. Use within for count and pair any disappearance with a fresh positive result such as the deletion confirmation. ' +
+  'Avoid values the app generates on each run (ids, timestamps, order numbers) unless the step is about them. ' +
+  'For a changing measurement required to be greater than zero use pattern with one {positive} slot, e.g. "Download {positive} Mbps". For a new generated number use "Order #{integer}". Keep requested values, amounts, counts and existing record IDs exact. ' +
+  'Leave verify out when the screen offers nothing stable and specific to check: the step is then not cached, which is safe.';
+
+/** A node reference lives only until the verdict. The cache stores its locator. */
+function verifySchema() {
+  const field = z.string().min(1).max(240);
+  // Strict: a key outside the check's grammar invalidates the checks rather than being stripped from them.
+  const check = z.strictObject({
+    node: field.optional().describe('Observation id such as n42. Use alone with check and expected, never with locator fields.'),
+    testId: field.optional().describe('The node\'s testid, as the screen lists it.'),
+    role: field.optional().describe('The node\'s role, as the screen lists it; include name for visible.'),
+    name: field.optional().describe('With role only: the node\'s whole accessible name.'),
+    text: field.optional().describe('The node\'s whole visible text, when it has no testId and no distinct role and name.'),
+    within: field.optional().describe('The testId of one parent the node sits inside.'),
+    check: z.enum(REPLAY_PREDICATES).describe(
+      'visible or hidden: the node is shown or gone. checked or unchecked: a checkbox, switch, or radio state. exact or contains: the node\'s text equals or contains expected. pattern: the node\'s whole text equals expected, where one {positive} or {integer} stands for a number. value: an input holds expected. count: exactly expected nodes match.',
+    ),
+    expected: field.optional().describe('Only with exact, contains, pattern, value (the text) or count (a whole number such as "3").'),
+  });
+  return z
+    .array(check)
+    .min(1)
+    .max(MAX_VERIFY_CHECKS)
+    .optional()
+    .describe(`With status passed only. ${CHECKS_RULE}`);
+}
+
+/** What `createVerdictTool` builds beyond the step's kind. */
+export interface VerdictToolOptions {
+  /**
+   * Offers `verify` beside the verdict, for a step whose actions are recorded
+   * for replay (`StepExecutorContext.recordChecks`). The verdict carries the
+   * checks only when they are valid and the step passed.
+   */
+  readonly checks?: boolean | NonNullable<StepExecutorContext['recordChecks']>;
+}
+
+/**
  * The `complete_step` verdict tool. A blocked verdict without a blockable
  * code is rejected back to the model, a passed verdict never carries a code,
  * and the first accepted verdict is final. A code sent beside `passed` is
@@ -118,9 +168,11 @@ export interface VerdictTool {
  * @param kind The step's kind. On `act`, `ASSERTION_INCONCLUSIVE` is dropped
  * from a failed verdict the same way, since only an assertion can be
  * inconclusive. Omit it to keep every code a failed verdict sends.
+ * @param options `checks` adds the `verify` field; see `VerdictToolOptions`.
  */
-export function createVerdictTool(kind?: 'act' | 'assert'): VerdictTool {
+export function createVerdictTool(kind?: 'act' | 'assert', options: VerdictToolOptions = {}): VerdictTool {
   let verdict: StepVerdict | undefined;
+  const withChecks = !!options.checks && kind !== 'assert';
   const tool = schemaTool({
     description:
       'Conclude the step with the final verdict. passed = the application behaved as required and you verified it. failed = the application did not behave as required. blocked = credentials, environment, or test setup prevented a product verdict; blocked requires errorCode.',
@@ -137,8 +189,9 @@ export function createVerdictTool(kind?: 'act' | 'assert'): VerdictTool {
         .enum(MODEL_ERROR_CODES)
         .optional()
         .describe('Why the step failed or what blocked it. Only with status failed or blocked; a passed step carries none.'),
+      ...(withChecks ? { verify: verifySchema() } : {}),
     }),
-    execute: async (input) => {
+    execute: async (input: { status: StepVerdict['status']; summary: string; errorCode?: (typeof MODEL_ERROR_CODES)[number] | undefined; verify?: unknown }) => {
       if (verdict !== undefined) return 'The step already concluded.';
       if (
         input.status === 'blocked' &&
@@ -152,14 +205,25 @@ export function createVerdictTool(kind?: 'act' | 'assert'): VerdictTool {
         );
       }
       const ignored = input.status === 'passed' || (kind === 'act' && input.errorCode === 'ASSERTION_INCONCLUSIVE');
+      const proposal = withChecks && input.status === 'passed' ? input.verify : undefined;
+      const verify = proposal !== undefined && typeof options.checks === 'function'
+        ? options.checks(proposal)
+        : readChecks(proposal);
+      if (typeof verify === 'string') {
+        return `Rejected: ${verify}. Do not repeat the action. Observe again, correct verify, or fail the step if the outcome is wrong. If successful but unverifiable, omit verify to finish uncached.`;
+      }
       verdict = {
         status: input.status,
         summary: input.summary,
         ...(input.errorCode === undefined || ignored ? {} : { errorCode: input.errorCode }),
+        ...(verify === undefined ? {} : { verify }),
       };
-      if (input.errorCode === undefined || !ignored) return 'Step concluded.';
+      const unchecked = withChecks && input.status === 'passed' && verify === undefined
+        ? ' No usable verify came with it, so this step will not replay from the cache.'
+        : '';
+      if (input.errorCode === undefined || !ignored) return `Step concluded.${unchecked}`;
       return input.status === 'passed'
-        ? `Step concluded as passed; the errorCode ${input.errorCode} you sent does not apply to a passed verdict and was ignored.`
+        ? `Step concluded as passed; the errorCode ${input.errorCode} you sent does not apply to a passed verdict and was ignored.${unchecked}`
         : `Step concluded as ${input.status}; the errorCode ${input.errorCode} you sent applies only to assertions and was ignored.`;
     },
   });
@@ -601,6 +665,10 @@ export function grammarTools(
     });
   }
   for (const tool of Object.values(tools)) Object.assign(tool, { [RECORDED_BY_HARNESS]: tool.execute });
+  if (context.verifyOnly === true) {
+    // Judging what a replay did takes the screen as it stands: no scroll either, which the dispatcher refuses on such a step.
+    return Object.fromEntries(Object.entries(tools).filter(([name]) => name === 'observe' || name === 'screenshot'));
+  }
   if (context.step.kind !== 'assert') return tools;
   return Object.fromEntries(
     Object.entries(tools).filter(([name]) => name in READ_ONLY_GRAMMAR && (name !== 'screenshot' || context.step.vision !== false)),

@@ -35,7 +35,7 @@ function focusedCodeExecutor(record: CodeRecord): StepExecutor {
       }
       observation = await context.observe();
       if (!observation.text.includes('Code verified')) return { status: 'failed' as const, summary: 'the code was not accepted' };
-      return { status: 'passed' as const, summary: 'typed the code' };
+      return { status: 'passed' as const, summary: 'typed the code', verify: [{ role: 'status', check: 'exact', expected: 'Code verified' }] };
     },
   };
 }
@@ -55,7 +55,7 @@ function halvesExecutor(record: CodeRecord): StepExecutor {
       await context.actions.typeText(code.slice(3), { replace: false });
       observation = await context.observe();
       if (!observation.text.includes('Code verified')) return { status: 'failed' as const, summary: 'the code was not accepted' };
-      return { status: 'passed' as const, summary: 'typed the code' };
+      return { status: 'passed' as const, summary: 'typed the code', verify: [{ role: 'status', check: 'exact', expected: 'Code verified' }] };
     },
   };
 }
@@ -72,12 +72,13 @@ function enterBetweenExecutor(record: CodeRecord): StepExecutor {
       await context.actions.type({ id: nodeIdFor(observation.text, /textbox "Part 1"/) }, code.slice(0, 3));
       await context.actions.pressKey('Enter');
       await context.actions.type({ id: nodeIdFor(observation.text, /textbox "Part 2"/) }, code.slice(3));
-      return { status: 'passed' as const, summary: 'typed the code' };
+      return { status: 'passed' as const, summary: 'typed the code', verify: [{ role: 'status', check: 'exact', expected: 'Code verified' }] };
     },
   };
 }
 
-function codeExecutor(record: CodeRecord): StepExecutor {
+/** Reads the code off the page and types it one digit per box, as a model does. No model. */
+function codeExecutor(record: CodeRecord, method: 'type' | 'press' | 'pressKey' = 'type'): StepExecutor {
   return {
     name: 'code-executor',
     version: 'test',
@@ -88,11 +89,15 @@ function codeExecutor(record: CodeRecord): StepExecutor {
       const code = /Your code is (\d{6})/.exec(observation.text)?.[1];
       if (code === undefined) return { status: 'failed' as const, summary: 'no code on the page' };
       for (const [index, digit] of [...code].entries()) {
-        await context.actions.type({ id: nodeIdFor(observation.text, new RegExp(`textbox "Digit ${String(index + 1)}"`)) }, digit);
+        const target = { id: nodeIdFor(observation.text, new RegExp(`textbox "Digit ${String(index + 1)}"`)) };
+        if (method === 'pressKey') {
+          await context.actions.tap(target);
+          await context.actions.pressKey(digit);
+        } else await context.actions[method](target, digit);
       }
       observation = await context.observe();
       if (!observation.text.includes('Code verified')) return { status: 'failed' as const, summary: 'the code was not accepted' };
-      return { status: 'passed' as const, summary: 'typed the code' };
+      return { status: 'passed' as const, summary: 'typed the code', verify: [{ role: 'status', check: 'exact', expected: 'Code verified' }] };
     },
   };
 }
@@ -129,7 +134,7 @@ describe('trace cache: a one-time code typed one digit per box', () => {
   it('records the first box as a gap and never types the last run\'s code', async () => {
     const first = await runExisting(project, options());
     expect(first.exitCode).toBe(0);
-    const entries = readEntries(project);
+    const entries = await readEntries(project);
     expect(entries).toHaveLength(1);
     const { actions } = entries[0]!.entry.payload;
     expect(actions).toEqual([{ name: 'tool', summary: 'tool type (run-time value)', derived: 'minted-token' }]);
@@ -180,7 +185,7 @@ describe('trace cache: a one-time code typed into each focused box', () => {
   it('records the first focused digit as a gap on a screen that listed a one-time-code field', async () => {
     const first = await runExisting(marked, options());
     expect(first.exitCode).toBe(0);
-    const entries = readEntries(marked);
+    const entries = await readEntries(marked);
     expect(entries).toHaveLength(1);
     const { actions } = entries[0]!.entry.payload;
     expect(actions.map((action) => action.name)).toEqual(['tap', 'tool']);
@@ -236,12 +241,14 @@ describe('trace cache: a code typed across boxes that declare no purpose', () =>
 
   it.each([
     ['one digit per box', '/one-time-code-plain', codeExecutor],
+    ['one press per box', '/one-time-code-plain', (record: CodeRecord) => codeExecutor(record, 'press')],
     ['three and three, with Tab and the focused box', '/one-time-code-plain?parts=2', halvesExecutor],
   ])('records %s as one gap from the first piece and never types the last run\'s code', async (_split, pathname, executor) => {
     const project = projectFor(suiteOn(pathname));
     const first = await runExisting(project, options(executor));
     expect(first.exitCode).toBe(0);
-    expect(readEntries(project)[0]!.entry.payload.actions).toEqual([gap]);
+    // No piece is a word of "Your code is ...": the pieces typed in a row join into it.
+    expect((await readEntries(project))[0]!.entry.payload.actions).toEqual([gap]);
 
     const second = await runExisting(project, options(executor));
     expect(second.exitCode).toBe(0);
@@ -250,14 +257,18 @@ describe('trace cache: a code typed across boxes that declare no purpose', () =>
     expect(actStep(second).cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'minted-token', totalActions: 1 });
   }, 240_000);
 
-  it('cuts focused digits typed between taps at the first digit, after the tap that focused it', async () => {
+  it.each([
+    ['typeText', focusedCodeExecutor],
+    ['pressKey', (record: CodeRecord) => codeExecutor(record, 'pressKey')],
+  ])('cuts focused digits sent with %s after the tap that focused the first box', async (_method, executor) => {
     const project = projectFor(suiteOn('/one-time-code-plain'));
-    const first = await runExisting(project, options(focusedCodeExecutor));
+    const first = await runExisting(project, options(executor));
     expect(first.exitCode).toBe(0);
-    const { actions } = readEntries(project)[0]!.entry.payload;
+    const { actions, verify } = (await readEntries(project))[0]!.entry.payload;
+    expect(verify).toEqual([]);
     expect(actions).toEqual([expect.objectContaining({ name: 'tap' }), gap]);
 
-    const second = await runExisting(project, options(focusedCodeExecutor));
+    const second = await runExisting(project, options(executor));
     expect(second.exitCode).toBe(0);
     expect(records.at(-1)!.calls).toBe(1);
     expect(records.at(-1)!.sawIncorrect).toBe(false);
@@ -268,7 +279,7 @@ describe('trace cache: a code typed across boxes that declare no purpose', () =>
     const project = projectFor(suiteOn('/one-time-code-plain?label=1&code=482613'));
     const first = await runExisting(project, options(codeExecutor));
     expect(first.exitCode).toBe(0);
-    expect(readEntries(project)[0]!.entry.payload.actions).toEqual([gap]);
+    expect((await readEntries(project))[0]!.entry.payload.actions).toEqual([gap]);
 
     const second = await runExisting(project, options(codeExecutor));
     expect(second.exitCode).toBe(0);
@@ -280,7 +291,7 @@ describe('trace cache: a code typed across boxes that declare no purpose', () =>
     const project = projectFor(suiteOn('/one-time-code-plain?parts=2&code=482913'));
     const first = await runExisting(project, options(enterBetweenExecutor));
     expect(first.exitCode).toBe(0);
-    const { actions } = readEntries(project)[0]!.entry.payload;
+    const { actions } = (await readEntries(project))[0]!.entry.payload;
     expect(actions.map((action) => ('value' in action ? `${action.name} ${action.value}` : action.name))).toEqual(['type 482', 'pressKey', 'type 913']);
   }, 240_000);
 
@@ -288,7 +299,7 @@ describe('trace cache: a code typed across boxes that declare no purpose', () =>
     const project = projectFor(suiteOn('/one-time-code-plain?code=482913', 'type the code 482913 into the code boxes'));
     const first = await runExisting(project, options(codeExecutor));
     expect(first.exitCode).toBe(0);
-    const { actions } = readEntries(project)[0]!.entry.payload;
+    const { actions } = (await readEntries(project))[0]!.entry.payload;
     expect(actions.map((action) => ('value' in action ? action.value : action.name))).toEqual(['4', '8', '2', '9', '1', '3']);
 
     const second = await runExisting(project, options(codeExecutor));

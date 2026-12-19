@@ -1,0 +1,41 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Infinite Scroll List
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: scroll the paginated list until Item 137 appears, then tap it"
+summary: Scrolled the paginated list to Item 137 and tapped it; the screen confirms “Found item 137.”
+
+startPath: dev.e2e.benchmark-ios / Infinite Scroll List
+endPath: dev.e2e.benchmark-ios / Infinite Scroll List
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Found item 137
+
+steps:
+  - name: scrollUntil
+    summary: scroll down until "Item 137" shows (9 screens)
+    text: Item 137
+    direction: down
+
+  - name: tap
+    summary: tap other "Item 137"
+    target:
+      role: other
+      name: Item 137
+      testId: item-137
+      selector: id=item-137
+
+metadata:
+  key: 1c4065c68e3f32a8ea7c3070c1ee8538ed57beae86cad5a06d5d49eb6e7921f1
+  recordedAt: 2026-12-18T22:35:36.261Z
+  call: 6c89f7401ce7d0b2b015afa28a1b3ffead2fce1a5bebd8893df8a04509ab8d2f
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 247abb6f14e7ebfbfda1dc0e60a787e4bf188df2ea77d04596e15ff040e08660

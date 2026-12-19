@@ -60,7 +60,7 @@ describe('agent.act tools', () => {
       const ticket = /TICKET-[A-Z0-9]+/u.exec(toolResults.join(' '))?.[0];
       if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
       if (toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(prompt, /textbox "Focus target"/), value: ticket } }];
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed the ticket' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed the ticket', verify: [{ role: 'textbox', name: 'Focus target', check: 'value', expected: ticket }] } }];
     });
     const project = createProject({ 'tests/ticket.e2e.ts': `
       import { test, expect } from 'e2e';
@@ -113,7 +113,7 @@ describe('agent.act tools', () => {
       if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
       if (toolResults.length === 1) return [{ toolName: 'observe', input: {} }];
       if (toolResults.length === 2) return [{ toolName: 'type', input: { target: nodeIdFor(lastToolResult, /textbox "Focus target"/), value: ticket } }];
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed the ticket' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed the ticket', verify: [{ role: 'textbox', name: 'Focus target', check: 'value', expected: ticket }] } }];
     });
     const project = createProject({ 'tests/raw.e2e.ts': `
       import { test, expect } from 'e2e';
@@ -138,7 +138,7 @@ describe('agent.act tools', () => {
     const model = installFakeLoopModel(({ prompt, toolResults }) => {
       if (toolResults.length === 0) return [{ toolName: 'list_rows', input: {} }];
       if (toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(prompt, /textbox "Focus target"/), value: 'Jane Merchant' } }];
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed a name' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'typed a name', verify: [{ role: 'textbox', name: 'Focus target', check: 'value', expected: 'Jane Merchant' }] } }];
     });
     const project = createProject({ 'tests/rows.e2e.ts': `
       import { test, expect } from 'e2e';

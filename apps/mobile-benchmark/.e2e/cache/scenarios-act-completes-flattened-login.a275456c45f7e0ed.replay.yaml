@@ -1,0 +1,28 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Flattened Login
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: log in with the email and password the screen shows as a hint. The screen lists nothing useful; take a screenshot and work from it."
+summary: step passed
+
+startPath: dev.e2e.benchmark-android
+
+verify: []
+
+steps:
+  - name: tool
+    summary: tool type (run-time value)
+    derived: pixels
+
+metadata:
+  key: a275456c45f7e0ed3da5bcbd241fcee40e7d74fcdaa8f849dc75c9fab1ae02c7
+  recordedAt: 2026-12-18T22:52:12.079Z
+  call: 5637feda8a5fbb64d909447489aae1c1b4db312f2009f158816174c7180654ba
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 3fc8f8091f3abfc05cf2b3ffa80c03911638e20bf14969a53d1ba7abcada4039

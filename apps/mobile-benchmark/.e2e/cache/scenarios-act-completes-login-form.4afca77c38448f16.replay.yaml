@@ -1,0 +1,60 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Login Form
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: log in with the given username and password"
+summary: Entered tester@tester.army and the provided password, then logged in successfully. The screen shows “Logged in successfully” and a Log out control.
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Logged in successfully
+
+steps:
+  - name: type
+    summary: type "tester@tester.army" into textbox "Email" in "Use tester@tester.army / <secret:benchm…"
+    target:
+      role: textbox
+      name: Email
+      testId: email-input
+      placeholder: Email
+      selector: id=email-input
+      within: Use tester@tester.army / <secret:benchmark.password>
+    value: tester@tester.army
+
+  - name: typeSecret
+    summary: fill secret "benchmark.password" into textbox "Password" in "Use tester@tester.army / <secret:benchm…"
+    target:
+      role: textbox
+      name: Password
+      testId: password-input
+      placeholder: Password
+      selector: id=password-input
+      inputPurpose: password
+      within: Use tester@tester.army / <secret:benchmark.password>
+    secret: benchmark.password
+
+  - name: tap
+    summary: tap group "Log in" in "Use tester@tester.army / <secret:benchm…"
+    target:
+      role: group
+      name: Log in
+      testId: login-button
+      selector: id=login-button
+      within: Use tester@tester.army / <secret:benchmark.password>
+
+metadata:
+  key: 4afca77c38448f16096850909eb63e9167658007c18d40f577fdccf00625a298
+  recordedAt: 2026-12-18T22:38:38.156Z
+  call: 42a9e9c95299fc08e504c0f42bdd23a6aae86a872c4789d01e1fde4a31e99abb
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 92ad89cac91b67340a2079bb0e117e80273855baee15eab96ddd63f47fc7e398

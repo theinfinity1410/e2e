@@ -54,6 +54,7 @@ import {
   type StepExecutor,
   type StepExecutorContext,
   type StepVerdict,
+  type ReplayCheck,
   type StepTurn,
   type StoredArtifact,
   type StoredArtifactLink,
@@ -2973,6 +2974,9 @@ createGrammarTools(executorContext, { onActionFailed: () => undefined });
 const conclusion = createVerdictTool();
 ({ complete_step: conclusion.tool }) satisfies ToolSet;
 conclusion.verdict() satisfies StepVerdict | undefined;
+const recorder = createVerdictTool('act', { checks: executorContext.recordChecks ?? false });
+recorder.verdict()?.verify satisfies readonly ReplayCheck[] | undefined;
+executorContext.verifyOnly satisfies boolean | undefined;
 VERDICT_RULES satisfies string;
 declare const thrown: unknown;
 if (isRuntimeHardStop(thrown)) thrown.code satisfies string;

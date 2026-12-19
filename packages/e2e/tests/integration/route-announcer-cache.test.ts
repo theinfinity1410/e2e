@@ -30,7 +30,10 @@ it.each([
       const observation = await context.observe();
       await context.actions.tap({ id: nodeIdFor(observation.text, /link "Library"/) });
       await context.observe();
-      return { status: 'passed', summary: 'Library opened' };
+      return { status: 'passed', summary: 'Library opened', verify: [
+        { testId: 'notes', check: 'exact', expected: 'Meeting notes' },
+        { testId: 'draft', check: 'hidden' },
+      ] };
     },
   };
   const config = { tests: 'tests/**/*.e2e.ts', agents: { default: { executor } }, cache: 'read-write' as const };
@@ -39,12 +42,14 @@ it.each([
     const recorded = await runExisting(project, { appUrl: app.url, config });
     expect(recorded.exitCode).toBe(0);
     expect(calls).toBe(1);
-    const entries = readEntries(project);
+    const entries = await readEntries(project);
     expect(entries).toHaveLength(1);
     const { entry } = entries[0]!;
     expect(entry!.payload.endPath).toBe('/library');
-    expect(entry!.payload.endAnchors).toContainEqual({ text: 'Meeting notes', testId: 'notes' });
-    expect(entry!.payload.goneAnchors).toContainEqual({ text: 'Draft notes', testId: 'draft' });
+    expect(entry!.payload.verify).toEqual([
+      { testId: 'notes', check: 'exact', expected: 'Meeting notes' },
+      { testId: 'draft', check: 'hidden' },
+    ]);
     calls = 0;
     app.setVariant(replayVariant);
     const replay = () => runExisting(project, { appUrl: app.url, config, runOptions: { strictCache: true } });
@@ -62,7 +67,6 @@ it.each([
       error: { code: 'REPLAY_STALE' },
       cache: { reason: 'end-mismatch' },
     });
-    expect(entry!.payload.endAnchors?.filter((anchor) => anchor.role === 'alert')).toEqual([]);
   } finally {
     project.cleanup();
     await app.close();

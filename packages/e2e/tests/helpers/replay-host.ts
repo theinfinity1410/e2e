@@ -9,7 +9,7 @@ export const upgrade: SemanticNode = { ref: { id: 'n1', revision: 'r1' }, role: 
 export const email: SemanticNode = { ref: { id: 'n2', revision: 'r1' }, role: 'textbox', name: 'Email' };
 
 export function trace(actions: RecordedAction[]): ActionTrace {
-  return { actions, executor: { name: 'test' }, summary: 'done' };
+  return { actions, executor: { name: 'test' }, summary: 'done', verify: [{ text: 'Saved', check: 'visible' }] };
 }
 
 export const VIEWPORT = { width: 1280, height: 720 };

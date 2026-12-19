@@ -1,5 +1,20 @@
+/**
+ * Deterministic target relocation.
+ *
+ * Re-finds a recorded target descriptor in a fresh observation: exactly one
+ * node must match, or replay diverges. This is the conservative public
+ * ReplayPolicy — no scoring, no vision, no fuzzy matching beyond reading a
+ * minted test id by its shape (`descriptorTiers`). A tuned policy may
+ * replace it behind the same seam; the fail-closed contract (one match or
+ * hand off) is not tunable.
+ *
+ * Candidates are compared through the same `describeTarget` projection the
+ * recorder used, so redaction, whitespace collapsing, and bounding cannot
+ * make a node unequal to its own recording.
+ */
+
 import type { RedactedNode } from '../agent/observation.ts';
-import { containerKey, describeTarget, parentsOf } from '../agent/actions.ts';
+import { containerKey, describeTarget, parentsOf, type Placement } from '../agent/actions.ts';
 import type { TracePosition, TraceTargetDescriptor } from './trace.ts';
 
 export const REPLAY_POLICY_VERSION = 'conservative/6';
@@ -33,8 +48,18 @@ function isAnonymous(descriptor: TraceTargetDescriptor): boolean {
   );
 }
 
+/**
+ * Whether a descriptor can identify a node at all. Role or selector alone
+ * cannot: a wrong match acts on the wrong control, so such a descriptor is
+ * not relocatable. An anonymous one
+ * is relocatable by its recorded place only when that place means something
+ * on the next screen: it was the one unnamed control of its role, or it sits
+ * in a named container (`within`) that tells it from its twins. A place
+ * counted among twins with no container is an order, and rows that reorder
+ * would hand the action to the wrong one, so such a target hands off.
+ */
 export function isRelocatableDescriptor(descriptor: TraceTargetDescriptor): boolean {
-  return !isAnonymous(descriptor) || (descriptor.role !== undefined && isPlaced(descriptor));
+  return isWrappedButton(descriptor) || !isAnonymous(descriptor) || (descriptor.role !== undefined && isPlaced(descriptor));
 }
 
 function isPlaced(descriptor: TraceTargetDescriptor): boolean {
@@ -68,7 +93,7 @@ export function tierView(tier: DescriptorTier, candidate: TraceTargetDescriptor)
 }
 
 function matchesByPlace(tier: DescriptorTier): boolean {
-  return tier.kind === 'shape' || isAnonymous(tier.descriptor);
+  return tier.kind === 'shape' || (isAnonymous(tier.descriptor) && !isWrappedButton(tier.descriptor));
 }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -104,6 +129,13 @@ function fieldsIdentical(
   return fields.every((field) => candidate[field] === recorded[field]);
 }
 
+/**
+ * Descriptor projections per observation. A replay relocates every recorded
+ * action, in two tiers, against the same node map (and again per settling
+ * retry). The projection of
+ * a node is a pure function of the node: it is computed once per observation
+ * and shared by every lookup into it.
+ */
 const projections = new WeakMap<ReadonlyMap<string, RedactedNode>, readonly DescribedNode[]>();
 
 function describeNodes(nodes: ReadonlyMap<string, RedactedNode>): readonly DescribedNode[] {
@@ -118,6 +150,109 @@ function describeNodes(nodes: ReadonlyMap<string, RedactedNode>): readonly Descr
   return described;
 }
 
+/** A bounded or generated ID is not a durable key on its own. */
+function stableId(node: RedactedNode): string | undefined {
+  const id = node.testId;
+  return id && id === describeTarget(node)?.testId && !id.includes('<secret:') && testIdShape(id) === undefined ? id : undefined;
+}
+
+/** Select once from the observed node. A later replay never falls back from an ambiguous locator. */
+export function resultLocator(node: RedactedNode, check: unknown, nodes: ReadonlyMap<string, RedactedNode>, parents: ReadonlyMap<string, string>) {
+  const scope = recordingIdScope(node, undefined, nodes, parents);
+  if (scope === 'ambiguous') return undefined;
+  const testId = stableId(node);
+  let within = scope?.withinTestId;
+  if (!within) {
+    for (let id = parents.get(node.ref.id); id !== undefined; id = parents.get(id)) {
+      const parent = nodes.get(id);
+      if (!parent) return undefined;
+      if (parent.role === 'row' || parent.role === 'listitem' || parent.role === 'article') {
+        within = stableId(parent);
+        if (!within) return undefined;
+        break;
+      }
+    }
+  }
+  const scoped = within ? { within } : {};
+  const needsLabel = check === 'visible' && (node.name || node.text || node.value);
+  if (testId && scope && !needsLabel) return { ...scoped, testId };
+  if (node.role && node.name && check !== 'pattern') return { ...scoped, role: node.role, name: node.name };
+  if (node.text && check !== 'pattern') return { ...scoped, text: node.text };
+  return node.role ? { ...scoped, role: node.role } : undefined;
+}
+
+/** A neutral wrapper with a single button can carry its stable identity. */
+function wrapperId(node: RedactedNode, nodes: ReadonlyMap<string, RedactedNode>, parents: ReadonlyMap<string, string>): string | undefined {
+  if (node.role !== 'button' || node.testId) return undefined;
+  const parent = nodes.get(parents.get(node.ref.id) ?? '');
+  if (!parent || parent.children?.length !== 1) return undefined;
+  if (parent.role || parent.name || parent.text) return undefined;
+  const id = stableId(parent);
+  if (!id || describeNodes(nodes).filter(({ descriptor }) => descriptor.testId === id).length !== 1) return undefined;
+  for (let key = parents.get(parent.ref.id); key !== undefined; key = parents.get(key)) {
+    const ancestor = nodes.get(key);
+    if (!ancestor || ancestor.role === 'row' || ancestor.role === 'listitem' || ancestor.role === 'article') return undefined;
+  }
+  return id;
+}
+
+/** Choose the scope once, while the recorder still knows which control was used. */
+export function recordingIdScope(
+  node: RedactedNode,
+  within: string | undefined,
+  nodes: ReadonlyMap<string, RedactedNode>,
+  parents: ReadonlyMap<string, string>,
+): Placement['idScope'] {
+  const testId = stableId(node);
+  if (testId === undefined) {
+    const withinTestId = wrapperId(node, nodes, parents);
+    return withinTestId ? { withinTestId } : undefined;
+  }
+  const alone = (scope: TraceTargetDescriptor) =>
+    tierMatches({ kind: 'strict', descriptor: { testId, ...scope } }, nodes, scope.within).length === 1;
+  const unique = alone({});
+  let needsScope = !unique;
+  // A lone Delete button still belongs to its row. In contrast, the first
+  // leaf of an unnamed layout group can just be a calculator display.
+  for (let id = parents.get(node.ref.id); id !== undefined; id = parents.get(id)) {
+    const parent = nodes.get(id);
+    if (parent === undefined) break;
+    const row = parent.role === 'row' || parent.role === 'listitem' || parent.role === 'article';
+    const labelled = parent.role === 'alert' || parent.role === 'alertdialog' || (parent.role === 'group' && (parent.name || parent.text));
+    if (unique && !row && !labelled) continue;
+    const withinTestId = stableId(parent);
+    if (withinTestId !== undefined && alone({ withinTestId })) return { withinTestId };
+    if (row || labelled) {
+      needsScope = true;
+      break;
+    }
+  }
+  if (!needsScope) return {};
+  if (within !== undefined && alone({ within })) return { within };
+  // A shared ID may label controls with distinct names. Never choose
+  // between identical copies by their order in a changing list.
+  const target = describeTarget(node)!;
+  return tierMatches({ kind: 'strict', descriptor: target }, nodes, within).length === 1 ? undefined : 'ambiguous';
+}
+
+function isWrappedButton(target: TraceTargetDescriptor): boolean {
+  return target.role === 'button' && !!target.withinTestId && isAnonymous(target);
+}
+
+/** A recorded ID stands alone. Neither a matching label nor a pixel can settle a duplicate. */
+export function isIdTarget(target: TraceTargetDescriptor): boolean {
+  return isWrappedButton(target) || (target.testId !== undefined && target.position === undefined && isAnonymous(withoutTestId(target)));
+}
+
+/**
+ * Relocates one descriptor against the nodes of a fresh observation, tier by
+ * tier (`descriptorTiers`), each exactly-one-or-diverge. Ambiguity at any
+ * tier diverges immediately: two candidates sharing the matched identity
+ * cannot be told apart by waiting, and acting on either would be a guess.
+ * The one exception is a recorded `position`: the recording itself found the
+ * same twins and noted which one it acted on, so the same count of twins
+ * resolves to the same one; any other count diverges as before.
+ */
 export function relocateDescriptor(
   descriptor: TraceTargetDescriptor,
   nodes: ReadonlyMap<string, RedactedNode>,
@@ -158,17 +293,36 @@ function tierMatches(tier: DescriptorTier, nodes: ReadonlyMap<string, RedactedNo
   const candidates = describeNodes(nodes);
   let parents: ReadonlyMap<string, string> | undefined;
   const recorded = tier.descriptor;
+  if (isWrappedButton(recorded)) {
+    const wrappers = [...nodes.values()].filter((node) => node.testId === recorded.withinTestId);
+    const child = wrappers.length === 1 ? wrappers[0]?.children?.[0] : undefined;
+    return child && wrapperId(child, nodes, parentsOf(nodes)) === recorded.withinTestId ? [child.ref.id] : [];
+  }
   const equal = isAnonymous(recorded) ? fieldsIdentical : fieldsEqual;
+  const byId = isIdTarget(recorded);
   const fields = recorded.testId === undefined && recorded.name === undefined ? IDENTITY_FIELDS_WITH_TEXT : IDENTITY_FIELDS;
-  return candidates
-    .filter((candidate) => {
-      const view = tierView(tier, candidate.descriptor);
-      if (view === undefined || !equal(recorded, view, fields)) return false;
-      if (within === undefined) return true;
+  const scope = recorded.withinTestId;
+  const containers = scope === undefined ? [] : candidates.filter((candidate) => candidate.descriptor.testId === scope);
+  if (scope !== undefined && containers.length !== 1) return [];
+  const parent = containers[0]?.id;
+  const matches = candidates.filter((candidate) => {
+    const view = tierView(tier, candidate.descriptor);
+    if (view === undefined) return false;
+    if (byId ? recorded.testId !== view.testId : !equal(recorded, view, fields)) return false;
+    if (parent !== undefined) {
       parents ??= parentsOf(nodes);
-      return containerKey(candidate.id, nodes, parents) === within;
-    })
-    .map((candidate) => candidate.id);
+      let id = parents.get(candidate.id);
+      while (id !== undefined && id !== parent) id = parents.get(id);
+      if (id === undefined) return false;
+    }
+    if (within === undefined) return true;
+    parents ??= parentsOf(nodes);
+    return containerKey(candidate.id, nodes, parents) === within;
+  });
+  // Check the role and input purpose only after uniqueness. A different
+  // role on one of two copies cannot disambiguate a duplicated ID.
+  if (byId && matches.length === 1 && !fieldsEqual(recorded, matches[0]!.descriptor, fields)) return [];
+  return matches.map((candidate) => candidate.id);
 }
 
 export function relocationGroupCounter(

@@ -176,7 +176,9 @@ function incrementExecutor(calls: { count: number }): StepExecutor {
         const observation = await context.observe();
         await context.actions.tap({ id: nodeIdFor(observation.text, /button "Increment"/) });
       }
-      return { status: 'passed' as const, summary: 'incremented' };
+      const { text } = await context.observe();
+      const expected = /"Count" text="(\d+)"/u.exec(text)![1]!;
+      return { status: 'passed', summary: 'incremented', verify: [{ role: 'status', name: 'Count', check: 'exact', expected }] };
     },
   };
 }
@@ -325,7 +327,7 @@ describe('launch() inside a test', { timeout: 120_000 }, () => {
     expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, ''], ['from-hook', '/from-the-hook']]);
   });
 
-  it('runs the made context\'s agent with the test\'s agent, and records each context\'s steps apart', () => {
+  it('runs the made context\'s agent with the test\'s agent, and records each context\'s steps apart', async () => {
     const attempt = attemptOf('both users ask the agent the same thing');
     expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
     const acts = attempt.steps.filter((step) => step.api === 'agent.act');
@@ -335,9 +337,8 @@ describe('launch() inside a test', { timeout: 120_000 }, () => {
       ['reviewer', 'default', 'missed', 'saved'],
     ]);
     expect(callsOfFirstRun).toBe(3);
-    const recorded = readEntries(project).map(({ entry }) => entry.payload.recordedFor);
-    expect(recorded.toSorted((a, b) => (a?.actor ?? '').localeCompare(b?.actor ?? '') || (a?.callIndex ?? -1) - (b?.callIndex ?? -1))
-      .map((step) => [step?.actor, step?.callIndex])).toEqual([[undefined, 0], ['reviewer', 0], ['reviewer', 1]]);
+    const recorded = (await readEntries(project)).map(({ entry }) => entry.payload.recordedFor);
+    expect(recorded.map((step) => [step?.actor, step?.callIndex]).toSorted()).toEqual([['reviewer', 0], ['reviewer', 1], [undefined, 0]].toSorted());
   });
 
   it('replays each context\'s recordings on the next run, with no executor call', () => {
@@ -415,7 +416,7 @@ test('approve on phone', async ({ launch }) => {
       }
       expect(calls.count).toBe(2);
     }
-    expect(readEntries(project).map(({ entry }) => entry.payload.recordedFor)).toEqual([
+    expect((await readEntries(project)).map(({ entry }) => entry.payload.recordedFor)).toEqual([
       expect.objectContaining({ actor: 'buyer', targetId: 'phone' }),
       expect.objectContaining({ actor: 'buyer', targetId: 'phone' }),
     ]);
@@ -646,17 +647,16 @@ describe('the checks and recordings of named clients', { timeout: 60_000 }, () =
     return attempt.steps.filter((step) => step.api === 'agent.act').map((step) => [step.actor, step.cache?.write]);
   };
 
-  it('saves a recording that only a check of the made context confirmed, and none that nothing confirmed', () => {
+  it('saves verified recordings with and without a later assertion on the client', () => {
     expect(actsOf('only the made context checks what its agent did')).toEqual([['reviewer', 'saved']]);
-    expect(actsOf('nothing checks what the made context\'s agent did')).toEqual([['reviewer', 'unconfirmed']]);
+    expect(actsOf('nothing checks what the made context\'s agent did')).toEqual([['reviewer', 'saved']]);
   });
 
-  it('keeps replay names when escaping Windows video paths', () => {
+  it('keeps replay names when escaping Windows video paths', async () => {
     const title = 'opens two named clients in sequence';
     expect(actsOf(title)).toEqual([['CON', 'saved'], ['visitor', 'saved']]);
-    const recorded = readEntries(project).map(({ entry }) => entry.payload.recordedFor);
-    expect(recorded.toSorted((a, b) => (a?.actor ?? '').localeCompare(b?.actor ?? ''))
-      .map((step) => [step?.actor, step?.callIndex])).toEqual([['CON', 0], ['reviewer', 0], ['visitor', 0]]);
+    const recorded = (await readEntries(project)).map(({ entry }) => entry.payload.recordedFor);
+    expect(recorded.map((step) => [step?.actor, step?.callIndex]).toSorted()).toEqual([['CON', 0], ['visitor', 0], ['reviewer', 0], ['reviewer', 0]].toSorted());
     const videos = resultByTitle(outcome, title).attempts[0]!.artifacts.filter((artifact) => artifact.kind === 'video' && artifact.actor !== undefined);
     expect(videos.map((video) => [video.actor, path.basename(video.path!)])).toEqual([['CON', '~CON.webm'], ['visitor', 'visitor.webm']]);
   });
@@ -884,7 +884,7 @@ test('failed setup', async ({ launch }) => {
     try {
       const attempt = resultByTitle(outcome, 'retries a failed opening with the same name').attempts[0]!;
       expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
-      expect(readEntries(project).map(({ entry }) => entry.payload.recordedFor?.actor)).toEqual(['alice']);
+      expect((await readEntries(project)).map(({ entry }) => entry.payload.recordedFor?.actor)).toEqual(['alice']);
       expect(attempt.artifacts.flatMap((artifact) => (artifact.kind === 'video' && artifact.actor !== undefined ? [path.basename(artifact.path!)] : []))).toEqual(['alice.webm']);
     } finally {
       project.cleanup();

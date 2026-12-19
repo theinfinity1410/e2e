@@ -1,0 +1,45 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Bottom Tabs
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: go to the Actions tab and complete the action there"
+summary: Opened the Actions tab and pressed Complete action. The Actions screen now shows “Action completed.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Action completed
+
+steps:
+  - name: tap
+    summary: tap tab "⏷, Actions" in "Home"
+    target:
+      role: tab
+      name: ⏷, Actions
+      testId: tab-actions
+      selector: id=tab-actions
+      within: Home
+
+  - name: tap
+    summary: tap group "Complete action"
+    target:
+      role: group
+      name: Complete action
+      testId: complete-action-button
+      selector: id=complete-action-button
+
+metadata:
+  key: 3d22c503f8d000055d15b961403f973e08f85286b9a34a4f19b376b91e2d0896
+  recordedAt: 2026-12-18T22:39:42.037Z
+  call: 63f620f2d6aa2af5c1c873c4a2b64e73a1a0a673a8a3430e1123bad457215fe4
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 741e3453b1c7237c42b836ff9c24b04cd35fdbca7bee8c25c5d59ce243940064

@@ -1,0 +1,43 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes new-tab-flow
+target: web
+
+prompt: "Complete this scenario as the page instructs: open the verification tab, read the code it shows, then go back to the original tab, enter the code there, and verify it"
+summary: step passed
+
+startPath: /e/new-tab-flow
+
+verify: []
+
+steps:
+  - name: tap
+    summary: tap button "Open verification tab"
+    target:
+      role: button
+      name: Open verification tab
+      testId: open-tab-button
+
+  - name: switchTab
+    summary: switch to tab 2
+    tab: 1
+
+  - name: switchTab
+    summary: switch to tab 1
+    tab: 0
+
+  - name: tool
+    summary: tool type (run-time value)
+    derived: whole-node
+
+metadata:
+  key: 8e1e99d581cd2f5cbe0606fe1e77a0f783ca6e92607224ab2de2f989ad6df5d2
+  recordedAt: 2026-12-18T22:51:16.260Z
+  call: b163e255eedf181338792306123d1752c57ccd38835c84c830db74aee57b74de
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: e329e0fc33fac3fbfd6cfdd522b309d2294130688ef64d904a0c3d804cb14657

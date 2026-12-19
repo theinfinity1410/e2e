@@ -1,0 +1,51 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Modal Flow
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: open the modal, continue, and confirm the alert that follows"
+summary: Opened the modal, continued, and confirmed the alert. The screen now shows “Flow completed.”
+
+startPath: dev.e2e.benchmark-ios / Modal Flow
+endPath: dev.e2e.benchmark-ios / Modal Flow
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Flow completed
+
+steps:
+  - name: tap
+    summary: tap other "Open modal"
+    target:
+      role: other
+      name: Open modal
+      testId: open-modal-button
+      selector: id=open-modal-button
+
+  - name: tap
+    summary: tap other "Continue"
+    target:
+      role: other
+      name: Continue
+      testId: continue-button
+      selector: id=continue-button
+
+  - name: tap
+    summary: tap button "Confirm" in "Confirm action"
+    target:
+      role: button
+      name: Confirm
+      within: Confirm action
+
+metadata:
+  key: 1c2b1b96d1b0d7f99ffff0bf07a68693501496139eee8120bbe60c3c15d43ad0
+  recordedAt: 2026-12-18T22:35:57.853Z
+  call: d086a9b6a65c09982ac17d70600a407ad2d2446364e750ff0445c102b27945a3
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 5cca6e06fd6ec6d5981e8e87276cd9f6f104160315c8fcf7ff4c0b9857331edf

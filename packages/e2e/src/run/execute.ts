@@ -1013,6 +1013,7 @@ export class TargetExecutor implements SerialHost {
         record.status === 'interrupted'
           ? undefined
           : {
+              passed: record.status === 'passed' && failure === undefined,
               lastVerifiedStepIndex: failure === undefined ? steps.lastVerifiedStepIndex : lastVerifiedAtFailure,
               implicatesUnconfirmed: failure === undefined || implicatesUnconfirmed,
             };

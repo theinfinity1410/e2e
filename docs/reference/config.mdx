@@ -2073,8 +2073,8 @@ export default defineConfig({
 ### cache
 
 Replay cache mode or options. In `read-write` mode the replay cache records an
-`agent.act()` only after a later verification passes, such as a locator
-assertion or `agent.assert()`.
+`agent.act()` whose [replay checks](/cache#replay-checks) passed, once the
+test passes.
 
 ```ts
 cache: { mode: 'read-write', dir: '.e2e/cache', strict: true },

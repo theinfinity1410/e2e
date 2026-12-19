@@ -9,6 +9,7 @@ import { createGrammarTools, createVerdictTool, grammarTools } from '@e2e-dev/co
 import { createBuiltInAgent, createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
 import { createToolLoopExecutor } from '@e2e-dev/core/lib/agent/tool-loop';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
+import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import { fakeExecutorContext, wholeVocabularyContexts } from '../helpers/fake-executor-context.ts';
 import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 
@@ -169,6 +170,14 @@ describe('the grammar tools have closed schemas', () => {
     expect(schema.safeParse({ status: 'blocked', summary: 'done', errorCode: 'ENVIRONMENT_UNAVAILABLE' }).success).toBe(true);
   });
 
+  it('offers verify only on a recorded step and refuses unknown fields that could drop a constraint', () => {
+    const verify = [{ testId: 'status', check: 'visible' }];
+    const recorded = schemaOf({ complete_step: createVerdictTool('act', { checks: true }).tool }, 'complete_step');
+    expect(recorded.parse({ status: 'passed', summary: 'done', verify })).toEqual({ status: 'passed', summary: 'done', verify });
+    expect(recorded.safeParse({ status: 'passed', summary: 'done', verify: [{ ...verify[0], withIn: 'invoice' }] }).success).toBe(false);
+    expect(schemaOf({ complete_step: createVerdictTool('act').tool }, 'complete_step').safeParse({ status: 'passed', summary: 'done', verify }).success).toBe(false);
+  });
+
   it('keeps the first verdict: a later complete_step in the same turn cannot turn a failure into a pass', async () => {
     const conclusion = createVerdictTool();
     const options = { toolCallId: 'verdict', messages: [], context: undefined };
@@ -225,6 +234,52 @@ it('offers read-only project tools alongside assertion exploration', () => {
   };
   expect(Object.keys(createProjectTools({ ...context, step: { ...context.step, kind: 'assert' } }, tools))).toEqual(['read_status']);
   expect(Object.keys(createProjectTools(context, tools))).toEqual(['read_status', 'write_status']);
+});
+
+it('offers a verify-only step its looks and read-only project tools, and tells it not to act even when no action was replayed', async () => {
+  await loadAiSdk();
+  const { context } = fakeExecutorContext({ secrets: [] });
+  const tool = { inputSchema: z.object({}), execute: async () => 'read' };
+  const tools = { read_status: defineTool(tool, { mutates: false }), write_status: defineTool(tool, { mutates: true }) };
+  const observe = async () => ({ revision: '1', text: '#n1 status "Counter" "1"', truncated: false, viewport: { width: 800, height: 600 } });
+  const model = installFakeLoopModel(() => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'the counter shows 1' } }]);
+  await expect(createBuiltInAgent({ tools }).runStep({ ...context, model, observe, verifyOnly: true })).resolves.toMatchObject({ status: 'passed' });
+  expect(loopCalls[0]!.toolNames).toEqual(['complete_step', 'observe', 'read_status', 'screenshot']);
+  expect(loopCalls[0]!.prompt).toContain('Judge, without acting, whether this test step took effect');
+  expect(loopCalls[0]!.prompt).toContain('Do not act');
+});
+
+describe('a same-turn pass on a step recorded for replay', () => {
+  beforeAll(() => loadAiSdk());
+
+  const viewport = { width: 800, height: 600 };
+  const guessed = [{ role: 'status', name: 'Counter', check: 'exact', expected: '5' }];
+
+  /** A counter screen whose Increment the built-in loop can tap, and how many taps landed. */
+  const counter = (budgets: Partial<StepExecutorContext['budgets']> = {}) => {
+    const { context } = fakeExecutorContext({ secrets: [] });
+    let count = 0;
+    const observe = async () => ({ revision: String(count), text: `#n1 button "Increment"\n#n2 status "Counter" "${String(count)}"`, truncated: false, viewport });
+    const tap = async () => {
+      count += 1;
+    };
+    const step = { ...context, observe, actions: { ...context.actions, tap }, budgets: { ...context.budgets, ...budgets }, recordChecks: () => 'not observed' };
+    return { step, taps: () => count };
+  };
+  const tapAndPass = [
+    { toolName: 'tap', input: { target: 'n1' } },
+    { toolName: 'complete_step', input: { status: 'passed', summary: 'tapped Increment', verify: guessed } },
+  ];
+
+  it('asks for observed results and discards checks sent alongside the action', async () => {
+    const { step, taps } = counter();
+    const model = installFakeLoopModel(() => tapAndPass);
+    await expect(createBuiltInAgent().runStep({ ...step, model })).resolves.toEqual({ status: 'passed', summary: 'tapped Increment' });
+    expect(taps()).toBe(1);
+    expect(loopCalls).toHaveLength(1);
+    expect(loopCalls[0]!.system).toContain('Read the result of the last action');
+    expect(loopCalls[0]!.system).not.toContain('conclude before seeing');
+  });
 });
 
 describe('type_secret leaves the act tool set the same across steps', () => {

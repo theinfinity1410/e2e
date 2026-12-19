@@ -1,0 +1,54 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Modal Flow
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: open the modal, continue, and confirm the alert that follows"
+summary: Opened the modal, continued, and confirmed the native alert. The screen now shows “Flow completed.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Flow completed
+
+steps:
+  - name: tap
+    summary: tap group "Open modal"
+    target:
+      role: group
+      name: Open modal
+      testId: open-modal-button
+      selector: id=open-modal-button
+
+  - name: tap
+    summary: tap group "Continue" in "Benchmark modal"
+    target:
+      role: group
+      name: Continue
+      testId: continue-button
+      selector: id=continue-button
+      within: Benchmark modal
+
+  - name: tap
+    summary: tap button "CONFIRM" in "CANCEL"
+    target:
+      role: button
+      name: CONFIRM
+      testId: android:id/button1
+      selector: id=android:id/button1
+      within: CANCEL
+
+metadata:
+  key: 7e1d2d752cbce998c3ed42d3125bc379b0db81039122e5d83ed5b84690139688
+  recordedAt: 2026-12-18T22:39:30.686Z
+  call: ea3a73dbae7b0c95501e19e7f70af005333cf8782266958a5dae44a6b5020dd3
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 5700149d9211f0b9d59a848888da6e82ea8e1f45f6696b2fe62ef469e80b136e

@@ -2,6 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { tool } from 'ai';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { createBuiltInAgent } from '@e2e-dev/core/lib/agent/default-agent';
 import { createToolLoopExecutor } from '@e2e-dev/core/lib/agent/tool-loop';
 import { defineEngine, type Engine } from '@e2e-dev/core/lib/engine/index';
 import type { ModelInstance } from '@e2e-dev/core/lib/types';
@@ -9,6 +10,7 @@ import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { fakeExecutorContext } from '../helpers/fake-executor-context.ts';
 import { startWith } from '../helpers/fake-engine.ts';
 
 runAgentStepsOnFakeTime();
@@ -137,6 +139,27 @@ describe('the request prefix of an agent step on Anthropic', () => {
     expect(requests.map((body) => JSON.stringify(body.system))).toEqual(Array<string>(4).fill(JSON.stringify(first.system)));
     expect(requests.map((body) => body.tools!.map((entry) => entry.name).join(','))).toEqual(Array<string>(4).fill('observe,screenshot,complete_step'));
     expect(replayedThinking(requests[3]!)).toEqual(['messages.1.content.0=sig-1', 'messages.3.content.0=sig-2', 'messages.5.content.0=sig-3']);
+  });
+
+  it('drops signed thinking when a rejected replay check leaves only observation tools', async () => {
+    const { context } = fakeExecutorContext({ verbs: ['tap'] });
+    const { model, requests } = capturingModel((n) => n === 1
+      ? { name: 'complete_step', input: { ...conclude.input, verify: [{ node: 'n1', check: 'exact' }] } }
+      : conclude);
+    let correcting = false;
+    await createBuiltInAgent().runStep({
+      ...context,
+      model,
+      observe: async () => ({ revision: '1', text: '#n1 button "Pay"', truncated: false, viewport: { width: 800, height: 600 } }),
+      recordChecks: () => {
+        correcting = true;
+        return 'Payment not observed';
+      },
+      get verifyOnly() { return correcting; },
+    });
+    expect(requests[0]!.tools?.some((entry) => entry.name === 'tap')).toBe(true);
+    expect(requests[1]!.tools?.some((entry) => entry.name === 'tap')).toBe(false);
+    expect(replayedThinking(requests[1]!)).toEqual([]);
   });
 
   it('leaves out earlier thinking when the model-call budget forces a conclusion', async () => {

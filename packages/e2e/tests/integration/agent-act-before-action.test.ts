@@ -24,10 +24,12 @@ test(${JSON.stringify(TITLE)}, async ({ app, agent, screen }) => {
 });
 `;
 
-function twoTaps() {
+/** Exercises the production agent loop, without a live provider. */
+function twoTaps(withChecks = true) {
+  const verify = withChecks ? [{ role: 'status', name: 'Counter', check: 'exact', expected: '2' }] : undefined;
   return installFakeLoopModel(call => call.turn <= 2
     ? [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Increment"/) } }]
-    : [{ toolName: 'complete_step', input: { status: 'passed', summary: 'incremented twice' } }]);
+    : [{ toolName: 'complete_step', input: { status: 'passed', summary: 'incremented twice', verify } }]);
 }
 
 function labels(outcome: RunOutcome, title = TITLE): string[] {
@@ -47,7 +49,7 @@ describe('agent.act onBeforeAction', () => {
       const recorded = await runExisting(project, options());
       expect(resultByTitle(recorded, TITLE).status).toBe('passed');
       expect(labels(recorded)).toEqual(['before 1 model', 'before 2 model']);
-      expect(readEntries(project)).toHaveLength(1);
+      expect(await readEntries(project)).toHaveLength(1);
       const replayed = await runExisting(project, options());
       expect(resultByTitle(replayed, TITLE).status).toBe('passed');
       expect(labels(replayed)).toEqual(['before 1 replay', 'before 2 replay']);
@@ -81,7 +83,7 @@ test('observer fails', async ({ app, agent, screen }) => {
     try {
       const recorded = await runExisting(project, options());
       expect(resultByTitle(recorded, TITLE).status).toBe('passed');
-      const files = readEntries(project).map(({ file }) => [file, readFileSync(file, 'utf8')] as const);
+      const files = (await readEntries(project)).map(({ file }) => [file, readFileSync(file, 'utf8')] as const);
       expect(files).toHaveLength(1);
       writeFileSync(path.join(project.dir, 'tests/before.e2e.ts'), SUITE.replace(
         "onBeforeAction: async ({ index, source }) => {",
@@ -90,16 +92,16 @@ test('observer fails', async ({ app, agent, screen }) => {
       const replayed = await runExisting(project, options());
       expect(resultByTitle(replayed, TITLE).attempts[0]!.error?.message).toContain('onBeforeAction failed: replay observer broke');
       expect(loopCalls).toHaveLength(0);
-      expect(readEntries(project).map(({ file }) => [file, readFileSync(file, 'utf8')] as const)).toEqual(files);
+      expect((await readEntries(project)).map(({ file }) => [file, readFileSync(file, 'utf8')] as const)).toEqual(files);
     } finally { project.cleanup(); }
   }, 120_000);
 
-  it('does not confirm a recording through checks inside the observer', async () => {
+  it('does not substitute observer assertions for missing replay checks', async () => {
     const suite = SUITE.replace("  await expect(screen.getByRole('status')).toHaveText('2');", '');
-    const { outcome, project } = await runProject({ 'tests/before.e2e.ts': suite }, { appUrl: app.url, config: { agents: { default: { model: twoTaps() } }, cache: 'read-write' } });
+    const { outcome, project } = await runProject({ 'tests/before.e2e.ts': suite }, { appUrl: app.url, config: { agents: { default: { model: twoTaps(false) } }, cache: 'read-write' } });
     try {
       expect(resultByTitle(outcome, TITLE).status).toBe('passed');
-      expect(readEntries(project)).toEqual([]);
+      expect(await readEntries(project)).toEqual([]);
     } finally { project.cleanup(); }
   });
 

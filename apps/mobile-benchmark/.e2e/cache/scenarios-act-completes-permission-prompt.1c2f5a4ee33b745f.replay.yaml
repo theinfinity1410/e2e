@@ -1,0 +1,44 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Permission Prompt
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: request microphone access and allow it in the system dialog"
+summary: Requested microphone access and allowed it in the system dialog. The screen now confirms “Microphone enabled.”
+
+startPath: dev.e2e.benchmark-ios / Permission Prompt
+endPath: dev.e2e.benchmark-ios / Permission Prompt
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Microphone enabled
+
+steps:
+  - name: tap
+    summary: tap other "Enable microphone"
+    target:
+      role: other
+      name: Enable microphone
+      testId: request-permission
+      selector: id=request-permission
+
+  - name: tap
+    summary: tap button "Allow"
+    target:
+      role: button
+      name: Allow
+      testId: kTCCServiceMicrophone-allow-button
+      withinTestId: kTCCServiceMicrophone-alert
+
+metadata:
+  key: 1c2f5a4ee33b745f3bed09d4ae1f7edb04f37e6ddabf4542188b08e254820321
+  recordedAt: 2026-12-18T22:42:12.996Z
+  call: 0d9f2cdcf4fa573ab3c132ebd77aa03d127784320bdf2c4fea35652d1770b8db
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 9085c93fcaee5f903b43bbab5b39978547a21e0ac0c08f666243b64bccde67ee

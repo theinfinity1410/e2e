@@ -1,3 +1,13 @@
+/**
+ * Reading a stored `trace-2` entry back into the types `trace.ts` declares.
+ *
+ * Every field is validated on the way in, and unknown fields are dropped:
+ * a document that reads back as an entry replays verbatim, and one this
+ * runner cannot trust or replay comes back as `undefined`, never as a
+ * repaired or partially trusted entry.
+ */
+
+import { canVerify, readChecks } from './checks.ts';
 import { isKeyModifier, KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { ScrollDirection } from '../types.ts';
 import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
@@ -10,24 +20,18 @@ import {
   isTapActionName,
   KEY_CONTEXT_FIELDS,
   MAX_TRACE_ACTIONS,
-  MAX_TRACE_ANCHORS,
   MAX_TRACE_DESCRIPTOR_CHARS,
-  MAX_TRACE_END_WAIT_MS,
   MAX_TRACE_INPUT_CHARS,
   MAX_TRACE_SUMMARY_CHARS,
   MAX_TRACE_UPLOAD_PATHS,
   oneOf,
-  TRACE_ANCHOR_STATES,
   TRACE_SCHEMA_VERSION,
   type ActionTrace,
   type DerivedReason,
   type RecordedAction,
-  type TraceAnchorState,
   type TraceEntry,
-  type TraceKeyContext,
   type TracePointEnd,
   type TracePosition,
-  type TraceProvenance,
   type TraceTargetDescriptor,
   type TraceViewport,
 } from './trace.ts';
@@ -38,11 +42,11 @@ const MAX_TRACE_POSITION_OF = 1000;
 
 const isScrollDirection = oneOf(['up', 'down', 'left', 'right'] as const satisfies readonly ScrollDirection[]);
 
-const isTraceAnchorState = oneOf(TRACE_ANCHOR_STATES);
-
 const isDerivedReason = oneOf(['pixels', 'whole-node', 'minted-token', 'date'] as const satisfies readonly DerivedReason[]);
 
-function readKeyContext(document: unknown): TraceKeyContext | undefined {
+/** A stored `keyedBy`, or undefined for anything else; a malformed one is dropped, never failing the entry. */
+function readKeyContext(document: unknown): ActionTrace['keyedBy'] {
+  if (typeof document === 'string' && document.length === KEY_CONTEXT_FIELDS.length * 8 && /^[a-f0-9]+$/u.test(document)) return document;
   const raw = readObject(document);
   if (raw === undefined) return undefined;
   const read: Record<string, string> = {};
@@ -51,11 +55,16 @@ function readKeyContext(document: unknown): TraceKeyContext | undefined {
     if (value === undefined) return undefined;
     read[field] = value;
   }
-  return read as TraceKeyContext;
+  return read as ActionTrace['keyedBy'];
 }
 
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
+/**
+ * Reads one document as a `trace-2` entry, or returns undefined when it is
+ * not one this runner can trust. Unknown fields are dropped rather than
+ * carried: the returned entry contains exactly the validated shape.
+ */
 export function readTraceEntry(document: unknown): TraceEntry | undefined {
   const raw = readObject(document);
   if (raw === undefined) return undefined;
@@ -90,19 +99,22 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
   const endPath = readOptional(raw, 'endPath', readInputText);
 
   const truncated = readOptional(raw, 'truncated', accept((value): value is boolean => typeof value === 'boolean'));
-  const endWaitMs = readOptional(raw, 'endWaitMs', accept((value): value is number => isCount(value) && value <= MAX_TRACE_END_WAIT_MS));
-  if (startPath === undefined || endPath === undefined || truncated === undefined || endWaitMs === undefined) return undefined;
-  const endAnchors = readAnchors(raw['endAnchors']);
-  if (endAnchors === undefined) return undefined;
-  const goneAnchors = readAnchors(raw['goneAnchors']);
-  if (goneAnchors === undefined) return undefined;
-
+  if (startPath === undefined || endPath === undefined || truncated === undefined) return undefined;
+  const assertionDigest = raw['assertionDigest'];
+  const assertion = assertionDigest !== undefined;
+  if (assertion && (!isDigest(assertionDigest) || raw['truncated'] !== undefined)) return undefined;
   const actionsRaw = raw['actions'];
-  if (!Array.isArray(actionsRaw) || actionsRaw.length === 0 || actionsRaw.length > MAX_TRACE_ACTIONS) {
+  if (!Array.isArray(actionsRaw) || (actionsRaw.length === 0) !== assertion || actionsRaw.length > MAX_TRACE_ACTIONS) {
     return undefined;
   }
   const actions = each(actionsRaw, readRecordedAction);
-  if (actions === undefined) return undefined;
+  if (!actions) return undefined;
+  const last = actions.at(-1);
+  const prefix = truncated.truncated || last?.name === 'tool';
+  const checks = raw['verify'];
+  const verify = prefix && Array.isArray(checks) && !checks.length ? [] : readChecks(checks);
+  if (!verify || (!assertion && !prefix && !canVerify(verify, last))) return undefined;
+  if (assertion && verify.some(({ check }) => check !== 'exact' && check !== 'checked' && check !== 'unchecked')) return undefined;
   const keyedBy = readKeyContext(raw['keyedBy']);
 
   return {
@@ -116,20 +128,14 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
     summary,
     ...startPath,
     ...endPath,
-    ...(endAnchors.length === 0 ? {} : { endAnchors }),
-    ...(goneAnchors.length === 0 ? {} : { goneAnchors }),
-    ...endWaitMs,
+    ...(assertion ? { assertionDigest } : {}),
+    verify,
     ...truncated,
     ...(keyedBy === undefined ? {} : { keyedBy }),
   };
 }
 
-function readAnchors(document: unknown): TraceTargetDescriptor[] | undefined {
-  if (document === undefined) return [];
-  if (!Array.isArray(document) || document.length > MAX_TRACE_ANCHORS) return undefined;
-  return each(document, readDescriptor);
-}
-
+/** The `modifiers` of a recorded tap-family action: a non-empty list of distinct key modifiers, or undefined when malformed. */
 function readModifiers(document: unknown): readonly KeyModifier[] | undefined {
   if (!Array.isArray(document) || document.length === 0 || document.length > KEY_MODIFIERS.length) return undefined;
   const modifiers: KeyModifier[] = [];
@@ -331,7 +337,7 @@ function readObject(document: unknown): Record<string, unknown> | undefined {
 function readDescriptor(document: unknown): TraceTargetDescriptor | undefined {
   const raw = readObject(document);
   if (raw === undefined) return undefined;
-  const descriptor: Record<string, string | true | TracePosition | readonly TraceAnchorState[]> = {};
+  const descriptor: Record<string, string | true | TracePosition> = {};
   for (const field of DESCRIPTOR_FIELDS) {
     const value = raw[field];
     if (value === undefined) continue;
@@ -352,21 +358,10 @@ function readDescriptor(document: unknown): TraceTargetDescriptor | undefined {
     if (raw['countedOnEarlierLook'] !== true || (descriptor['position'] === undefined && descriptor['twinsWithoutTestId'] === undefined)) return undefined;
     descriptor['countedOnEarlierLook'] = true;
   }
-  if (raw['states'] !== undefined) {
-    const states = readStates(raw['states']);
-    if (states === undefined) return undefined;
-    descriptor['states'] = states;
-  }
   return descriptor;
 }
 
-function readStates(document: unknown): readonly TraceAnchorState[] | undefined {
-  if (!Array.isArray(document) || document.length === 0) return undefined;
-  const states = each(document, (state) => (isTraceAnchorState(state) ? state : undefined));
-  if (states === undefined) return undefined;
-  return states.every((state, index) => index === 0 || states[index - 1]! < state) ? states : undefined;
-}
-
+/** A well-formed position: two safe integers with the index inside the count. */
 function readPosition(document: unknown): TracePosition | undefined {
   const { index, of } = readObject(document) ?? {};
   if (!Number.isSafeInteger(index) || !Number.isSafeInteger(of)) return undefined;
@@ -379,21 +374,24 @@ function isDigest(value: unknown): value is string {
   return typeof value === 'string' && SHA256_HEX.test(value);
 }
 
-function readProvenance(document: unknown): TraceProvenance | undefined {
+function readProvenance(document: unknown): ActionTrace['recordedFor'] {
   const raw = readObject(document);
   if (raw === undefined) return undefined;
   const testId = readBoundedText(raw['testId'], MAX_TRACE_DESCRIPTOR_CHARS);
   const targetId = readBoundedText(raw['targetId'], MAX_TRACE_DESCRIPTOR_CHARS);
   const instructionDigest = raw['instructionDigest'];
   if (testId === undefined || targetId === undefined) return undefined;
-  if (!isDigest(instructionDigest)) return undefined;
   const paramsDigest = readOptional(raw, 'paramsDigest', accept(isDigest));
   const callIndex = readOptional(raw, 'callIndex', accept(isIndex));
   if (paramsDigest === undefined || callIndex === undefined) return undefined;
   const agent = readOptional(raw, 'agent', (value) => readBoundedText(value, MAX_TRACE_DESCRIPTOR_CHARS));
   const actor = readOptional(raw, 'actor', (value) => readBoundedText(value, MAX_TRACE_DESCRIPTOR_CHARS));
+  if (actor === undefined) return undefined;
+  const digest = raw['callDigest'];
+  if (digest === null || isDigest(digest)) return { testId, targetId, callDigest: digest, ...callIndex, ...actor };
+  if (!isDigest(instructionDigest)) return undefined;
   const identityDigest = readOptional(raw, 'identityDigest', accept(isDigest));
-  if (agent === undefined || actor === undefined || identityDigest === undefined) return undefined;
+  if (agent === undefined || identityDigest === undefined) return undefined;
   return { testId, targetId, instructionDigest, ...paramsDigest, ...callIndex, ...agent, ...actor, ...identityDigest };
 }
 

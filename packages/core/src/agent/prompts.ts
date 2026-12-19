@@ -151,6 +151,14 @@ export const JUDGMENT_REQUEST = [
   'Respond with { "protocolVersion": "agent-judgment-2", "explanation": <short reason grounded in the observation>, "verdict": "holds" | "fails" | "inconclusive" }.',
 ].join('\n');
 
+export const RECORD_ASSERTION = [
+  JUDGMENT_REQUEST,
+  'Always include a "verify" array in that object. Only for "holds", identify up to six observed nodes whose exact text or checked state proves the entire assertion.',
+  'Example: "verify": [{"node":"n42","check":"exact"}]. Use "checked" or "unchecked" for a toggle.',
+  'Use [] for "fails", "inconclusive", a subjective judgment, absence, sensitive data, or when those properties alone cannot establish every part. Never change the verdict to make it cacheable.',
+].join('\n');
+
+/** A plan can propose a check whose outcome the current screen cannot show yet. */
 export const PLAN_REQUEST = [
   'Choose the next step or conclude the exploration using the goal, the run so far, and the current observation.',
   'You can plan a check before its outcome is visible. Base any assessment on what was actually observed.',

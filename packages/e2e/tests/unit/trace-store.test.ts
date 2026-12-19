@@ -1,4 +1,6 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+/** YAML recording file store: atomic writes, fail-to-miss reads, hand edits kept. */
+
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,12 +8,15 @@ import { FileCacheStore, MAX_CACHE_WIRE_BYTES } from '@e2e-dev/core/lib/cache/st
 import type { ActionTrace } from '@e2e-dev/core/lib/cache/trace';
 
 const KEY = 'a'.repeat(64);
+const FILE = `billing-upgrades-the-plan.${'a'.repeat(16)}.replay.yaml`;
 
 const payload: ActionTrace = {
   actions: [{ name: 'tap', summary: 'tap button "Upgrade"', target: { role: 'button', name: 'Upgrade' } }],
   executor: { name: 'example-agent' },
+  recordedFor: { testId: 'tests/billing.e2e.ts::upgrades%20the%20plan', targetId: 'web', instructionDigest: 'd'.repeat(64) },
   summary: 'upgraded the plan',
   startPath: '/settings',
+  verify: [{ testId: 'receipt', check: 'exact', expected: 'Paid' }],
 };
 
 const tempDirs: string[] = [];
@@ -34,14 +39,36 @@ async function makeStore(options: { maxBytes?: number; writable?: boolean } = {}
 }
 
 describe('FileCacheStore', () => {
-  it('round-trips one entry under the key digest', async () => {
+  it('round-trips one entry as a flat YAML file named for its test and key', async () => {
     const { directory, store } = await makeStore();
-    const written = await store.write(KEY, payload);
+    const checks = [...payload.verify, { role: 'heading', name: 'Pro', check: 'visible' } as const];
+    const written = await store.write(KEY, { ...payload, verify: checks });
     expect(written?.bytes).toBeGreaterThan(0);
-    expect(await readdir(directory)).toEqual([`${KEY}.json`]);
+    expect(await readdir(directory)).toEqual([FILE]);
+    const text = await readFile(path.join(directory, FILE), 'utf8');
+    expect(text).toContain(`
+
+verify:
+  - testId: receipt
+    check: exact
+    expected: Paid
+
+  - role: heading
+    name: Pro
+    check: visible
+
+steps:
+  - name: tap
+`);
+    expect(text).toContain(`\nmetadata:\n  key: ${KEY}\n`);
+    expect(text).not.toMatch(/recordedFor|executor|instructionDigest|keyedBy/u);
+    expect(text).not.toMatch(/[{}]/u);
     const read = await store.read(KEY);
-    expect(read.status).toBe('hit');
-    expect(read.status === 'hit' && read.entry.payload).toEqual(payload);
+    expect(read).toMatchObject({ status: 'hit', entry: { payload: {
+      actions: payload.actions, verify: checks, summary: payload.summary, startPath: payload.startPath,
+      recordedFor: { testId: 'tests/billing.e2e.ts::upgrades the plan', targetId: 'web' },
+    } } });
+    expect(read.status === 'hit' && read.edited).toBeUndefined();
   });
 
   it('misses on an absent entry and rejects a malformed key hash', async () => {
@@ -51,12 +78,72 @@ describe('FileCacheStore', () => {
     expect(await store.write('../escape', payload)).toBeUndefined();
   });
 
-  it('fails closed on unreadable and oversized entries', async () => {
+  it('fails closed on unparseable, aliased, oversized, and misnamed recordings', async () => {
     const { directory, store } = await makeStore({ maxBytes: 4_096 });
-    await writeFile(path.join(directory, `${KEY}.json`), '{ torn', 'utf8');
-    expect((await store.read(KEY)).status).toBe('invalid');
-    await writeFile(path.join(directory, `${KEY}.json`), `{"pad":"${'x'.repeat(8_192)}"}`, 'utf8');
-    expect((await store.read(KEY)).status).toBe('invalid');
+    await store.write(KEY, payload);
+    const recorded = await readFile(path.join(directory, FILE), 'utf8');
+    const cases = [
+      'steps: [torn',
+      recorded.replace('summary: upgraded the plan', 'summary: &summary upgraded the plan\nagain: *summary'),
+      recorded.replace('format: ', 'format: !custom '),
+      `${recorded}pad: ${'x'.repeat(8_192)}\n`,
+      recorded.replace(`key: ${KEY}`, `key: ${'a'.repeat(16)}${'b'.repeat(48)}`),
+    ];
+    for (const text of cases) {
+      await writeFile(path.join(directory, FILE), text, 'utf8');
+      expect((await store.read(KEY)).status).toBe('invalid');
+    }
+  });
+
+  it('ignores a JSON entry an earlier release wrote, so the step records again', async () => {
+    const { directory, store } = await makeStore();
+    const legacy = path.join(directory, `${KEY}.json`);
+    await writeFile(legacy, JSON.stringify({ schemaVersion: 'trace-1', createdAt: '2026-01-01T00:00:00.000Z', payload }), 'utf8');
+    expect((await store.read(KEY)).status).toBe('miss');
+    await store.write(KEY, payload);
+    expect((await readdir(directory)).toSorted()).toEqual([FILE, `${KEY}.json`].toSorted());
+  });
+
+  it('replays a hand-edited recording but never overwrites or evicts it', async () => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, payload);
+    const file = path.join(directory, FILE);
+    const edited = (await readFile(file, 'utf8')).replace('expected: Paid', 'expected: Paid # was Pending');
+    await writeFile(file, edited, 'utf8');
+
+    const read = await store.read(KEY);
+    expect(read.status === 'hit' && read.edited).toBe(true);
+    expect(await store.write(KEY, { ...payload, summary: 'recorded again' })).toBeUndefined();
+    await expect(store.delete(KEY)).rejects.toThrow('kept');
+    expect(await readFile(file, 'utf8')).toBe(edited);
+
+    await writeFile(file, 'steps: [torn', 'utf8');
+    expect(await store.write(KEY, payload)).toBeUndefined();
+    await expect(store.delete(KEY)).rejects.toThrow('kept');
+    expect(await readFile(file, 'utf8')).toBe('steps: [torn');
+  });
+
+  it('rejects an edited target or route whose misspelling would remove a replay constraint', async () => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, { ...payload, endPath: '/billing' });
+    const file = path.join(directory, FILE);
+    const yaml = await readFile(file, 'utf8');
+    for (const changed of [yaml.replace('endPath:', 'endpath:'), yaml.replace('role: button', 'role: button\n      withIn: trial')]) {
+      await writeFile(file, changed, 'utf8');
+      expect(await store.read(KEY)).toMatchObject({ status: 'invalid' });
+      expect(await store.write(KEY, payload)).toBeUndefined();
+      expect(await readFile(file, 'utf8')).toBe(changed);
+    }
+  });
+
+  it('does not count converted line endings as an edit', async () => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, payload);
+    const file = path.join(directory, FILE);
+    await writeFile(file, (await readFile(file, 'utf8')).replaceAll('\n', '\r\n'), 'utf8');
+    const read = await store.read(KEY);
+    expect(read.status === 'hit' && read.edited).toBeUndefined();
+    expect(await store.write(KEY, payload)).toBeDefined();
   });
 
   it('refuses to write an entry over its byte cap', async () => {
@@ -80,6 +167,6 @@ describe('FileCacheStore', () => {
     const readOnly = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: false });
     await store.write(KEY, payload);
     await readOnly.delete(KEY);
-    expect(await readdir(directory)).toEqual([`${KEY}.json`]);
+    expect(await readdir(directory)).toEqual([FILE]);
   });
 });

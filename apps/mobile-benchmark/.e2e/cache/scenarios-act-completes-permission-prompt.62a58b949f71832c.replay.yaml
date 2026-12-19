@@ -1,0 +1,45 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Permission Prompt
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: request microphone access and allow it in the system dialog"
+summary: Requested microphone access and allowed it using “While using the app.” The app now displays “Microphone enabled.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Microphone enabled
+
+steps:
+  - name: tap
+    summary: tap group "Enable microphone" in "Voice notes"
+    target:
+      role: group
+      name: Enable microphone
+      testId: request-permission
+      selector: id=request-permission
+      within: Voice notes
+
+  - name: tap
+    summary: tap button "While using the app"
+    target:
+      role: button
+      name: While using the app
+      testId: com.android.permissioncontroller:id/permission_allow_foreground_only_button
+      selector: id=com.android.permissioncontroller:id/permission_allow_foreground_only_button
+
+metadata:
+  key: 62a58b949f71832cb2af78ea78b5d6420838b2b9d7b3e486f07bbcb0b3262cfd
+  recordedAt: 2026-12-18T22:43:42.836Z
+  call: 426f87b715a283a6248d13af23ea3456b1226186f7b95502a650e8d422413704
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: f6f0277cbf848d3d44cd64ce90708d2f966aa76d557719d1f93bbde294e1c505

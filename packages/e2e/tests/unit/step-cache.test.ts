@@ -1,3 +1,5 @@
+/** StepTraceSession: store resilience, staging checks, replay postconditions, the write-side decision. */
+
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +9,7 @@ import { instructionDigest, paramsDigest } from '@e2e-dev/core/lib/cache/identit
 import { recordedProvenance } from '@e2e-dev/core/lib/cache/recorder';
 import { StoredRecordings } from '@e2e-dev/core/lib/cache/rekeyed';
 import { FileCacheStore, MAX_CACHE_WIRE_BYTES } from '@e2e-dev/core/lib/cache/store';
-import { buildTraceEntry, MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type DerivedReason, type TraceEntry } from '@e2e-dev/core/lib/cache/trace';
+import { buildTraceEntry, TRACE_SCHEMA_VERSION, MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type DerivedReason, type TraceEntry } from '@e2e-dev/core/lib/cache/trace';
 import { failedStepOutcome, recordedVerdictOf, StepTraceSession, type StepCacheHost, type StepCacheOptions } from '@e2e-dev/core/lib/agent/step-cache';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
 import type { ExecutorActions } from '@e2e-dev/core/lib/agent/executor';
@@ -25,7 +27,7 @@ const savedMarker: SemanticNode = {
   name: 'Marker',
   text: 'saved',
 };
-const savedAnchor = { role: 'status', name: 'Marker', text: 'saved' };
+const savedCheck = { role: 'status', name: 'Marker', check: 'exact', expected: 'saved' } as const;
 
 function nodeMap(list: readonly SemanticNode[]): ReadonlyMap<string, RedactedNode> {
   return redactedNodes(list);
@@ -41,12 +43,11 @@ const exampleStep = {
 } as const;
 
 const exampleContext = {
-  cacheSchema: 'trace-1',
+  cacheSchema: TRACE_SCHEMA_VERSION,
   policyVersion: 'conservative/6',
   project: 'p'.repeat(64),
   platform: 'web',
   engineName: 'web',
-  engineVersion: '0.11',
   appIdentity: 'a'.repeat(64),
   agentContextDigest: 'c'.repeat(64),
 } as const;
@@ -88,6 +89,7 @@ function makeHost(
     actions: { navigate: async () => undefined } as unknown as ExecutorActions,
     callTool: async () => ({ status: 'failed', why: 'no project tools' }),
     signal: new AbortController().signal,
+    // Short enough that a missing outcome is not waited for across the backoff.
     remainingMs: () => 50,
     traceEligible: true,
     replaying: () => undefined,
@@ -96,6 +98,7 @@ function makeHost(
 
 function makeSession(cache: AgentCacheContext, host: StepCacheHost, overrides: Partial<StepCacheOptions> = {}): StepTraceSession {
   return new StepTraceSession(host, {
+    assertionTimeout: 5000,
     cache,
     instruction: 'open billing',
     params: undefined,
@@ -130,16 +133,18 @@ const noEntry = fakeContext(async () => {
   throw new Error('no entry');
 });
 
-const EXECUTOR_TURN_MS = 4_000;
-
-const END_WAIT_MARGIN_MS = 10_000;
-
-const SETTLED_READ_MS = 2_000;
-
+/** The recording a staged entry would write; an entry staged to keep fails the test. */
 function stagedTrace(context: AgentCacheContext, index = 0): ActionTrace {
   const staged = context.staged[index];
   if (staged?.kind !== 'write') throw new Error(`expected a staged write at ${String(index)}, got ${staged?.kind ?? 'nothing'}`);
   return staged.trace;
+}
+
+/** Read through the store so assertions cover the on-disk round trip. */
+async function storedTrace(store: FileCacheStore, keyHash: string): Promise<ActionTrace> {
+  const result = await store.read(keyHash);
+  if (result.status !== 'hit') throw new Error(`expected a recording, got ${result.status}`);
+  return result.entry.payload;
 }
 
 const tempDirs: string[] = [];
@@ -158,7 +163,7 @@ afterEach(async () => {
 describe('recordedVerdictOf', () => {
   it('keeps only the recorded verdict of a replay summary, even one that mentions a verdict itself', async () => {
     const context = entryContext({ summary: 'saw "recorded verdict: none" in the log' });
-    const session = makeSession(context, makeHost(['/pricing', '/customers#top']));
+    const session = makeSession(context, makeHost(['/pricing', '/customers#top'], [[], [savedMarker]]));
     const verdict = await session.begin();
     expect(recordedVerdictOf(verdict!.summary!)).toBe('saw "recorded verdict: none" in the log');
   });
@@ -194,7 +199,7 @@ describe('StepTraceSession', () => {
     expect(actions).toBe(0);
     expect(captures).toBe(1);
     session.record({ name: 'navigate', url: '/customers' });
-    await session.conclude('passed', 'read screenshot');
+    await session.conclude('passed', 'read screenshot', undefined, [savedCheck]);
     expect(cache.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
   });
 
@@ -205,7 +210,7 @@ describe('StepTraceSession', () => {
     await liveSession.begin();
     liveSession.record({ name: 'navigate', url: '/end' });
     liveEligible = false;
-    await liveSession.conclude('passed', 'finished from pixels');
+    await liveSession.conclude('passed', 'finished from pixels', undefined, [savedCheck]);
     expect(missCache.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
 
     const replayCache = entryContext({ actions: [
@@ -222,7 +227,7 @@ describe('StepTraceSession', () => {
     expect(await replaySession.begin()).toBeUndefined();
     expect(visited).toEqual(['/first']);
     expect(replaySession.replayedPrefix?.replayedActions).toEqual(['opened first']);
-    await replaySession.conclude('passed', 'finished from pixels');
+    await replaySession.conclude('passed', 'finished from pixels', undefined, [savedCheck]);
     expect(replayCache.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
   });
 
@@ -232,10 +237,13 @@ describe('StepTraceSession', () => {
     expect(outage.cacheInfo).toEqual({ mode: 'missed', reason: 'invalid-entry', replayedActions: 0, totalActions: 0, entry: 'a'.repeat(64) });
     expect(outage.replayedPrefix).toBeUndefined();
 
-    const malformed = { schemaVersion: 'trace-1', payload: { actions: 'not a list' } } as unknown as TraceEntry;
+    const malformed = { schemaVersion: TRACE_SCHEMA_VERSION, payload: { actions: 'not a list' } } as unknown as TraceEntry;
     const badHit = makeSession(fakeContext(async () => ({ status: 'hit', entry: malformed, bytes: 1 })), makeHost(['/']));
     await expect(badHit.begin()).resolves.toBeUndefined();
-    expect(badHit.cacheInfo).toEqual({ mode: 'missed', reason: 'invalid-entry', replayedActions: 0, totalActions: 0, entry: 'a'.repeat(64) });
+    expect(badHit.cacheInfo).toEqual({
+      mode: 'missed', reason: 'invalid-entry', detail: 'the store returned a malformed recording',
+      replayedActions: 0, totalActions: 0, entry: 'a'.repeat(64),
+    });
   });
 
   it('misses retry attempts without reading the store, and misses truncated entries without replaying', async () => {
@@ -264,25 +272,25 @@ describe('StepTraceSession', () => {
 
   it('never stages a trace with no start anchor unless it opens with navigate', async () => {
     const unanchored = fakeContext(noEntry.store.read);
-    const withheld = makeSession(unanchored, makeHost([]));
+    const withheld = makeSession(unanchored, makeHost([], [[], [savedMarker]]));
     await withheld.begin();
     withheld.record({ name: 'tap', node: redacted({ ref: { id: 'n1', revision: 'r1' }, role: 'button', name: 'Upgrade' }) });
-    await withheld.conclude('passed', 'passed');
+    await withheld.conclude('passed', 'passed', undefined, [savedCheck]);
     expect(unanchored.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
 
     const anchored = fakeContext(noEntry.store.read);
     const staged = makeSession(anchored, makeHost([], [[], [savedMarker]]));
     await staged.begin();
     staged.record({ name: 'navigate', url: '/billing' });
-    await staged.conclude('passed', 'passed');
+    await staged.conclude('passed', 'passed', undefined, [savedCheck]);
     expect(anchored.staged).toHaveLength(1);
     expect(stagedTrace(anchored).startPath).toBeUndefined();
   });
 
-  it('takes no unchanged node for the delta when a secret registered after the starting screen masks it', async () => {
+  it('recognizes an unchanged alert when a newly registered secret masks its content', async () => {
     const context = fakeContext(noEntry.store.read);
     const ledger = new SecretLedger();
-    const status: SemanticNode = { ref: { id: 's', revision: 'r1' }, role: 'status', name: 'Code token-2718-value' };
+    const status: SemanticNode = { ref: { id: 's', revision: 'r1' }, role: 'alert', name: 'Code token-2718-value' };
     const button: SemanticNode = { ref: { id: 'b', revision: 'r1' }, role: 'button', name: 'Save marker' };
     const screens = [[status, button], [status, button, savedMarker]];
     const host: StepCacheHost = {
@@ -298,11 +306,11 @@ describe('StepTraceSession', () => {
     await session.begin();
     ledger.register('token', 'token-2718-value');
     session.record({ name: 'tap', node: redacted(button, ledger) });
-    await session.conclude('passed', 'saved the marker');
-    expect(stagedTrace(context).endAnchors).toEqual([savedAnchor]);
+    await session.conclude('passed', 'saved the marker', undefined, [savedCheck]);
+    expect(stagedTrace(context).verify).toEqual([savedCheck]);
   });
 
-  it('stages appeared deltas, route-moved screens, and removal-only goneAnchors', async () => {
+  it('stages validated checks on the same route, across navigation and after removal', async () => {
     const heading: SemanticNode = { ref: { id: 'h', revision: 'r1' }, role: 'heading', name: 'Storage' };
     const button: SemanticNode = { ref: { id: 'b', revision: 'r1' }, role: 'button', name: 'Save marker' };
     const samePage = fakeContext(noEntry.store.read);
@@ -315,25 +323,100 @@ describe('StepTraceSession', () => {
     );
     await samePageSession.begin();
     samePageSession.record({ name: 'tap', node: redacted({ ...button, ref: { id: 'b', revision: 'r2' } }) });
-    await samePageSession.conclude('passed', 'saved the marker');
-    expect(stagedTrace(samePage)).toMatchObject({ endAnchors: [savedAnchor], endPath: '/storage' });
+    await samePageSession.conclude('passed', 'saved the marker', undefined, [savedCheck]);
+    expect(stagedTrace(samePage)).toMatchObject({ verify: [savedCheck], endPath: '/storage' });
 
     const moved = fakeContext(noEntry.store.read);
     const movedSession = makeSession(moved, makeHost(['/pricing', '/customers?ref=nav'], [[], [savedMarker]]));
     await movedSession.begin();
     movedSession.record({ name: 'navigate', url: '/customers' });
-    await movedSession.conclude('passed', 'opened customers');
-    expect(stagedTrace(moved)).toMatchObject({ endAnchors: [savedAnchor], endPath: '/customers?ref=nav' });
+    await movedSession.conclude('passed', 'opened customers', undefined, [savedCheck]);
+    expect(stagedTrace(moved)).toMatchObject({ verify: [savedCheck], endPath: '/customers?ref=nav' });
 
     const item: SemanticNode = { ref: { id: 'i', revision: 'r1' }, role: 'listitem', name: 'Item A' };
     const del: SemanticNode = { ref: { id: 'd', revision: 'r1' }, role: 'button', name: 'Delete' };
+    const list: SemanticNode = { ref: { id: 'list', revision: 'r1' }, testId: 'items' };
     const removed = fakeContext(noEntry.store.read);
-    const removedSession = makeSession(removed, makeHost(['/items', '/items'], [[item, del], [del]]));
+    const removedSession = makeSession(removed, makeHost(['/items', '/items'], [[{ ...list, children: [item] }, item, del], [list, del, savedMarker]]));
     await removedSession.begin();
     removedSession.record({ name: 'tap', node: redacted(del) });
-    await removedSession.conclude('passed', 'deleted');
-    expect(stagedTrace(removed)).toMatchObject({ goneAnchors: [{ role: 'listitem', name: 'Item A' }] });
-    expect(stagedTrace(removed).endAnchors).toBeUndefined();
+    const hidden = { within: 'items', role: 'listitem', name: 'Item A', check: 'hidden' } as const;
+    await removedSession.conclude('passed', 'deleted', undefined, [hidden, savedCheck]);
+    expect(stagedTrace(removed).verify).toEqual([hidden, savedCheck]);
+  });
+
+  it.each(['/home', '/billing'])('does not save a result already showing before the final action from %s', async (start) => {
+    const cache = fakeContext(noEntry.store.read);
+    const host = makeHost([start, '/billing', '/billing'], [[], [savedMarker], [savedMarker]]);
+    let latest: Awaited<ReturnType<typeof host.observe>> | undefined;
+    const session = makeSession(cache, { ...host, latest: () => latest });
+    await session.begin();
+    session.record(start === '/billing' ? { name: 'pressKey', key: 'Enter' } : { name: 'navigate', url: '/billing' });
+    latest = await host.observe('raw');
+    session.beforeDispatch();
+    session.record({ name: 'tap', node: redacted({ ref: { id: 'b', revision: 'r2' }, role: 'button', name: 'Save' }) });
+    await session.conclude('passed', 'saved', undefined, [savedCheck]);
+    expect(cache.staged.some((entry) => entry.kind === 'write')).toBe(false);
+    expect(session.cacheInfo?.detail).toContain('already-showing');
+  });
+
+  it.each([
+    { role: 'heading', name: 'Payment', check: 'visible' },
+    { role: 'heading', check: 'exact', expected: 'Payment' },
+    { testId: 'title', check: 'exact', expected: 'Payment' },
+  ] as const)('does not accept a payment page heading as proof of payment (%j)', async (check) => {
+    const cache = fakeContext(noEntry.store.read);
+    const heading: SemanticNode = { ref: { id: 'h', revision: 'r1' }, role: 'heading', testId: 'title', name: 'Payment' };
+    const session = makeSession(cache, makeHost(['/cart', '/receipt'], [[], [heading, savedMarker]]), { instruction: 'Pay the invoice' });
+    await session.begin();
+    session.record({ name: 'tap', node: redacted({ ref: { id: 'p', revision: 'r1' }, role: 'button', name: 'Pay' }) });
+    await session.conclude('passed', 'paid', undefined, [check]);
+    expect(cache.staged.some((entry) => entry.kind === 'write')).toBe(false);
+    expect(session.cacheInfo?.detail).toContain('heading');
+  });
+
+  it('does not record a submit that the agent verified only by the value it typed', async () => {
+    const email: SemanticNode = { ref: { id: 'email', revision: 'r1' }, role: 'textbox', name: 'Email', value: 'a@b.c' };
+    const cache = fakeContext(noEntry.store.read);
+    const session = makeSession(cache, makeHost(['/form', '/form'], [[], [email]]));
+    await session.begin();
+    session.record({ name: 'typeText', value: 'a@b.c', replace: false });
+    session.record({ name: 'tap', node: redacted({ ref: { id: 'go', revision: 'r2' }, role: 'button', name: 'Subscribe' }) });
+    await session.conclude('passed', 'subscribed', undefined, [{ role: 'textbox', name: 'Email', check: 'value', expected: 'a@b.c' }]);
+    expect(cache.staged.some((entry) => entry.kind === 'write')).toBe(false);
+    expect(session.cacheInfo?.detail).toContain('cannot verify the final action');
+  });
+
+  it('withholds a recording when an unexplained alert disappeared before settlement', async () => {
+    const alert: SemanticNode = { ref: { id: 'err', revision: 'r1' }, role: 'alert', text: 'Save failed' };
+    const cache = fakeContext(noEntry.store.read);
+    const host = makeHost(['/home', '/form', '/form'], [[], [alert, savedMarker], [savedMarker]]);
+    let latest: Awaited<ReturnType<typeof host.observe>> | undefined;
+    const session = makeSession(cache, { ...host, latest: () => latest });
+    await session.begin();
+    session.record({ name: 'navigate', url: '/form' });
+    latest = await host.observe('raw');
+    await session.conclude('passed', 'saved', undefined, [savedCheck]);
+    expect(cache.staged.some((entry) => entry.kind === 'write')).toBe(false);
+    expect(session.cacheInfo?.detail).toContain('unexpected-alert');
+  });
+
+  it('requires generated checks that uniquely identify the result within the requested section', async () => {
+    const other = { ...savedMarker, ref: { id: 'other', revision: 'r1' } };
+    const section: SemanticNode = { role: 'region', ref: { id: 'r', revision: 'r1' }, testId: 'billing', children: [savedMarker] };
+    const scoped = { ...savedCheck, within: 'billing' };
+    const record = async (verify?: ActionTrace['verify']) => {
+      const context = fakeContext(async () => ({ status: 'miss' }));
+      const session = makeSession(context, makeHost(['/start', '/settings'], [[], [section, savedMarker, other]]));
+      await session.begin();
+      session.record({ name: 'navigate', url: '/settings' });
+      await session.conclude('passed', 'opened settings', undefined, verify);
+      return context.staged.filter((entry) => entry.kind === 'write');
+    };
+    expect(await record()).toEqual([]);
+    expect(await record([savedCheck])).toEqual([]);
+    expect(await record([{ ...scoped, expected: 'draft' }])).toEqual([]);
+    expect(await record([scoped])).toMatchObject([{ trace: { verify: [scoped] } }]);
   });
 
   it('keys on the params with each unique() value as a placeholder, stages the recording with the slot, and fills it from the next call', async () => {
@@ -345,16 +428,17 @@ describe('StepTraceSession', () => {
         return claimedKey('a'.repeat(64));
       },
     };
-    const first = makeSession(recording, makeHost(['/companies', '/companies/E2E-abc']), {
+    const first = makeSession(recording, makeHost(['/companies', '/companies/E2E-abc'], [[], [{ ...savedMarker, role: 'heading', text: 'E2E-abc' }]]), {
       params: { name: 'E2E-abc', plan: 'pro' },
       templates: [{ pointer: '/name', value: 'E2E-abc' }],
     });
     await first.begin();
     first.record({ name: 'navigate', url: '/companies/new?name=E2E-abc' });
-    await first.conclude('passed', 'created E2E-abc on the pro plan');
+    await first.conclude('passed', 'created E2E-abc on the pro plan', undefined, [{ role: 'heading', check: 'exact', expected: 'E2E-abc' }]);
     expect(keyed).toEqual([{ name: '{{param:/name}}', plan: 'pro' }]);
     const staged = stagedTrace(recording);
     expect(staged.actions[0]).toMatchObject({ url: '/companies/new?name={{param:/name}}' });
+    expect(staged.verify).toEqual([{ role: 'heading', check: 'exact', expected: '{{param:/name}}' }]);
     expect(staged.summary).toBe('created E2E-abc on the pro plan');
 
     const replayed: AgentCacheContext = {
@@ -364,7 +448,7 @@ describe('StepTraceSession', () => {
         return claimedKey('a'.repeat(64));
       },
     };
-    const second = makeSession(replayed, makeHost(['/companies', '/companies/E2E-xyz']), {
+    const second = makeSession(replayed, makeHost(['/companies', '/companies/E2E-xyz'], [[], [{ ...savedMarker, role: 'heading', text: 'E2E-xyz' }]]), {
       params: { name: 'E2E-xyz', plan: 'pro' },
       templates: [{ pointer: '/name', value: 'E2E-xyz' }],
     });
@@ -379,30 +463,30 @@ describe('StepTraceSession', () => {
 
   it('records nothing when a unique() value is spelled by another param, and says so in the step detail', async () => {
     const context = fakeContext(noEntry.store.read);
-    const session = makeSession(context, makeHost(['/reminders', '/reminders/7']), {
+    const session = makeSession(context, makeHost(['/reminders', '/reminders/7'], [[], [savedMarker]]), {
       params: { title: 'Daily', frequency: 'Daily' },
       templates: [{ pointer: '/title', value: 'Daily' }],
     });
     await session.begin();
     session.record({ name: 'navigate', url: '/reminders/new?title=Daily&frequency=Daily' });
-    await session.conclude('passed', 'created the Daily reminder');
+    await session.conclude('passed', 'created the Daily reminder', undefined, [savedCheck]);
     expect(context.staged).toEqual([]);
     expect(session.cacheInfo).toMatchObject({ mode: 'missed', notRecorded: 'param-collision' });
 
     const clean = fakeContext(noEntry.store.read);
-    const other = makeSession(clean, makeHost(['/reminders', '/reminders/8']), {
+    const other = makeSession(clean, makeHost(['/reminders', '/reminders/8'], [[], [savedMarker]]), {
       params: { title: 'Water plants', frequency: 'Daily' },
       templates: [{ pointer: '/title', value: 'Water plants' }],
     });
     await other.begin();
     other.record({ name: 'navigate', url: '/reminders/new?title=Water+plants&frequency=Daily' });
-    await other.conclude('passed', 'created the reminder');
+    await other.conclude('passed', 'created the reminder', undefined, [savedCheck]);
     expect(stagedTrace(clean).actions[0]).toMatchObject({ url: '/reminders/new?title={{param:/title|form}}&frequency=Daily' });
     expect(other.cacheInfo).not.toHaveProperty('notRecorded');
   });
 
-  it('self-finalizes on a minted-id route match, and refuses non-matching end routes even when anchors match', async () => {
-    const minted = makeSession(entryContext({ endPath: '/projects/95488a620f65', endAnchors: [savedAnchor] }), makeHost(['/pricing', '/projects/0c1d2e3f4a5b'], [[], [savedMarker]]));
+  it('self-finalizes on a minted-id route match, and refuses non-matching end routes even when checks pass', async () => {
+    const minted = makeSession(entryContext({ endPath: '/projects/95488a620f65', verify: [savedCheck] }), makeHost(['/pricing', '/projects/0c1d2e3f4a5b'], [[], [savedMarker]]));
     expect((await minted.begin())?.status).toBe('passed');
     expect(minted.cacheInfo).toMatchObject({ mode: 'self-finalized' });
 
@@ -411,18 +495,18 @@ describe('StepTraceSession', () => {
       ['/products/summer-sneaker', '/products/winter-boot'],
       ['/task?mode=safe', '/task?mode=unsafe'],
     ] as const) {
-      const mismatched = makeSession(entryContext({ endPath, endAnchors: [savedAnchor] }), makeHost(['/pricing', livePath], [[], [savedMarker]]));
+      const mismatched = makeSession(entryContext({ endPath, verify: [savedCheck] }), makeHost(['/pricing', livePath], [[], [savedMarker]]));
       expect(await mismatched.begin(), `${endPath} vs ${livePath}`).toBeUndefined();
       expect(mismatched.replayedPrefix?.stopReason).toBe('end-mismatch');
       expect(mismatched.cacheInfo?.mode).toBe('agent-concluded');
     }
   });
 
-  it('refuses to self-finalize on missing, lingering, or unrecorded-alert anchors and names the failing ones in detail', async () => {
-    const announcer = { role: 'alert', name: 'Acme Notes' };
+  it('refuses to self-finalize on missing checks or unexpected alerts and identifies the cause', async () => {
+    const announcer = { role: 'alert', name: 'Acme Notes', check: 'visible' } as const;
     const declined: SemanticNode = { ref: { id: 'd1', revision: 'r1' }, role: 'alert', name: 'Card declined' };
 
-    const missing = makeSession(entryContext({ endPath: '/customers', endAnchors: [announcer, savedAnchor] }), makeHost(['/pricing', '/customers'], [[], [savedMarker]]));
+    const missing = makeSession(entryContext({ endPath: '/customers', verify: [announcer, savedCheck] }), makeHost(['/pricing', '/customers'], [[], [savedMarker]]));
     expect(await missing.begin()).toBeUndefined();
     expect(missing.replayedPrefix).toMatchObject({ stopReason: 'end-mismatch', replayedActions: ['navigate to "/customers"'] });
     expect(missing.cacheInfo).toEqual({
@@ -431,38 +515,36 @@ describe('StepTraceSession', () => {
       replayedActions: 1,
       totalActions: 1,
       entry: 'a'.repeat(64),
-      detail: 'every recorded action ran, but the recorded end state did not show on /customers: missing alert "Acme Notes"',
+      detail: expect.stringContaining('check 1'),
     });
 
-    const raised = makeSession(entryContext({ endPath: '/customers', endAnchors: [savedAnchor] }), makeHost(['/pricing', '/customers'], [[], [savedMarker, declined]]));
-    expect(await raised.begin()).toBeUndefined();
-    expect(raised.cacheInfo).toMatchObject({
-      reason: 'end-mismatch',
-      detail: 'every recorded action ran, but the recorded end state did not show on /customers: unrecorded alert "Card declined"',
-    });
-
-    const links = ['Alpha', 'Beta', 'Gamma'].map((name) => ({ role: 'link', name }));
-    const kept = makeSession(entryContext({ endPath: '/customers', endAnchors: links, goneAnchors: [savedAnchor] }), makeHost(['/pricing', '/customers'], [[], [savedMarker]]));
-    expect(await kept.begin()).toBeUndefined();
-    expect(kept.cacheInfo).toMatchObject({
-      detail: 'every recorded action ran, but the recorded end state did not show on /customers: missing link "Alpha" and link "Beta" (+1 more), still showing status "Marker" text="saved"',
-    });
+    vi.useFakeTimers();
+    vi.setTimerTickMode('nextTimerAsync');
+    for (const alertPath of ['/pricing', '/customers']) {
+      const raised = makeSession(entryContext({ endPath: '/customers', verify: [savedCheck] }), {
+        ...makeHost(['/pricing', alertPath, '/customers'], [[], [declined], [savedMarker]]),
+        remainingMs: () => 30_000,
+      });
+      expect(await raised.begin()).toBeUndefined();
+      expect(raised.cacheInfo).toMatchObject({
+        reason: 'end-mismatch',
+        detail: expect.stringContaining('unexpected-alert'),
+      });
+    }
   });
 
-  it('distinguishes an already-showing outcome from a recording with no delta, and self-finalizes when the delta occurred', async () => {
-    const already = makeSession(entryContext({ endPath: '/customers', endAnchors: [savedAnchor] }), makeHost(['/customers', '/customers'], [[savedMarker]]));
+  it('stops before dispatch when the outcome already holds, but replays a change to the same status', async () => {
+    const navigate = vi.fn();
+    const already = makeSession(entryContext({
+      endPath: '/customers',
+      verify: [savedCheck, { testId: 'amount', check: 'value', expected: '25' }],
+    }), {
+      ...makeHost(['/customers'], [[savedMarker]]),
+      actions: { navigate } as unknown as ExecutorActions,
+    });
     expect(await already.begin()).toBeUndefined();
-    expect(already.cacheInfo).toMatchObject({
-      reason: 'end-mismatch',
-      detail: 'every recorded action ran, but the recorded outcome already showed on /customers before the replay acted there, so nothing proves the replay produced it',
-    });
-
-    const noDelta = makeSession(entryContext({ endPath: '/customers' }), makeHost(['/customers', '/customers'], [[savedMarker]]));
-    expect(await noDelta.begin()).toBeUndefined();
-    expect(noDelta.cacheInfo).toMatchObject({
-      reason: 'end-mismatch',
-      detail: 'every recorded action ran, but the recorded end state did not show on /customers',
-    });
+    expect(already.cacheInfo).toMatchObject({ reason: 'end-mismatch', replayedActions: 0 });
+    expect(navigate).not.toHaveBeenCalled();
 
     const draft: SemanticNode = { ref: { id: 'd', revision: 'r1' }, role: 'status', name: 'Marker', text: 'draft' };
     const submit: SemanticNode = { ref: { id: 's', revision: 'r1' }, role: 'button', name: 'Submit' };
@@ -472,8 +554,7 @@ describe('StepTraceSession', () => {
         actions: [{ name: 'tap', summary: 'tap button "Submit"', target: { role: 'button', name: 'Submit' } }],
         startPath: '/form',
         endPath: '/form',
-        endAnchors: [savedAnchor],
-        goneAnchors: [{ role: 'status', name: 'Marker', text: 'draft' }],
+        verify: [savedCheck],
       }),
       { ...host, actions: { tap: async () => undefined } as unknown as ExecutorActions },
     );
@@ -481,126 +562,30 @@ describe('StepTraceSession', () => {
     expect(produced.cacheInfo?.mode).toBe('self-finalized');
   });
 
-  it('heals stale anchors when the executor settled an end-mismatch without acting, or only called a read-only tool', async () => {
-    const noAction = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
-    const settled = recordingSession(noAction, ['/pricing', '/customers', '/customers']);
+  it('updates stale checks when the executor settled an end-mismatch without acting, or only called a read-only tool', async () => {
+    const noAction = entryContext({ endPath: '/customers', verify: [savedCheck] });
+    const settled = recordingSession(noAction, ['/pricing', '/customers', '/customers'], [[], [], [savedMarker]]);
     await settled.begin();
     expect(settled.replayedPrefix?.stopReason).toBe('end-mismatch');
-    await settled.conclude('passed', 'the customers page is open');
+    await settled.conclude('passed', 'the customers page is open', undefined, [savedCheck]);
     expect(stagedTrace(noAction).actions.map((action) => action.name)).toEqual(['navigate']);
 
     for (const [completed, recorded] of [
       [undefined, 'tool'],
       [{ tool: 'read_status', input: {}, output: { saved: true } }, 'callTool'],
     ] as const) {
-      const withTool = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
-      const session = recordingSession(withTool, ['/pricing', '/customers', '/customers']);
+      const withTool = entryContext({ endPath: '/customers', verify: [savedCheck] });
+      const session = recordingSession(withTool, ['/pricing', '/customers', '/customers'], [[], [], [savedMarker]]);
       await session.begin();
       session.recordToolCall('read_status', completed);
-      await session.conclude('passed', 'the customers page is open');
+      await session.conclude('passed', 'the customers page is open', undefined, [savedCheck]);
       expect(stagedTrace(withTool).actions.map((action) => action.name)).toEqual(['navigate', recorded]);
     }
   });
 
-  it('re-records no longer end wait than the entry it healed', async () => {
-    vi.useFakeTimers();
-    vi.setTimerTickMode('nextTimerAsync');
-    let endWaitMs = 200;
-    const recorded = [endWaitMs];
-    for (let run = 0; run < 3; run += 1) {
-      const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor], endWaitMs });
-      let session: StepTraceSession | undefined;
-      const paths = ['/pricing', '/customers'];
-      let currentPath: string | undefined;
-      const host: StepCacheHost = {
-        observe: async () => {
-          const nextPath = paths.shift();
-          if (nextPath !== undefined) currentPath = nextPath;
-          return {
-            kind: 'semantic',
-            nodes: nodeMap([]),
-            viewport: { width: 1280, height: 720 },
-            ...(currentPath === undefined ? {} : { path: currentPath }),
-          };
-        },
-        actions: { navigate: async (url: string) => session?.record({ name: 'navigate', url }) } as unknown as ExecutorActions,
-        signal: new AbortController().signal,
-        remainingMs: () => 600_000,
-        traceEligible: true,
-        replaying: () => undefined,
-        callTool: async () => ({ status: 'failed', why: 'no project tools' }),
-      };
-      session = makeSession(context, host);
-      await session.begin();
-      expect(session.replayedPrefix?.stopReason).toBe('end-mismatch');
-      await vi.advanceTimersByTimeAsync(EXECUTOR_TURN_MS);
-      await session.conclude('passed', 'the customers page is open');
-      endWaitMs = stagedTrace(context).endWaitMs ?? 0;
-      recorded.push(endWaitMs);
-    }
-    for (let index = 2; index < recorded.length; index += 1) {
-      expect(recorded[index]!).toBeLessThanOrEqual(recorded[index - 1]!);
-    }
-    for (const recordedWait of recorded.slice(1)) {
-      expect(recordedWait).toBeGreaterThanOrEqual(END_WAIT_MARGIN_MS);
-      expect(recordedWait).toBeLessThan(END_WAIT_MARGIN_MS + SETTLED_READ_MS);
-    }
-  });
-
-  it('keeps app settling time after an executor action following an action-failed hand-off', async () => {
-    vi.useFakeTimers();
-    vi.setTimerTickMode('nextTimerAsync');
-    const context = entryContext({
-      actions: [
-        { name: 'navigate', url: '/first', summary: 'opened first' },
-        { name: 'navigate', url: '/second', summary: 'opened second' },
-      ],
-      startPath: '/start',
-    });
-    let session: StepTraceSession | undefined;
-    let replayed = 0;
-    const paths = ['/start'];
-    const screens: (readonly SemanticNode[])[] = [[], [savedMarker]];
-    let currentPath: string | undefined;
-    const host: StepCacheHost = {
-      observe: async () => {
-        const nextPath = paths.shift();
-        if (nextPath !== undefined) currentPath = nextPath;
-        return {
-          kind: 'semantic',
-          nodes: nodeMap((screens.length > 1 ? screens.shift() : screens[0]) ?? []),
-          viewport: { width: 1280, height: 720 },
-          ...(currentPath === undefined ? {} : { path: currentPath }),
-        };
-      },
-      actions: {
-        navigate: async (url: string) => {
-          replayed += 1;
-          if (replayed === 1) session?.record({ name: 'navigate', url });
-          else throw new Error('simulated second replay action failure');
-        },
-      } as unknown as ExecutorActions,
-      signal: new AbortController().signal,
-      remainingMs: () => 600_000,
-      traceEligible: true,
-      replaying: () => undefined,
-      callTool: async () => ({ status: 'failed', why: 'no project tools' }),
-    };
-    session = makeSession(context, host);
-    await session.begin();
-    expect(session.replayedPrefix?.stopReason).toBe('action-failed');
-    await vi.advanceTimersByTimeAsync(EXECUTOR_TURN_MS);
-    session.record({ name: 'tap', node: redacted({ ref: { id: 'save', revision: 'r2' }, role: 'button', name: 'Save' }) });
-    await vi.advanceTimersByTimeAsync(500);
-    await session.conclude('passed', 'saved after the hand-off');
-    const recordedWait = stagedTrace(context).endWaitMs ?? 0;
-    expect(recordedWait).toBeGreaterThan(END_WAIT_MARGIN_MS);
-    expect(recordedWait).toBeLessThan(END_WAIT_MARGIN_MS + SETTLED_READ_MS);
-  });
-
-  it('evicts (and awaits delete) when the executor repairs after an end-mismatch, including a folded scroll', async () => {
+  it('awaits eviction when a read-only handoff cannot validate a replacement check', async () => {
     const deleted: string[] = [];
-    const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
+    const context = entryContext({ endPath: '/customers', verify: [savedCheck] });
     context.store.delete = async (keyHash) => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       deleted.push(keyHash);
@@ -608,42 +593,17 @@ describe('StepTraceSession', () => {
     const session = recordingSession(context, ['/pricing', '/customers', '/customers']);
     await session.begin();
     expect(session.replayedPrefix?.stopReason).toBe('end-mismatch');
-    session.record({ name: 'tap', node: redacted({ ref: { id: 's', revision: 'r2' }, role: 'button', name: 'Save' }) });
-    await session.conclude('passed', 'saved after all');
+    await session.conclude('passed', 'saved after all', undefined, [savedCheck]);
     expect(context.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
     expect(deleted).toEqual(['a'.repeat(64)]);
-
-    const scrollDeleted: string[] = [];
-    const scrollCtx = entryContext({
-      actions: [{ name: 'scroll', summary: 'scroll down', direction: 'down' }],
-      startPath: '/customers',
-      endPath: '/customers',
-      endAnchors: [savedAnchor],
-    });
-    scrollCtx.store.delete = async (keyHash) => { scrollDeleted.push(keyHash); };
-    let scrollSession: StepTraceSession | undefined;
-    let repaired = false;
-    const scrollHost: StepCacheHost = {
-      ...makeHost([]),
-      observe: async () => ({ kind: 'semantic', nodes: nodeMap(repaired ? [savedMarker] : []), viewport: { width: 1280, height: 720 }, path: '/customers' }),
-      actions: { scroll: async (direction: 'down') => scrollSession?.record({ name: 'scroll', direction }) } as unknown as ExecutorActions,
-    };
-    scrollSession = makeSession(scrollCtx, scrollHost);
-    await scrollSession.begin();
-    expect(scrollSession.replayedPrefix?.stopReason).toBe('end-mismatch');
-    scrollSession.record({ name: 'scroll', direction: 'down' });
-    repaired = true;
-    await scrollSession.conclude('passed', 'saved after scrolling further');
-    expect(scrollCtx.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
-    expect(scrollDeleted).toEqual(['a'.repeat(64)]);
   });
 
   it('evicts a consumed entry on step failure, never on no-verdict, unconsumed miss, or read-only mode', async () => {
     for (const [label, context, outcome, expected] of [
-      ['consumed failed', entryContext({ endPath: '/customers', endAnchors: [savedAnchor] }), 'failed', ['a'.repeat(64)]],
-      ['consumed no-verdict', entryContext({ endPath: '/customers', endAnchors: [savedAnchor] }), 'no-verdict', []],
+      ['consumed failed', entryContext({ endPath: '/customers', verify: [savedCheck] }), 'failed', ['a'.repeat(64)]],
+      ['consumed no-verdict', entryContext({ endPath: '/customers', verify: [savedCheck] }), 'no-verdict', []],
       ['miss failed', fakeContext(async () => ({ status: 'miss' })), 'failed', []],
-      ['read-only failed', { ...entryContext({ endPath: '/customers', endAnchors: [savedAnchor] }), mode: 'read-only' as const }, 'failed', []],
+      ['read-only failed', { ...entryContext({ endPath: '/customers', verify: [savedCheck] }), mode: 'read-only' as const }, 'failed', []],
     ] as const) {
       const deleted: string[] = [];
       context.store.delete = async (keyHash) => { deleted.push(keyHash); };
@@ -656,7 +616,7 @@ describe('StepTraceSession', () => {
   });
 
   it('does not stage an eviction outcome when deleting a consumed entry rejects', async () => {
-    const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
+    const context = entryContext({ endPath: '/customers', verify: [savedCheck] });
     context.store.delete = async () => { throw new Error('store unavailable'); };
     const session = makeSession(context, makeHost(['/pricing', '/customers']));
     await session.begin();
@@ -667,26 +627,26 @@ describe('StepTraceSession', () => {
     expect(writes.size).toBe(0);
   });
 
-  it('stages nothing when a step changes nothing, and evicts an entry that failed to serve such a pass', async () => {
+  it('stages nothing when a step changes nothing, and keeps a recording preflight did not exercise', async () => {
     const button: SemanticNode = { ref: { id: 'b', revision: 'r1' }, role: 'button', name: 'Copy link' };
     const missCtx = fakeContext(noEntry.store.read);
     const missSession = makeSession(missCtx, makeHost(['/share', '/share'], [[button]]));
     await missSession.begin();
     missSession.record({ name: 'tap', node: redacted(button) });
-    await missSession.conclude('passed', 'copied');
+    await missSession.conclude('passed', 'copied', undefined, [{ role: 'button', name: 'Copy link', check: 'visible' }]);
     expect(missCtx.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
 
     let deleted = 0;
-    const base = entryContext({ actions: [{ name: 'tap', summary: 'tap button "Save"', target: { role: 'button', name: 'Save' } }], startPath: '/form', endAnchors: [savedAnchor] });
+    const base = entryContext({ actions: [{ name: 'tap', summary: 'tap button "Save"', target: { role: 'button', name: 'Save' } }], startPath: '/form', verify: [savedCheck] });
     const hitCtx: AgentCacheContext = { ...base, store: { ...base.store, delete: async () => { deleted += 1; } } };
     const save: SemanticNode = { ref: { id: 'b', revision: 'r1' }, role: 'button', name: 'Save' };
     const hitHost = makeHost(['/form', '/form', '/form'], [[save, savedMarker]]);
     const hitSession = makeSession(hitCtx, { ...hitHost, actions: { tap: async () => undefined } as unknown as ExecutorActions });
     expect(await hitSession.begin()).toBeUndefined();
-    hitSession.record({ name: 'tap', node: redacted(save) });
-    await hitSession.conclude('passed', 'already saved');
+    expect(hitSession.verifyOnly).toBe(true);
+    await hitSession.conclude('passed', 'already saved', undefined, [savedCheck]);
     expect(hitCtx.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
-    expect(deleted).toBe(1);
+    expect(deleted).toBe(0);
   });
 
   it('degrades observation errors at baseline or passing screen to no-stage, and propagates runtime hard stops', async () => {
@@ -694,7 +654,7 @@ describe('StepTraceSession', () => {
     const blind = makeSession(blindCtx, { ...makeHost(['/', '/billing']), observe: async () => { throw new Error('no surface'); } });
     await expect(blind.begin()).resolves.toBeUndefined();
     blind.record({ name: 'navigate', url: '/billing' });
-    await blind.conclude('passed', 'done');
+    await blind.conclude('passed', 'done', undefined, [savedCheck]);
     expect(blindCtx.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
 
     const lateErrorCtx = fakeContext(async () => ({ status: 'miss' }));
@@ -709,7 +669,7 @@ describe('StepTraceSession', () => {
     });
     await lateError.begin();
     lateError.record({ name: 'navigate', url: '/billing' });
-    await expect(lateError.conclude('passed', 'done')).resolves.toBeUndefined();
+    await expect(lateError.conclude('passed', 'done', undefined, [savedCheck])).resolves.toBeUndefined();
     expect(lateErrorCtx.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
 
     for (const when of ['baseline', 'passing screen'] as const) {
@@ -727,9 +687,56 @@ describe('StepTraceSession', () => {
         await session.begin();
         session.record({ name: 'navigate', url: '/billing' });
       }
-      const pending = when === 'baseline' ? session.begin() : session.conclude('passed', 'done');
+      const pending = when === 'baseline' ? session.begin() : session.conclude('passed', 'done', undefined, [savedCheck]);
       await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
     }
+  });
+
+  it.each([{ withinTestId: 'mic' }, { within: 'Enable microphone?' }])('accepts only the targeted alert with scope %j', async (scope) => {
+    const allow: SemanticNode = { ref: { id: 'allow', revision: 'r1' }, role: 'button', testId: 'allow' };
+    const dialog: SemanticNode = {
+      ref: { id: 'prompt', revision: 'r1' }, role: 'alert', testId: 'mic', name: 'Enable microphone?', children: [allow],
+    };
+    const trace: Partial<ActionTrace> = {
+      actions: [
+        { name: 'navigate', summary: 'navigate to "/settings"', url: '/settings' },
+        { name: 'tap', summary: 'grant microphone access', target: { role: 'button', testId: 'allow', ...scope } },
+      ],
+      endPath: '/settings',
+      verify: [savedCheck],
+    };
+    const taps: string[] = [];
+    const run = (screen: SemanticNode[]) => makeSession(entryContext(trace), {
+      ...makeHost(['/home', '/settings', '/settings'], [[], screen, [savedMarker]]),
+      actions: { navigate: async () => undefined, tap: async ({ id }: { id: string }) => taps.push(id) } as unknown as ExecutorActions,
+    }).begin();
+    expect((await run([dialog, allow]))?.status).toBe('passed');
+    const warning: SemanticNode = { ref: { id: 'other', revision: 'r1' }, role: 'alert', name: 'Account locked' };
+    expect(await run([dialog, allow, warning])).toBeUndefined();
+    expect(taps).toEqual(['allow']);
+  });
+
+  it.each([
+    { name: 'scroll', direction: 'down', summary: 'scroll down' },
+    { name: 'scrollUntil', direction: 'down', text: 'Pay', summary: 'scroll to Pay' },
+  ] as const)('stops before $name can move a completed payment out of view', async (scroll) => {
+    const screens: SemanticNode[][] = [[], [savedMarker], []];
+    const host = makeHost(['/cart', '/cart', '/cart'], screens);
+    const submit = vi.fn();
+    const move = vi.fn(() => screens.shift());
+    const session = makeSession(entryContext({
+      startPath: '/cart',
+      actions: [
+        { name: 'pressKey', key: 'Enter', summary: 'submit' },
+        scroll,
+        { name: 'pressKey', key: 'Enter', summary: 'confirm' },
+      ],
+      verify: [savedCheck],
+    }), { ...host, actions: { pressKey: submit, scroll: move, scrollUntil: move } as unknown as ExecutorActions });
+    expect(await session.begin()).toBeUndefined();
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(move).not.toHaveBeenCalled();
+    expect(session.verifyOnly).toBe(true);
   });
 
   it('measures evidence from the page a recorded navigate opened, for both targeted and free follow-up actions', async () => {
@@ -742,8 +749,7 @@ describe('StepTraceSession', () => {
         { name: 'tap', summary: 'tap switch "Email alerts"', target: { role: 'switch', name: 'Email alerts' } },
       ],
       endPath: '/settings',
-      endAnchors: [{ role: 'switch', name: 'Email alerts', states: ['checked'] }],
-      goneAnchors: [{ role: 'heading', name: 'Home' }],
+      verify: [{ role: 'switch', name: 'Email alerts', check: 'checked' }],
     };
     const replayTargeted = (screens: (readonly SemanticNode[])[]) => {
       const host = makeHost(['/home', ...Array.from({ length: 8 }, () => '/settings')], screens);
@@ -755,7 +761,13 @@ describe('StepTraceSession', () => {
     expect((await replayTargeted([[home], [off], [on]]).begin())?.status).toBe('passed');
     const alreadyOn = replayTargeted([[home], [on]]);
     expect(await alreadyOn.begin()).toBeUndefined();
-    expect(alreadyOn.cacheInfo).toMatchObject({ mode: 'agent-concluded', reason: 'end-mismatch' });
+    expect(alreadyOn.cacheInfo).toMatchObject({ mode: 'agent-concluded', reason: 'end-mismatch', replayedActions: 1 });
+    expect(alreadyOn.verifyOnly).toBe(true);
+    const alert: SemanticNode = { ref: { id: 'error', revision: 'r1' }, role: 'alert', text: 'Account locked' };
+    const locked = replayTargeted([[home], [off, alert], [on]]);
+    expect(await locked.begin()).toBeUndefined();
+    expect(locked.cacheInfo).toMatchObject({ reason: 'end-mismatch', replayedActions: 1 });
+    expect(locked.verifyOnly).toBe(true);
 
     const field: SemanticNode = { ref: { id: 'f', revision: 'r1' }, role: 'textbox', name: 'Email' };
     const subscribed: SemanticNode = { ref: { id: 'ok', revision: 'r1' }, role: 'status', text: "You're subscribed" };
@@ -766,8 +778,7 @@ describe('StepTraceSession', () => {
         { name: 'pressKey', summary: 'press "Enter"', key: 'Enter' },
       ],
       endPath: '/newsletter',
-      endAnchors: [{ role: 'status', text: "You're subscribed" }],
-      goneAnchors: [{ role: 'heading', name: 'Home' }],
+      verify: [{ role: 'status', check: 'exact', expected: "You're subscribed" }],
     };
     const replayFree = (screens: (readonly SemanticNode[])[]) => {
       const host = makeHost(['/home', ...Array.from({ length: 8 }, () => '/newsletter')], screens);
@@ -776,19 +787,19 @@ describe('StepTraceSession', () => {
         actions: { navigate: async () => undefined, typeText: async () => undefined, pressKey: async () => undefined } as unknown as ExecutorActions,
       });
     };
-    expect((await replayFree([[home], [field], [field, subscribed]]).begin())?.status).toBe('passed');
-    const alreadySubscribed = replayFree([[home], [field, subscribed]]);
+    expect((await replayFree([[home], [field], [field], [field, subscribed]]).begin())?.status).toBe('passed');
+    const alreadySubscribed = replayFree([[home], [field], [field, subscribed]]);
     expect(await alreadySubscribed.begin()).toBeUndefined();
-    expect(alreadySubscribed.cacheInfo).toMatchObject({ mode: 'agent-concluded', reason: 'end-mismatch' });
+    expect(alreadySubscribed.cacheInfo).toMatchObject({ mode: 'agent-concluded', reason: 'end-mismatch', replayedActions: 2 });
   });
 
   it('takes no look of the end wait as the end state once the screen moved off the recorded route', async () => {
     vi.useFakeTimers();
     vi.setTimerTickMode('nextTimerAsync');
     const startedMs = Date.now();
-    const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor], endWaitMs: 30_000 });
+    const context = entryContext({ endPath: '/customers', verify: [savedCheck] });
     const host = { ...makeHost(['/pricing', '/customers', ...Array.from({ length: 60 }, () => '/elsewhere')], [[], [], [savedMarker]]), remainingMs: () => 60_000 };
-    const session = makeSession(context, host);
+    const session = makeSession(context, host, { assertionTimeout: 30_000 });
     expect(await session.begin()).toBeUndefined();
     expect(session.cacheInfo).toMatchObject({ reason: 'end-mismatch' });
     expect(Date.now() - startedMs).toBeGreaterThanOrEqual(30_000);
@@ -797,14 +808,14 @@ describe('StepTraceSession', () => {
   it('stages the entry it replayed whole to keep, reuses the start capture for the first relocation, and reports the recorded verdict', async () => {
     const context = entryContext({ endPath: '/customers' });
     let captures = 0;
-    const host = makeHost(['/pricing', '/customers#top']);
+    const host = makeHost(['/pricing', '/customers#top'], [[], [savedMarker]]);
     const session = makeSession(context, { ...host, observe: async (mode: SettleMode) => { captures += 1; return host.observe(mode); } });
     const verdict = await session.begin();
     expect(verdict?.status).toBe('passed');
     expect(verdict?.summary).toContain('recorded verdict: opened the customers page');
     session.record({ name: 'navigate', url: '/customers' });
     await session.conclude('passed', verdict?.summary);
-    expect(context.staged).toEqual([{ kind: 'keep', keyHash: 'a'.repeat(64), step: { index: 1, firstCheck: 2, completionOrder: 1 }, recordedFor: exampleStep }]);
+    expect(context.staged).toMatchObject([{ kind: 'keep', keyHash: 'a'.repeat(64), step: { index: 1, firstCheck: 2, completionOrder: 1 }, recordedFor: exampleStep }]);
     expect(captures).toBe(2);
 
     const upgrade: SemanticNode = { ref: { id: 'u', revision: 'r1' }, role: 'button', name: 'Upgrade' };
@@ -815,7 +826,7 @@ describe('StepTraceSession', () => {
         actions: [{ name: 'tap', summary: 'tap button "Upgrade"', target: { role: 'button', name: 'Upgrade' } }],
         startPath: '/pricing',
         endPath: '/pricing',
-        endAnchors: [savedAnchor],
+        verify: [savedCheck],
       }),
       {
         ...tapHost,
@@ -838,36 +849,36 @@ describe('StepTraceSession', () => {
       claimKey: () => claimedKey('a'.repeat(64)),
       staged: [],
     });
-    const file = join(directory, `${'a'.repeat(64)}.json`);
-    const snapshot = async () => ({ bytes: await readFile(file, 'utf8'), mtimeMs: (await stat(file)).mtimeMs });
-    const run = async (paths: string[], screens: (readonly SemanticNode[])[], lastVerifiedStepIndex = 5) => {
+    const run = async (paths: string[], screens: (readonly SemanticNode[])[], expected = 'saved', passed = true) => {
       const current = context();
       const session = recordingSession(current, paths, screens);
       const verdict = await session.begin();
       if (session.cacheInfo?.mode === 'missed') session.record({ name: 'navigate', url: '/customers' });
-      await session.conclude('passed', verdict?.summary ?? 'opened the customers page');
-      await settleStagedTraces(current, { lastVerifiedStepIndex, implicatesUnconfirmed: true });
+      await session.conclude('passed', verdict?.summary ?? 'opened the customers page', undefined, [{ ...savedCheck, expected }]);
+      await settleStagedTraces(current, { passed, lastVerifiedStepIndex: 0, implicatesUnconfirmed: true });
       return session;
     };
 
     const recorded = await run(['/pricing', '/customers'], [[], [savedMarker]]);
     expect(recorded.cacheInfo?.mode).toBe('missed');
+    const file = join(directory, (await store.recordings()).find((entry) => entry.keyHash === 'a'.repeat(64))!.name);
+    const snapshot = async () => ({ bytes: await readFile(file, 'utf8'), mtimeMs: (await stat(file)).mtimeMs });
     const written = await snapshot();
-    expect(JSON.parse(written.bytes).payload.endAnchors).toEqual([savedAnchor]);
+    expect((await storedTrace(store, 'a'.repeat(64))).verify).toEqual([savedCheck]);
 
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const replayed = await run(['/pricing', '/customers'], [[savedMarker]]);
+    const replayed = await run(['/pricing', '/customers'], [[], [savedMarker]]);
     expect(replayed.cacheInfo?.mode).toBe('self-finalized');
     expect(await snapshot()).toEqual(written);
 
     const renamed: SemanticNode = { ...savedMarker, text: 'stored' };
-    const healed = await run(['/pricing', '/customers', '/customers'], [[], [], [renamed]]);
+    const healed = await run(['/pricing', '/customers', '/customers'], [[], [], [renamed]], 'stored');
     expect(healed.replayedPrefix?.stopReason).toBe('end-mismatch');
     const rewritten = await snapshot();
     expect(rewritten.bytes).not.toBe(written.bytes);
-    expect(JSON.parse(rewritten.bytes).payload.endAnchors).toEqual([{ ...savedAnchor, text: 'stored' }]);
+    expect((await storedTrace(store, 'a'.repeat(64))).verify).toEqual([{ ...savedCheck, expected: 'stored' }]);
 
-    const unconfirmed = await run(['/pricing', '/customers'], [[], [renamed]], 0);
+    const unconfirmed = await run(['/pricing', '/customers'], [[], [renamed]], 'stored', false);
     expect(unconfirmed.cacheInfo?.mode).toBe('self-finalized');
     await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -880,7 +891,7 @@ describe('StepTraceSession', () => {
       observe: async () => {
         log.push('capture');
         const path = paths.shift();
-        return { kind: 'semantic', nodes: nodeMap([]), viewport: { width: 1280, height: 720 }, ...(path === undefined ? {} : { path }) };
+        return { kind: 'semantic', nodes: nodeMap(path === '/customers' ? [savedMarker] : []), viewport: { width: 1280, height: 720 }, ...(path === undefined ? {} : { path }) };
       },
       replaying: (active) => log.push(active ? 'cache' : 'model'),
     };
@@ -908,6 +919,7 @@ describe('StepTraceSession', () => {
 
 function entryContext(overrides: Partial<ActionTrace>): AgentCacheContext {
   const payload: ActionTrace = {
+    verify: [savedCheck],
     actions: [{ name: 'navigate', summary: 'navigate to "/customers"', url: '/customers' }],
     executor: { name: 'recorded-agent' },
     summary: 'opened the customers page',
@@ -928,7 +940,24 @@ function entryContext(overrides: Partial<ActionTrace>): AgentCacheContext {
 }
 
 describe('destination path settling', () => {
-  it('polls for a late destination up to the 15s path timeout and respects a tighter step budget', async () => {
+  it('allows an issued number in a verified mobile title only on the recorded app', async () => {
+    const endPath = 'com.example / Order #4821';
+    const replay = (path: string, text: string, startPath = 'com.example / Cart') => makeSession(
+      entryContext({
+        startPath,
+        endPath,
+        verify: [{ role: 'heading', check: 'pattern', expected: 'Order #{integer}' }],
+      }),
+      makeHost([startPath, path], [[], [{ ...savedMarker, role: 'heading', text }]]),
+    ).begin();
+    expect(await replay('com.example / Order #4822', 'Order #4822')).toMatchObject({ status: 'passed' });
+    expect(await replay('com.other / Order #4822', 'Order #4822')).toBeUndefined();
+    expect(await replay('com.example / Order #4822', 'Order #4822', endPath)).toBeUndefined();
+    expect(await replay('com.example / Order #4822', 'Order #4823')).toBeUndefined();
+    expect(await replay('com.example / Order #4822', 'Order cancelled')).toBeUndefined();
+  });
+
+  it('polls for a late destination up to the assertion timeout and respects a tighter step budget', async () => {
     vi.useFakeTimers();
     vi.setTimerTickMode('nextTimerAsync');
     const hostFor = (arrivesMs: number, remainingMs: number): StepCacheHost => {
@@ -937,7 +966,7 @@ describe('destination path settling', () => {
         ...makeHost([]),
         observe: async () => ({
           kind: 'semantic',
-          nodes: nodeMap([]),
+          nodes: nodeMap(Date.now() - startMs < arrivesMs ? [] : [savedMarker]),
           viewport: { width: 1280, height: 720 },
           path: Date.now() - startMs < arrivesMs ? '/pricing' : '/customers',
         }),
@@ -945,7 +974,7 @@ describe('destination path settling', () => {
       };
     };
 
-    const arrived = await makeSession(entryContext({ endPath: '/customers' }), hostFor(8_000, 60_000)).begin();
+    const arrived = await makeSession(entryContext({ endPath: '/customers' }), hostFor(8_000, 60_000), { assertionTimeout: 9_000 }).begin();
     expect(arrived?.status).toBe('passed');
     expect(arrived?.summary).toContain('zero-turn');
 
@@ -953,8 +982,7 @@ describe('destination path settling', () => {
     const timedOut = makeSession(entryContext({ endPath: '/customers' }), hostFor(Number.POSITIVE_INFINITY, 60_000));
     expect(await timedOut.begin()).toBeUndefined();
     expect(timedOut.replayedPrefix?.stopReason).toBe('end-mismatch');
-    expect(Date.now() - neverStart).toBeGreaterThan(12_000);
-    expect(Date.now() - neverStart).toBeLessThanOrEqual(15_000);
+    expect(Date.now() - neverStart).toBe(5000);
 
     const tightStart = Date.now();
     const tight = makeSession(entryContext({ endPath: '/customers' }), hostFor(Number.POSITIVE_INFINITY, 250));
@@ -965,11 +993,9 @@ describe('destination path settling', () => {
 });
 
 describe('settleStagedTraces and a re-recorded flow', () => {
-  it('leaves an entry untouched when only summary, endWaitMs, recordedBy, or gap derived reason changes, and replaces when actions change', async () => {
+  it('leaves an entry untouched when only summary, recordedBy, or gap derived reason changes, and replaces when actions change', async () => {
     const directory = await tempDir('e2e-flush-');
     const store = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: true });
-    const file = join(directory, `${'c'.repeat(64)}.json`);
-    const snapshot = async () => ({ bytes: await readFile(file, 'utf8'), mtimeMs: (await stat(file)).mtimeMs });
     const flush = async (keyHash: string, staged: ActionTrace) => {
       const context: AgentCacheContext = {
         mode: 'read-write',
@@ -981,7 +1007,7 @@ describe('settleStagedTraces and a re-recorded flow', () => {
       };
       await settleStagedTraces(context, { lastVerifiedStepIndex: 1, implicatesUnconfirmed: true });
     };
-    const tapTrace = (summary: string, endWaitMs: number, taps: number): ActionTrace => ({
+    const tapTrace = (summary: string, taps: number): ActionTrace => ({
       actions: Array.from({ length: taps }, (_, index) => ({
         name: 'tap' as const,
         summary: `tap ${String(index)}`,
@@ -989,26 +1015,27 @@ describe('settleStagedTraces and a re-recorded flow', () => {
       })),
       executor: { name: 'scripted' },
       summary,
-      endWaitMs,
       startPath: '/records/1',
       endPath: '/records/1',
-      endAnchors: [{ role: 'status', name: 'Record state', text: 'saved' }],
+      verify: [{ role: 'status', name: 'Record state', check: 'exact', expected: 'saved' }],
     });
 
-    await flush('c'.repeat(64), { ...tapTrace('saved the record', 10_100, 1), recordedBy: { provider: 'test', model: 'A' } });
+    await flush('c'.repeat(64), { ...tapTrace('saved the record', 1), recordedBy: { provider: 'test', model: 'A' } });
+    const file = join(directory, (await store.recordings()).find((entry) => entry.keyHash === 'c'.repeat(64))!.name);
+    const snapshot = async () => ({ bytes: await readFile(file, 'utf8'), mtimeMs: (await stat(file)).mtimeMs });
     const written = await snapshot();
-    expect(JSON.parse(written.bytes).payload.summary).toBe('saved the record');
+    expect((await storedTrace(store, 'c'.repeat(64))).summary).toBe('saved the record');
 
     await new Promise((resolve) => setTimeout(resolve, 20));
-    await flush('c'.repeat(64), { ...tapTrace('the record reads saved now', 10_137, 1), recordedBy: { provider: 'test', model: 'B' } });
+    await flush('c'.repeat(64), { ...tapTrace('the record reads saved now', 1), recordedBy: { provider: 'test', model: 'B' } });
     expect(await snapshot()).toEqual(written);
 
-    await flush('c'.repeat(64), tapTrace('saved after a retry', 10_090, 2));
+    await flush('c'.repeat(64), tapTrace('saved after a retry', 2));
     const replaced = await snapshot();
     expect(replaced.bytes).not.toBe(written.bytes);
-    expect(JSON.parse(replaced.bytes).payload.actions).toHaveLength(2);
+    expect((await storedTrace(store, 'c'.repeat(64))).actions).toHaveLength(2);
 
-    const gapFile = join(directory, `${'d'.repeat(64)}.json`);
+    // Changing only `derived` on a tool gap keeps the existing entry untouched.
     const gapTrace = (derived?: DerivedReason): ActionTrace => ({
       actions: [
         { name: 'tool', summary: 'tool type (run-time value)', ...(derived === undefined ? {} : { derived }) },
@@ -1018,9 +1045,10 @@ describe('settleStagedTraces and a re-recorded flow', () => {
       summary: 'applied the coupon',
       startPath: '/e/iframe-form',
       endPath: '/e/iframe-form',
-      endAnchors: [{ role: 'status', name: 'Coupon', text: 'applied' }],
+      verify: [{ role: 'status', name: 'Coupon', check: 'exact', expected: 'applied' }],
     });
     await flush('d'.repeat(64), gapTrace());
+    const gapFile = join(directory, (await store.recordings()).find((entry) => entry.keyHash === 'd'.repeat(64))!.name);
     const gapWritten = await readFile(gapFile, 'utf8');
     await flush('d'.repeat(64), gapTrace('pixels'));
     await flush('d'.repeat(64), gapTrace('minted-token'));
@@ -1035,7 +1063,7 @@ describe('settleStagedTraces and a re-recorded flow', () => {
       summary: 'saved',
       startPath: '/',
       endPath: '/',
-      endAnchors: [{ role: 'status', name: 'State', text: 'saved' }],
+      verify: [{ role: 'status', name: 'State', check: 'exact', expected: 'saved' }],
     };
     const outcome = async (maxBytes: number) => {
       const context: AgentCacheContext = {
@@ -1057,11 +1085,20 @@ describe('cache.strict', () => {
   const strict = (context: AgentCacheContext): AgentCacheContext => ({ ...context, mode: 'read-only', strict: { advice: 're-record it', recordAdvice: 'record it' } });
 
   it('fails diverged, malformed, and wrong-context recordings with REPLAY_STALE and missed cacheInfo', async () => {
-    const diverged = makeSession(strict(entryContext({ endPath: '/customers', endAnchors: [savedAnchor] })), makeHost(['/pricing', '/customers']));
+    const diverged = makeSession(strict(entryContext({ endPath: '/customers', verify: [savedCheck] })), makeHost(['/pricing', '/customers']));
     await expect(diverged.begin()).rejects.toMatchObject({ code: 'REPLAY_STALE', category: 'configuration' });
     expect(diverged.cacheInfo).toMatchObject({ mode: 'missed', reason: 'end-mismatch', replayedActions: 1 });
 
-    const malformed = { schemaVersion: 'trace-1', payload: { actions: 'not a list' } } as unknown as TraceEntry;
+    const navigate = vi.fn();
+    const satisfied = makeSession(strict(entryContext({ endPath: '/customers' })), {
+      ...makeHost(['/customers'], [[savedMarker]]),
+      actions: { navigate } as unknown as ExecutorActions,
+    });
+    await expect(satisfied.begin()).rejects.toMatchObject({ code: 'REPLAY_STALE' });
+    expect(satisfied.cacheInfo).toMatchObject({ reason: 'end-mismatch', replayedActions: 0 });
+    expect(navigate).not.toHaveBeenCalled();
+
+    const malformed = { schemaVersion: TRACE_SCHEMA_VERSION, payload: { actions: 'not a list' } } as unknown as TraceEntry;
     const unreadable = makeSession(strict(fakeContext(async () => ({ status: 'hit', entry: malformed, bytes: 1 }))), makeHost(['/']));
     await expect(unreadable.begin()).rejects.toMatchObject({ code: 'REPLAY_STALE' });
 
@@ -1103,6 +1140,7 @@ describe('cache.strict and a step whose key changed under its recording', () => 
   const OWN_KEY = 'a'.repeat(64);
   const OLD_KEY = 'b'.repeat(64);
   const recordedPayload = (recordedFor: ActionTrace['recordedFor'], overrides: Partial<ActionTrace> = {}): ActionTrace => ({
+    verify: [savedCheck],
     actions: [{ name: 'navigate', summary: 'navigate to "/customers"', url: '/customers' }],
     executor: { name: 'recorded-agent' },
     ...(recordedFor === undefined ? {} : { recordedFor }),
@@ -1126,15 +1164,15 @@ describe('cache.strict and a step whose key changed under its recording', () => 
 
   it('lists the store again on the next miss after a listing fails', async () => {
     const context = await rekeyedContext(recordedPayload(exampleStep));
-    const keyHashes = vi
-      .spyOn(FileCacheStore.prototype, 'keyHashes')
+    const recordings = vi
+      .spyOn(FileCacheStore.prototype, 'recordings')
       .mockRejectedValueOnce(Object.assign(new Error('too many open files'), { code: 'EMFILE' }));
     try {
       await expect(makeSession(context, makeHost(['/'])).begin()).rejects.toMatchObject({ code: 'REPLAY_MISSING', message: expect.stringContaining('the cache store could not be read') });
       await expect(makeSession(context, makeHost(['/'])).begin()).rejects.toMatchObject({ code: 'REPLAY_STALE' });
-      expect(keyHashes).toHaveBeenCalledTimes(2);
+      expect(recordings).toHaveBeenCalledTimes(2);
     } finally {
-      keyHashes.mockRestore();
+      recordings.mockRestore();
     }
   });
 
@@ -1236,7 +1274,7 @@ describe('a replay that runs a tool after its last action', () => {
 
     for (const last of actions) {
       let at = '/start';
-      const context = entryContext({ startPath: '/start', endPath: '/done', endAnchors: [{ role: 'status', name: 'Status', text: 'Done' }], actions: [last, call] });
+      const context = entryContext({ startPath: '/start', endPath: '/done', verify: [{ role: 'status', name: 'Status', check: 'exact', expected: 'Done' }], actions: [last, call] });
       const session = makeSession(context, {
         ...makeHost([]),
         observe: async () => ({ kind: 'semantic', nodes: nodeMap(at === '/done' ? [done] : [go]), viewport: { width: 1280, height: 720 }, path: at }),

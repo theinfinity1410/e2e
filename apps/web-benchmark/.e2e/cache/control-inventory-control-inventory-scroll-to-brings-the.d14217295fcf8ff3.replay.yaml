@@ -1,0 +1,34 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/control-inventory.e2e.ts::control inventory::scroll_to brings the footnote into view
+target: web
+
+prompt: bring the Footnote paragraph at the bottom of the page into view
+summary: Scrolled the page until the Footnote paragraph was in view; the Footnote state now reads “in view.”
+
+startPath: /e/control-inventory
+endPath: /e/control-inventory
+
+verify:
+  - role: status
+    name: Footnote state
+    check: exact
+    expected: in view
+
+steps:
+  - name: scrollUntil
+    summary: scroll down until "Footnote" shows (already there)
+    text: Footnote
+    direction: down
+
+metadata:
+  key: d14217295fcf8ff3ae327d0e1b328939a222fdb12097ff1afdb546bffd70b9e2
+  recordedAt: 2026-12-18T22:32:35.127Z
+  call: e31cf11efad3ede7e8ac07d61a0f14f90eea5a9b7741733fad0d2a4b687d6470
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: b7ca00fb80aed0bd280446a231d3975a471ccd7d343761585e29668a393e90a2

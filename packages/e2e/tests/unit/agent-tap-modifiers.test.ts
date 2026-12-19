@@ -103,6 +103,7 @@ describe('tap modifiers in the grammar tools', () => {
     recorder.record({ name: 'tap', node, modifiers: ['Shift'] });
     recorder.record({ name: 'tap', node });
     const trace = recorder.finalize({
+      verify: [{ text: 'Saved', check: 'visible' }],
       executor: { name: 'test' },
       recordedFor: { testId: 't', targetId: 'web', instructionDigest: 'c'.repeat(64) },
       summary: 'done',
@@ -118,6 +119,7 @@ describe('tap modifiers in the grammar tools', () => {
     const node = redacted({ ref: { id: 'n1', revision: 'r1' }, role: 'button', name: 'Save' });
     recorder.record({ name: 'tap', node, modifiers: ['Shift'] });
     const trace = recorder.finalize({
+      verify: [{ text: 'Saved', check: 'visible' }],
       executor: { name: 'test' },
       recordedFor: { testId: 't', targetId: 'web', instructionDigest: 'c'.repeat(64) },
       summary: 'done',
@@ -160,7 +162,7 @@ describe('tap modifiers in the grammar tools', () => {
       target: { role: 'button', name: 'Save' },
       modifiers: ['Shift'],
     };
-    const trace: ActionTrace = { actions: [action], executor: { name: 'test' }, summary: 'done' };
+    const trace: ActionTrace = { actions: [action], executor: { name: 'test' }, summary: 'done', verify: [{ text: 'Saved', check: 'visible' }] };
     const outcome = await replayTrace(host, trace, { initial: shot() });
     expect(outcome).toMatchObject({ completed: true, executed: 1 });
     expect(tapCalls).toHaveLength(1);

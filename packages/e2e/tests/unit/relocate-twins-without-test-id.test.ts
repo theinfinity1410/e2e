@@ -99,6 +99,7 @@ describe('a count taken on a look an earlier action of the step ran from', () =>
   it('survives the store, and is refused without a count to qualify', () => {
     const payload: ActionTrace = {
       actions: [{ name: 'tap', summary: 'tap button "Set up" (2 of 2)', target: { role: 'button', name: 'Set up', position: { index: 1, of: 2 }, countedOnEarlierLook: true } }],
+      verify: [{ text: 'Saved', check: 'visible' }],
       executor: { name: 'example-agent', version: '1' },
       summary: 'set up both',
       startPath: '/integrations',
@@ -124,6 +125,7 @@ describe('the recorded flag', () => {
   it('survives the store and rejects a malformed flag or one without a test id', () => {
     const payload: ActionTrace = {
       actions: [{ name: 'tap', summary: 'tap button "Set up"', target: { role: 'button', name: 'Set up', testId: 'setup-primary', twinsWithoutTestId: true } }],
+      verify: [{ text: 'Saved', check: 'visible' }],
       executor: { name: 'example-agent', version: '1' },
       summary: 'set up the integration',
       startPath: '/integrations',

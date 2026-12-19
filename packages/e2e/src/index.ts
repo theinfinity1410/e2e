@@ -60,5 +60,6 @@ export type {
   StepVerdict,
   StepVerdictStatus,
 } from '@e2e-dev/core/lib/agent/executor';
+export type { ReplayCheck } from '@e2e-dev/core/lib/cache/checks';
 export type { StepTurn, VisionDegradation } from '@e2e-dev/core/lib/run/steps';
 export type { CollectedTestInfo, NoticeLevel, NoticeSource, PausedKey, PausedStep, RunEvent, RunEventOf, RunExitCode, RunStatus } from './run/events.ts';

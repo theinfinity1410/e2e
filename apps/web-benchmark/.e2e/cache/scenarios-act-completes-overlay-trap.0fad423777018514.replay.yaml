@@ -1,0 +1,48 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes overlay-trap
+target: web
+
+prompt: "Complete this scenario as the page instructs: dismiss the cookie banner and the overlay in the way, then press Continue"
+summary: Accepted the cookie banner, closed the blocking overlay, and pressed Continue. The page shows “You made it past the overlay.”
+
+startPath: /e/overlay-trap
+endPath: /e/overlay-trap
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: You made it past the overlay
+
+steps:
+  - name: tap
+    summary: tap button "Accept cookies"
+    target:
+      role: button
+      name: Accept cookies
+      testId: accept-cookies-button
+
+  - name: tap
+    summary: tap button "× close overlay"
+    target:
+      role: button
+      name: × close overlay
+
+  - name: tap
+    summary: tap button "Continue"
+    target:
+      role: button
+      name: Continue
+      testId: continue-button
+
+metadata:
+  key: 0fad423777018514b5c5d95f406a7897e67178a4db23ca752d929efe88689b6e
+  recordedAt: 2026-12-18T22:32:42.388Z
+  call: 45592bf435220b96219705bb0fd4a7366fa9bf6a452a709eafcc785b5cbd585e
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 5efa058624c824f828e57409c1862b8b746d48d08f4ea2ba12d8e20977c10030

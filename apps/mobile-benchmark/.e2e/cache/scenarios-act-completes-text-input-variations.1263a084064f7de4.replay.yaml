@@ -1,0 +1,65 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Text Input Variations
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: fill the username, the 4-digit PIN, and at least ten characters of notes, then submit"
+summary: Filled username as testuser, PIN as 1234, and notes with more than ten characters, then submitted. The screen confirms “Form submitted.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Form submitted
+
+steps:
+  - name: type
+    summary: type "testuser" into textbox "username-input" in "Username (min 3 chars)"
+    target:
+      role: textbox
+      testId: username-input
+      selector: id=username-input
+      within: Username (min 3 chars)
+    value: testuser
+
+  - name: type
+    summary: type "1234" into textbox "pin-input" in "Username (min 3 chars)"
+    target:
+      role: textbox
+      testId: pin-input
+      selector: id=pin-input
+      inputPurpose: password
+      within: Username (min 3 chars)
+    value: "1234"
+
+  - name: type
+    summary: type "These notes have more than ten characte…" into textbox "notes-input" in "Username (min 3 chars)"
+    target:
+      role: textbox
+      testId: notes-input
+      selector: id=notes-input
+      within: Username (min 3 chars)
+    value: These notes have more than ten characters.
+
+  - name: tap
+    summary: tap group "Submit" in "Username (min 3 chars)"
+    target:
+      role: group
+      name: Submit
+      testId: submit-button
+      selector: id=submit-button
+      within: Username (min 3 chars)
+
+metadata:
+  key: 1263a084064f7de47585d5072b8c78532e4cedf8699cf19ca151b100b015bf98
+  recordedAt: 2026-12-18T22:39:57.133Z
+  call: 7111b08b119d29e2fc75ca2f3db5aa4f19a39484e03799ecfa03ec8c3e1c73ae
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 1ba80502d1b85633eef1937ff4b66990262045cefee41b3608a8bf4ff18fb9ff

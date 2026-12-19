@@ -10,6 +10,7 @@ import { redactParams, requireInstruction, validateParams } from './act-validati
 import { AgentError, isAgentError, toAgentError } from './error.ts';
 import { isUnservedModelError, unservedModelError } from './model/sdk.ts';
 import { resolveBoundedBudget, resolveTimeout } from './call-options.ts';
+import { judgeAssertion } from './assertion-cache.ts';
 import { runActStep, runAssertStep } from './act.ts';
 import { judgmentShape, type AgentObservation } from './observation.ts';
 import {
@@ -23,11 +24,12 @@ import {
   EXTRACT_SCHEMA_NAME,
   extractSchema,
   JUDGMENT_SCHEMA,
+  LIVE_JUDGMENT_SCHEMA,
   planResponse,
   validateExtractResponse,
   validateJudgmentResponse,
 } from './protocol.ts';
-import { EXTRACT_REPAIR_OUTLET, EXTRACT_REQUEST, JUDGMENT_REQUEST, PLAN_REQUEST } from './prompts.ts';
+import { EXTRACT_REPAIR_OUTLET, EXTRACT_REQUEST, JUDGMENT_REQUEST, PLAN_REQUEST, RECORD_ASSERTION } from './prompts.ts';
 import { deriveJsonSchema } from './model/schema.ts';
 
 const EXTRACTION = {
@@ -108,12 +110,18 @@ export function createAgentFixture(runtime: AgentContext): Agent {
     );
   };
 
-  const askJudgment = (invocation: Invocation, instruction: string, observation: AgentObservation) =>
+  /**
+   * One judgment call against a fresh observation. The judge is shown the
+   * instruction, its params, the agent's context, and the screen with its location, never the
+   * prior steps or the acting agent's summaries: a verdict rests on evidence,
+   * not on what the actor said it did.
+   */
+  const askJudgment = (invocation: Invocation, instruction: string, observation: AgentObservation, record = false) =>
     invocation.ask({
       schemaName: 'agent-judgment-2',
-      schema: JUDGMENT_SCHEMA,
+      schema: record ? JUDGMENT_SCHEMA : LIVE_JUDGMENT_SCHEMA,
       validate: validateJudgmentResponse,
-      prompt: { request: JUDGMENT_REQUEST, instruction, observation },
+      prompt: { request: record ? RECORD_ASSERTION : JUDGMENT_REQUEST, instruction, observation },
     });
 
   const judgmentParams = (
@@ -254,7 +262,10 @@ export function createAgentFixture(runtime: AgentContext): Agent {
         assertion,
         async (invocation) => {
           const observation = await invocation.observe();
-          const judgment = await askJudgment(invocation, assertion, observation);
+          const judgment = await judgeAssertion(
+            runtime, invocation.agent, observation, { instruction: assertion, params, vision },
+            (record) => askJudgment(invocation, assertion, observation, record),
+          );
           invocation.note({ explanation: judgment.explanation });
           const screenshot = options?.screenshot === false ? undefined : await captureEvidence(invocation);
           if (judgment.verdict === 'holds') return;

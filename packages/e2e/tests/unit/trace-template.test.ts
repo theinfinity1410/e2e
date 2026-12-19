@@ -33,7 +33,7 @@ function trace(name: string): ActionTrace {
     summary: `created ${name}`,
     startPath: '/companies',
     endPath: '/companies/123',
-    endAnchors: [{ role: 'heading', name }],
+    verify: [{ testId: 'company', check: 'exact', expected: name }],
   };
 }
 
@@ -205,6 +205,7 @@ describe('templateTrace and expandTrace', () => {
 
   it('never replays a tool input whose keys would collide once a unique() value fills them', () => {
     const recorded: ActionTrace = {
+      verify: [{ text: 'Found', check: 'visible' }],
       actions: [{ name: 'callTool', summary: 'tool lookup', tool: 'lookup', input: { 'acct-111': true, '{{param:/account}}': false }, outputDigest: 'a'.repeat(64) }],
       executor: { name: 'test' },
       summary: 'looked up',
@@ -215,6 +216,7 @@ describe('templateTrace and expandTrace', () => {
 
   it('templates upload paths, so a file named through unique() is re-resolved from each run\'s value', () => {
     const upload = (file: string): ActionTrace => ({
+      verify: [{ text: 'Attached', check: 'visible' }],
       actions: [
         {
           name: 'upload',
@@ -242,7 +244,7 @@ describe('templateTrace and expandTrace', () => {
       {
         ...trace('Beta Original'),
         endPath: '/companies/alpha-original',
-        endAnchors: [{ role: 'heading', name: 'Beta Original' }],
+        verify: [{ role: 'heading', check: 'visible', name: 'Beta Original' }],
       },
       [
         { pointer: paramPointer('', 'x|slug'), value: 'Beta Original' },
@@ -250,20 +252,21 @@ describe('templateTrace and expandTrace', () => {
       ],
     )!;
     expect(recorded.endPath).toBe('/companies/{{param:/x|slug}}');
-    expect(recorded.endAnchors).toEqual([{ role: 'heading', name: '{{param:/x~2slug}}' }]);
+    expect(recorded.verify).toEqual([{ role: 'heading', check: 'visible', name: '{{param:/x~2slug}}' }]);
     const expanded = expandTrace(recorded, [
       { pointer: paramPointer('', 'x|slug'), value: 'Gamma Updated' },
       { pointer: paramPointer('', 'x'), value: 'Delta Updated' },
     ]);
     expect(expanded?.endPath).toBe('/companies/delta-updated');
-    expect(expanded?.endAnchors).toEqual([{ role: 'heading', name: 'Gamma Updated' }]);
+    expect(expanded?.verify).toEqual([{ role: 'heading', check: 'visible', name: 'Gamma Updated' }]);
   });
 
-  it('templates inputs, descriptors, anchors, and action summaries, and expands them with another run\'s value', () => {
+  it('templates inputs, descriptors, checks, and action summaries, and expands them with another run\'s value', () => {
     const recorded = templateTrace(trace('E2E abc Company'), name('E2E abc Company'))!;
     expect(recorded.actions[1]).toMatchObject({ value: '{{param:/name}}', summary: 'type "{{param:/name}}" into textbox "Name"' });
     expect(recorded.actions[3]).toMatchObject({ target: { role: 'option', name: '{{param:/name}}', within: '{{param:/name}}' } });
-    expect(recorded.endAnchors).toEqual([{ role: 'heading', name: '{{param:/name}}' }]);
+    expect(recorded.verify).toEqual([{ testId: 'company', check: 'exact', expected: '{{param:/name}}' }]);
+    // Secrets and keys are never text a parameter produced.
     expect(recorded.actions[2]).toEqual(trace('E2E abc Company').actions[2]);
     expect(recorded.actions[4]).toEqual(trace('E2E abc Company').actions[4]);
 

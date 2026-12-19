@@ -1,0 +1,51 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes kanban-board
+target: web
+
+prompt: "Complete this scenario as the page instructs: move the cards so the board matches the goal layout the page describes, then submit the board"
+summary: Moved Fix payment bug to Done and Refactor onboarding to In Progress, then submitted the board. The page confirmed “Board matches the goal.”
+
+startPath: /e/kanban-board
+endPath: /e/kanban-board
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Board matches the goal
+
+steps:
+  - name: drag
+    summary: drag node "Fix payment bug" to node "column-done"
+    target:
+      text: Fix payment bug
+      testId: card-fix-payment-bug
+    destination:
+      testId: column-done
+
+  - name: drag
+    summary: drag node "Refactor onboarding" to node "column-in-progress"
+    target:
+      text: Refactor onboarding
+      testId: card-refactor-onboarding
+    destination:
+      testId: column-in-progress
+
+  - name: tap
+    summary: tap button "Submit board"
+    target:
+      role: button
+      name: Submit board
+      testId: submit-board
+
+metadata:
+  key: 3498a79fce4b7f3ff488128cdb90e268e7a4a510ffcf55a80f83ee879b0ae24c
+  recordedAt: 2026-12-18T22:33:06.625Z
+  call: d88828b90ff7664cd46041dc2d338b3d6c28fcee01f0529c4a1359b75acff044
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 207e19336472ee05fed58ee44c3bc8e03b36e63464807cd5aa38d8425e0e00aa

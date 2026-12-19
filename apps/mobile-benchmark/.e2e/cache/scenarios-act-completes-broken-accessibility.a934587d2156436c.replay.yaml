@@ -1,0 +1,46 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Broken Accessibility
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: complete the flow the screen describes until it says Access granted. The screen lists nothing useful; take a screenshot and work from it."
+summary: step passed
+
+startPath: dev.e2e.benchmark-android
+
+verify: []
+
+steps:
+  - name: tapAt
+    summary: tap the point (241, 516) on group in "Tap the green circle to continue" (5 of 6)
+    point:
+      x: 241
+      y: 516
+    viewport:
+      width: 411
+      height: 914
+    within:
+      target:
+        role: group
+        within: Tap the green circle to continue
+        position:
+          index: 4
+          of: 6
+      fx: 0.4872
+      fy: 0.5
+
+  - name: tool
+    summary: tool type (run-time value)
+    derived: pixels
+
+metadata:
+  key: a934587d2156436c6f307216c057ef7c5438cdb890619b7c93cd88716ec655be
+  recordedAt: 2026-12-18T22:51:22.274Z
+  call: 7cfea084a93af597cdbcb090919c3fefe70bcdef5b7ecf8d69ff68ada1e54b53
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 7e39eca567a7de10853c60923878d61b186215565ef190a7994b4e51ca453d49

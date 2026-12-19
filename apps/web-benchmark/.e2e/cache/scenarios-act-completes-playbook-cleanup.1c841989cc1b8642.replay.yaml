@@ -1,0 +1,63 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes playbook-cleanup
+target: web
+
+prompt: 'Complete this scenario as the page instructs: delete the playbook named "Launch Approval Draft", confirm the removal, then search for its exact name to verify it is gone'
+summary: 'Removed "Launch Approval Draft" after confirming the removal, then searched its exact name. The results show: No playbooks match "Launch Approval Draft".'
+
+startPath: /e/playbook-cleanup
+endPath: /e/playbook-cleanup
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: No playbooks match "Launch Approval Draft".
+
+  - role: searchbox
+    name: Search playbooks
+    check: value
+    expected: Launch Approval Draft
+
+steps:
+  - name: tap
+    summary: tap button "More actions for Launch Approval Draft" in "Launch Approval Draft"
+    target:
+      role: button
+      name: More actions for Launch Approval Draft
+      text: ⋯
+      within: Launch Approval Draft
+
+  - name: tap
+    summary: tap menuitem "Delete" in "Launch Approval Draft"
+    target:
+      role: menuitem
+      name: Delete
+      within: Launch Approval Draft
+
+  - name: tap
+    summary: tap button "Remove" in "Remove Playbook"
+    target:
+      role: button
+      name: Remove
+      within: Remove Playbook
+
+  - name: type
+    summary: type "Launch Approval Draft" into searchbox "Search playbooks"
+    target:
+      role: searchbox
+      name: Search playbooks
+      placeholder: Search
+    value: Launch Approval Draft
+
+metadata:
+  key: 1c841989cc1b8642ee4f70dc81c3c56c2d5656a06a437c7206317825a64211df
+  recordedAt: 2026-12-18T22:34:10.815Z
+  call: 46a83c6ca2bc91ee8432187bf137d9f75746daa2d9adcdc64ddcf2934ba9f58d
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: d3b44df8b5636dee1d2604c6b07f1ca19e18855eae04bc528300a28203aa3c45

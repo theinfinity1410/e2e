@@ -1,0 +1,59 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/control-inventory.e2e.ts::control inventory::a right-click opens the file menu and Rename renames the file
+target: web
+
+prompt: rename report.pdf to summary.pdf; its menu opens on right-click
+summary: Right-clicked the report.pdf text to open its actions menu, chose Rename, and the file list now shows summary.pdf.
+
+startPath: /e/control-inventory
+endPath: /e/control-inventory
+
+verify:
+  - role: listitem
+    name: summary.pdf
+    check: visible
+
+  - role: status
+    name: File state
+    check: exact
+    expected: report.pdf renamed to summary.pdf
+
+steps:
+  - name: secondaryTap
+    summary: secondary-tap listitem "report.pdf" in "Files"
+    target:
+      role: listitem
+      name: report.pdf
+      within: Files
+
+  - name: secondaryTap
+    summary: secondary-tap listitem "report.pdf" in "Files"
+    target:
+      role: listitem
+      name: report.pdf
+      within: Files
+
+  - name: secondaryTap
+    summary: secondary-tap node "report.pdf"
+    target:
+      text: report.pdf
+
+  - name: tap
+    summary: tap menuitem "Rename" in "report.pdf"
+    target:
+      role: menuitem
+      name: Rename
+      within: report.pdf
+
+metadata:
+  key: 87aa25dcf3284b181a1521f00defc03b06a28c19acfac6985507798d40e97399
+  recordedAt: 2026-12-18T22:32:25.439Z
+  call: 29a80e255ac4cfdb476c10044136953998906c42520b66df533eac8a1010ea39
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 62303fc7e8f8d5f38e46589ab65b3d7f0480a10c763ddc1dc7589648bcf33005

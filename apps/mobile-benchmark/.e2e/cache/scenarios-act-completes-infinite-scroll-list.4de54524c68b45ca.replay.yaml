@@ -1,0 +1,41 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Infinite Scroll List
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: scroll the paginated list until Item 137 appears, then tap it"
+summary: Scrolled the paginated list until Item 137 appeared and tapped it. The screen shows “Found item 137.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Found item 137
+
+steps:
+  - name: scrollUntil
+    summary: scroll down until "Item 137" shows (10 screens)
+    text: Item 137
+    direction: down
+
+  - name: tap
+    summary: tap group "Item 137"
+    target:
+      role: group
+      name: Item 137
+      testId: item-137
+      selector: id=item-137
+
+metadata:
+  key: 4de54524c68b45ca3fbfc22d2038741ebf7aaa6bf6929dcad94a5dbf3ec377f3
+  recordedAt: 2026-12-18T22:39:18.552Z
+  call: f4bc958232b1b88a0753c3ce4560e86083a9b0407249c08ca9d1030c2aeef2a6
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 5269b19edf85162ddd22502b84b506ef73e31577f6ce191e248d6a831cd42f68

@@ -48,7 +48,7 @@ describe('the look after scrolling to text', () => {
         const screen = await context.observe();
         afterScroll = observations - started;
         await context.actions.tap({ id: nodeIdFor(screen.text, /button "Final row"/u) });
-        return { status: 'passed', summary: 'tapped the final row' };
+        return { status: 'passed', summary: 'tapped the final row', verify: [{ role: 'status', name: 'Result', check: 'exact', expected: 'tapped' }] };
       },
     };
     const project = createProject({ 'tests/scroll.e2e.ts': SUITE });

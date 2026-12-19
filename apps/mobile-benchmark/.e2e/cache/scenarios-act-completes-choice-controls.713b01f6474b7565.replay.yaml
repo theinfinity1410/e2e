@@ -1,0 +1,78 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Choice Controls
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: order a Medium pizza with exactly Cheese and Olives, enable rush delivery, dismiss the keyboard, and place the order"
+summary: "Selected Medium with exactly Cheese and Olives, enabled rush delivery, focused then dismissed the keyboard, and placed the order. The screen confirms: “Order placed: Medium with Cheese, Olives (rush).”"
+
+startPath: dev.e2e.benchmark-ios / Choice Controls
+endPath: dev.e2e.benchmark-ios / Choice Controls
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: "Order placed: Medium with Cheese, Olives (rush)"
+
+steps:
+  - name: tap
+    summary: tap radio "Medium"
+    target:
+      role: radio
+      name: Medium
+      testId: size-medium
+      selector: id=size-medium
+
+  - name: tap
+    summary: tap checkbox "Cheese"
+    target:
+      role: checkbox
+      name: Cheese
+      testId: topping-cheese
+      selector: id=topping-cheese
+
+  - name: tap
+    summary: tap checkbox "Olives"
+    target:
+      role: checkbox
+      name: Olives
+      testId: topping-olives
+      selector: id=topping-olives
+
+  - name: tap
+    summary: tap switch "rush-delivery"
+    target:
+      role: switch
+      testId: rush-delivery
+      selector: id=rush-delivery
+
+  - name: tap
+    summary: tap textbox "Ring the doorbell twice"
+    target:
+      role: textbox
+      testId: delivery-notes
+      placeholder: Ring the doorbell twice
+      selector: id=delivery-notes
+
+  - name: dismissKeyboard
+    summary: dismiss the keyboard
+
+  - name: tap
+    summary: tap other "Place order"
+    target:
+      role: other
+      name: Place order
+      testId: place-order
+      selector: id=place-order
+
+metadata:
+  key: 713b01f6474b7565a5836794bcc210f227fae0fb45d9347181e4e1544e8e995e
+  recordedAt: 2026-12-18T22:43:18.895Z
+  call: f5e393114b2c1cd8136971a01ff1386159b49d31fbe21ca2660936cc284875cf
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: e34ab4e3f8953e630e18e8f87101c25941b434b956499a85af13f586d3859b77

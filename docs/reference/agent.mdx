@@ -76,7 +76,7 @@ const { summary, cache } = await agent.act('Sign in', {
 | `notRecorded` | Why a passing step that ran live was not recorded. `param-collision`: a `unique()` value equals, is spelled inside, or is the encoded form of another param's value. |
 | `replayedActions` | How many recorded actions the replay ran before finishing or handing off. |
 | `totalActions` | How many recorded actions the consulted cache entry holds. |
-| `entry` | The step's cache key, which names its entry file (`<cache.dir>/<entry>.json` in the file store). |
+| `entry` | The step's cache key, which names its entry file (a `.replay.yaml` file under `cache.dir` in the file store). |
 | `detail` | The recorded action the replay stopped at and what went wrong there, or the screen the recording started on against the one the step did. |
 | `recordedBy` | The configured model when the consulted entry was recorded. Absent on older entries. |
 
@@ -186,6 +186,9 @@ The runner's own stops, and the checks on the call itself:
 ### `agent.assert`
 
 Checks one fresh observation without polling by default.
+The built-in judge can [reuse recorded checks](/cache#assertion-checks)
+when the observation matches. A cache miss calls the judge even under
+`--strict-cache`.
 
 ```ts
 await agent.assert('the dashboard shows a trial badge');

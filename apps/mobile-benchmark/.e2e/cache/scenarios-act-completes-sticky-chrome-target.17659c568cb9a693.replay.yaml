@@ -1,0 +1,50 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Sticky Chrome Target
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: scroll down to the Accept terms button under the sticky footer, accept the terms, then tap Continue in the footer"
+summary: Scrolled to Accept terms, accepted the agreement, and tapped Continue. The screen now shows “Terms accepted.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Terms accepted
+
+steps:
+  - name: scroll
+    summary: scroll down
+    direction: down
+    times: 5
+
+  - name: tap
+    summary: tap group "Accept terms" in "Deterministic agreement paragraph 8 of …"
+    target:
+      role: group
+      name: Accept terms
+      testId: accept-terms
+      selector: id=accept-terms
+      within: Deterministic agreement paragraph 8 of 14. Nothing in this section is actionabl…
+
+  - name: tap
+    summary: tap group "Continue"
+    target:
+      role: group
+      name: Continue
+      testId: continue-button
+      selector: id=continue-button
+
+metadata:
+  key: 17659c568cb9a693a7cba142d20fb1b1552cc141f166c7bdb35cbaf9239a17b6
+  recordedAt: 2026-12-18T22:43:31.890Z
+  call: 2b7280ce7cc3169532ca4f4d6142e0aa4a0a44356a3b5d6c24589bb94ca4b82c
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 6f3723e830cd69badd5c8e6c014a41cec62df4fdf618859311c91020b7eaeae6

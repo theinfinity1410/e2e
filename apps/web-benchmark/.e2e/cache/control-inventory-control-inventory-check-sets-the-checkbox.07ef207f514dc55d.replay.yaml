@@ -1,0 +1,53 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/control-inventory.e2e.ts::control inventory::check sets the checkbox and the radio
+target: web
+
+prompt: agree to the terms and pick the Medium size
+summary: Agreed to the terms and selected Medium. The toggles state now shows “terms agreed, size Medium,” with the terms checkbox and Medium radio checked.
+
+startPath: /e/control-inventory
+endPath: /e/control-inventory
+
+verify:
+  - role: status
+    name: Toggles state
+    check: exact
+    expected: terms agreed, size Medium
+
+  - role: checkbox
+    name: Agree to terms
+    check: checked
+
+  - role: radio
+    name: Medium
+    check: checked
+
+steps:
+  - name: check
+    summary: check checkbox "Agree to terms" in "Toggles"
+    target:
+      role: checkbox
+      name: Agree to terms
+      within: Toggles
+    checked: true
+
+  - name: check
+    summary: check radio "Medium" in "Size"
+    target:
+      role: radio
+      name: Medium
+      within: Size
+    checked: true
+
+metadata:
+  key: 07ef207f514dc55de6313f865ce52681a53e0304a99bfd6ac37dbb68a2f4bd44
+  recordedAt: 2026-12-18T22:32:06.302Z
+  call: 3298afea74eaf38cc1f48840394a10fb488b228931a0ce6dd1190e5891f53071
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 4af5b200595f993bef8f37891a04b23bb962ae226973303d3a59c37cd5a93fc7

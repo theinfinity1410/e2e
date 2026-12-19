@@ -1,0 +1,44 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes hover-menu
+target: web
+
+prompt: "Complete this scenario as the page instructs: find Redeem voucher under the Account menu and redeem the voucher"
+summary: Hovered Account, then Billing, and selected Redeem voucher. The page confirms “Voucher redeemed.”
+
+startPath: /e/hover-menu
+endPath: /e/hover-menu
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Voucher redeemed
+
+steps:
+  - name: hover
+    summary: hover over node "Account"
+    target:
+      text: Account
+      testId: menu-account
+
+  - name: hover
+    summary: hover over node "Billing ›"
+    target:
+      text: Billing ›
+
+  - name: tap
+    summary: tap node "Redeem voucher"
+    target:
+      text: Redeem voucher
+
+metadata:
+  key: df0a684875be62dc0777a5c27cadf164a56203aaf2c1910cfc4f2e0062a6b95a
+  recordedAt: 2026-12-18T22:32:56.881Z
+  call: e50aac4c27edfc76684238b1ef78026b66b13978a83b4f46b75dd40ebf6301b6
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: a478244b6a27e5a13d9ebb6f640de0071597ec50c83e5b2d3e7357172037e149

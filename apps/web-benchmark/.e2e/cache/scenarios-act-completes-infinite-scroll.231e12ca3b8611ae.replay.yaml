@@ -1,0 +1,43 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes infinite-scroll
+target: web
+
+prompt: "Complete this scenario as the page instructs: scroll the feed until the Golden Ticket loads, then claim it"
+summary: Scrolled the feed until Golden Ticket loaded and clicked Claim. The page confirms “Golden Ticket claimed.”
+
+startPath: /e/infinite-scroll
+endPath: /e/infinite-scroll
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Golden Ticket claimed
+
+steps:
+  - name: scrollUntil
+    summary: scroll down on node "feed" until "Golden Ticket" shows (28 screens)
+    text: Golden Ticket
+    direction: down
+    target:
+      testId: feed
+    spans: 0.3083
+
+  - name: tap
+    summary: tap button "Claim"
+    target:
+      role: button
+      name: Claim
+      testId: claim-button
+
+metadata:
+  key: 231e12ca3b8611aed0a5f467be9db720abd58a4d5214d3c53975a400f2697682
+  recordedAt: 2026-12-18T22:32:14.853Z
+  call: 433e828976b00d456f92aca12ee83e69647924cc0f9013d505c8817c538ea0ef
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: e9dea5d9fea7795572d6c8a7017b5ea6ae78b6a38f91dc82bdd98d322f761f11

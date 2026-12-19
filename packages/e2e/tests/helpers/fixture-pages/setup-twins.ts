@@ -1,7 +1,8 @@
 import type { PageRenderer } from './page.ts';
 
 function renderSetupTwins(withIds: boolean, variant: string | null, done: boolean): string {
-  const button = (key: string) => `<button${withIds ? ` data-testid="setup-${key}"` : ''} onclick="press()">Set up</button>`;
+  const label = withIds && variant === 'renamed' ? 'Connect' : 'Set up';
+  const button = (key: string) => `<button${withIds ? ` data-testid="setup-${key}"` : ''} onclick="press()">${label}</button>`;
   const buttons = variant === 'b' ? [button('secondary')] : [button('primary'), button('secondary')];
   return `<!doctype html>
 <html>
@@ -10,8 +11,10 @@ function renderSetupTwins(withIds: boolean, variant: string | null, done: boolea
   <div>${buttons.join(' ')}${done ? ' <button onclick="press()">Done</button>' : ''}</div>
   <output role="status" aria-label="Setup">Not started</output>
   <script>
+    let presses = 0;
     function press() {
-      document.querySelector('output').textContent = 'Setup opened';
+      presses += 1;
+      document.querySelector('output').textContent = ${variant === 'count' ? "presses + ' opened'" : "'Setup opened'"};
     }
   </script>
 </body>

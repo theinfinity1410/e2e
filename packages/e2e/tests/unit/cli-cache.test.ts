@@ -1,4 +1,6 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+/** `e2e cache ls`, `clear`, and `stats` over a real store directory. */
+
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -39,7 +41,13 @@ function trace(recordedFor: TraceProvenance | undefined, actions: number): Actio
     executor: { name: 'example-agent' },
     ...(recordedFor === undefined ? {} : { recordedFor }),
     summary: 'step passed',
+    verify: [{ testId: 'done', check: 'visible' }],
   };
+}
+
+/** The file name the store gives a recording of `testId` under `keyHash`. */
+function recordingName(slug: string, keyHash: string): string {
+  return `${slug}.${keyHash.slice(0, 16)}.replay.yaml`;
 }
 
 async function seed(entries: readonly { keyHash: string; trace: ActionTrace }[]): Promise<void> {
@@ -72,11 +80,11 @@ afterEach(() => {
 });
 
 describe('e2e cache ls', () => {
-  it('prints the provenance, age, and action count of every entry', async () => {
+  it('prints the provenance, age, step count, and file of every entry', async () => {
     await seed([
       {
         keyHash: 'a'.repeat(64),
-        trace: trace({ testId: 'tests/signup.e2e.ts::signs up', targetId: 'web', instructionDigest: 'd'.repeat(64) }, 3),
+        trace: trace({ testId: 'tests/signup.e2e.ts::signs%20up', targetId: 'web', instructionDigest: 'd'.repeat(64) }, 3),
       },
       {
         keyHash: 'b'.repeat(64),
@@ -86,22 +94,30 @@ describe('e2e cache ls', () => {
     await invoke('cache', 'ls');
     const lines = written(stdoutSpy).trimEnd().split('\n');
     expect(process.exitCode).toBe(0);
-    expect(lines[0]).toMatch(/^TEST +TARGET +INSTRUCTION +AGE +ACTIONS$/);
-    expect(lines[1]).toMatch(/^tests\/billing\.e2e\.ts::upgrades +safari +eeeeeeeeeeee +<1m +1$/);
-    expect(lines[2]).toMatch(/^tests\/signup\.e2e\.ts::signs up +web +dddddddddddd +<1m +3$/);
+    expect(lines[0]).toMatch(/^TEST +TARGET +AGE +STEPS +FILE$/);
+    // Sorted by test, so billing precedes signup whatever the file order was.
+    expect(lines[1]).toMatch(/^tests\/billing\.e2e\.ts::upgrades +safari +<1m +1 +billing-upgrades\.b{16}\.replay\.yaml$/);
+    expect(lines[2]).toMatch(/^tests\/signup\.e2e\.ts::signs up +web +<1m +3 +signup-signs-up\.a{16}\.replay\.yaml$/);
   });
 
   it('marks a recording the action cap cut short', async () => {
     await seed([{ keyHash: 'b'.repeat(64), trace: { ...trace(undefined, 2), truncated: true } }]);
     await invoke('cache', 'ls');
-    expect(written(stdoutSpy).trimEnd().split('\n')[1]).toMatch(/ 2 \(truncated\)$/);
+    expect(written(stdoutSpy).trimEnd().split('\n')[1]).toMatch(/ 2 \(truncated\) +step\.b{16}\.replay\.yaml$/);
+  });
+
+  it('marks a recording changed by hand', async () => {
+    await seed([{ keyHash: 'b'.repeat(64), trace: trace(undefined, 1) }]);
+    appendFileSync(path.join(root, CACHE_DIR, recordingName('step', 'b'.repeat(64))), '# reviewed\n', 'utf8');
+    await invoke('cache', 'ls');
+    expect(written(stdoutSpy).trimEnd().split('\n')[1]).toMatch(/ step\.b{16}\.replay\.yaml \(edited\)$/);
   });
 
   it.each([
-    { testId: 'tests/中文.e2e.ts::passes', padding: 2, asciiPadding: 5 },
-    { testId: 'tests/e\u0301.e2e.ts::passes', padding: 2, asciiPadding: 2 },
-    { testId: 'tests/👩‍💻.e2e.ts::passes', padding: 2, asciiPadding: 3 },
-  ])('aligns columns for $testId by displayed width', async ({ testId, padding, asciiPadding }) => {
+    { testId: 'tests/中文.e2e.ts::passes', slug: 'passes', padding: 2, asciiPadding: 5 },
+    { testId: 'tests/e\u0301.e2e.ts::passes', slug: 'e-passes', padding: 2, asciiPadding: 2 },
+    { testId: 'tests/👩‍💻.e2e.ts::passes', slug: 'passes', padding: 2, asciiPadding: 3 },
+  ])('aligns columns for $testId by displayed width', async ({ testId, slug, padding, asciiPadding }) => {
     const asciiId = 'tests/a.e2e.ts::passes';
     await seed([
       { keyHash: 'a'.repeat(64), trace: trace({ testId: asciiId, targetId: 'web', instructionDigest: 'd'.repeat(64) }, 1) },
@@ -112,10 +128,10 @@ describe('e2e cache ls', () => {
     expect(process.exitCode).toBe(0);
     expect(lines).toHaveLength(3);
     expect(lines.find((line) => line.startsWith(asciiId))).toBe(
-      `${asciiId}${' '.repeat(asciiPadding)}web     dddddddddddd  <1m  1`,
+      `${asciiId}${' '.repeat(asciiPadding)}web     <1m  1      a-passes.${'a'.repeat(16)}.replay.yaml`,
     );
     expect(lines.find((line) => line.startsWith(testId))).toBe(
-      `${testId}${' '.repeat(padding)}web     eeeeeeeeeeee  <1m  1`,
+      `${testId}${' '.repeat(padding)}web     <1m  1      ${slug}.${'b'.repeat(16)}.replay.yaml`,
     );
   });
 
@@ -125,12 +141,22 @@ describe('e2e cache ls', () => {
     expect(process.exitCode).toBe(0);
   });
 
-  it('counts a file the store cannot read as unreadable, not as an entry', async () => {
+  it('counts a recording the store cannot read as unreadable, not as an entry', async () => {
     mkdirSync(path.join(root, CACHE_DIR), { recursive: true });
-    writeFileSync(path.join(root, CACHE_DIR, `${'c'.repeat(64)}.json`), '{ not json', 'utf8');
+    writeFileSync(path.join(root, CACHE_DIR, recordingName('step', 'c'.repeat(64))), 'steps: [torn', 'utf8');
     await invoke('cache', 'ls');
     expect(written(stdoutSpy)).toContain('no replay cache entries in');
-    expect(written(stderrSpy)).toContain('are not readable trace-1 entries');
+    expect(written(stderrSpy)).toContain('1 recording(s)');
+    expect(written(stderrSpy)).toContain('cannot be replayed');
+  });
+
+  it('tells a JSON entry from an earlier release to be recorded again', async () => {
+    mkdirSync(path.join(root, CACHE_DIR), { recursive: true });
+    writeFileSync(path.join(root, CACHE_DIR, `${'c'.repeat(64)}.json`), '{}', 'utf8');
+    await invoke('cache', 'ls');
+    expect(written(stderrSpy)).toContain('1 JSON entry');
+    expect(written(stderrSpy)).toContain('Record those steps again');
+    expect(written(stderrSpy)).not.toContain('cache clear');
   });
 });
 
@@ -173,13 +199,16 @@ describe('e2e cache clear', () => {
     expect(process.exitCode).toBe(0);
   });
 
-  it('removes an unreadable entry and a crashed writer\u2019s temporary file', async () => {
+  it('removes edited, unreadable, and legacy entries and a crashed writer\u2019s temporary file', async () => {
+    await seed([{ keyHash: 'a'.repeat(64), trace: trace(undefined, 1) }]);
     const directory = path.join(root, CACHE_DIR);
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(path.join(directory, `${'c'.repeat(64)}.json`), 'torn', 'utf8');
-    writeFileSync(path.join(directory, `${'d'.repeat(64)}.json.0123456789abcdef.tmp`), '{}', 'utf8');
+    appendFileSync(path.join(directory, recordingName('step', 'a'.repeat(64))), '# mine\n', 'utf8');
+    writeFileSync(path.join(directory, recordingName('step', 'c'.repeat(64))), 'torn', 'utf8');
+    writeFileSync(path.join(directory, `${'c'.repeat(64)}.json`), '{}', 'utf8');
+    writeFileSync(path.join(directory, `${recordingName('step', 'd'.repeat(64))}.0123456789abcdef.tmp`), '', 'utf8');
     await invoke('cache', 'clear');
-    expect(written(stdoutSpy)).toContain('cleared 2 file(s)');
+    expect(written(stdoutSpy)).toContain('cleared 4 file(s), 1 of them edited by hand,');
+    expect(readdirSync(root).toSorted()).toEqual(['e2e.config.ts', 'package.json']);
   });
 
   it('leaves files the runner never wrote, and says so', async () => {

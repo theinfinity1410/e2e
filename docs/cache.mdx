@@ -8,11 +8,11 @@ keywords: [replay cache, cost, speed]
 
 import { VideoCard } from './snippets/video-card.jsx';
 
-The replay cache saves the actions from a passing `agent.act()` step once a
-later check confirms the outcome. On future runs, e2e replays those actions
-with zero model calls. If the UI changed and an element or expected end
-state no longer matches, the agent takes over from the current screen. See
-[Self-healing tests](/self-healing).
+The replay cache saves the actions from a passing `agent.act()` step, along
+with a few checks that prove the step worked. On future runs, e2e replays
+those actions and runs the checks with zero model calls. If the UI changed
+and an element or a check no longer matches, the agent takes over from the
+current screen. See [Self-healing tests](/self-healing).
 
 <VideoCard
   id="FHTMtH0v4SI"
@@ -20,8 +20,9 @@ state no longer matches, the agent takes over from the current screen. See
   subtitle="In this video, Kacper shows how e2e replays an agent's actions without a model call, and what happens when the app changes."
 />
 
-`agent.assert`, `agent.waitFor`, and `agent.extract` always run live.
-The run summary breaks down what happened to your `agent.act` steps:
+The built-in agent can also [reuse assertion checks](#assertion-checks).
+`agent.waitFor` and `agent.extract` always run live.
+The run summary shows how often e2e reused a recording:
 
 ```text
            AI  4.1k tokens · 2 model calls · openai/gpt-6-luna-fast
@@ -29,14 +30,37 @@ The run summary breaks down what happened to your `agent.act` steps:
 ```
 
 `not saved` counts steps that passed without writing a recording, usually
-because no assertion followed the step or the step caused no visible UI
-change.
+because the agent couldn't name a check that proves the step worked.
+If the engine can't confirm whether an action took effect, e2e also leaves
+the step uncached, even when the agent finishes it successfully.
+
+## Assertion checks
+
+`agent.assert()` always reads the current screen. On a passing assertion,
+the built-in judge can point to up to six elements whose text or checked
+state proves the claim. e2e saves the checks in a recording with no actions.
+
+For example, `await agent.assert('the order total is $25')` can reuse a
+check on the order summary. If the Pay button changes to $30 while the
+summary still says $25, the judge needs to see that disagreement. e2e
+therefore compares the whole observation as well as running the checks.
+Even an unrelated text change can trigger another model call.
+
+The judge runs live for visual and exploratory assertions, incomplete
+observations, and claims it can't express with these checks. Custom
+executors also judge assertions live. Even under `--strict-cache`, an
+assertion that can't reuse its recording calls the judge. Strict mode
+only requires `agent.act()` to replay without a model.
 
 ## When a recording is written
 
-Always end a test with an assertion. In `read-write` mode, e2e only saves
-`agent.act` recordings at the end of a test if a later verification check
-passed. One check at the end confirms every completed `agent.act` before it.
+When the agent finishes an `agent.act` step, it names up to six
+[replay checks](#replay-checks) that prove the step worked, such as a
+confirmation that appeared or a checkbox that's now checked. e2e tests them
+against the screen right away. Every check must pass, at least one must be
+new since the step reached the final screen, and no unexpected alert may have appeared. In
+`read-write` mode, the recording is saved when the test passes. A step
+without valid checks isn't saved and runs live every time.
 
 ```ts title="tests/cart.e2e.ts"
 import { expect, test } from 'e2e';
@@ -50,28 +74,54 @@ test('adds an item', async ({ agent, screen }) => {
 });
 ```
 
-| Counts as verification | Does not count |
-| --- | --- |
-| `expect(locator).toHaveText(...)` and other locator matchers | `expect(value).toBe(...)` on a plain value |
-| `expect(screen).toHaveURL(...)` and other engine assertions | `expect.poll(...)` |
-| `locator.waitFor()`, `screen.waitForURL()` | `locator.textContent()` and other reads |
-| `agent.assert(...)`, `agent.waitFor(...)` | `agent.extract(...)`, another `act`, or just passing |
+Replay checks verify what the app showed. One receipt can hide two charges
+or a payment that the bank later reversed.
+
+<Accordion title="Verify a payment against the processor">
+Use [`onAction`](/reference/agent#agent-act) to check a test API during
+both live and cached runs. Give each test attempt an isolated checkout.
+In this example, `checkout.settledCharges()` returns `null` before payment
+starts. Once it starts, the API waits for settlement and any queued retries,
+then returns every charge for the attempt. It throws if it cannot confirm
+the final state.
+
+```ts
+let paid = false;
+await agent.act('Pay invoice INV-731 in full', {
+  onBeforeAction() {
+    if (paid) throw new Error('Payment already settled');
+  },
+  async onAction() {
+    const charges = await checkout.settledCharges();
+    if (charges === null) return;
+    expect(charges).toEqual([{ invoice: 'INV-731', cents: 2500, status: 'paid' }]);
+    paid = true;
+  },
+});
+expect(paid).toBe(true);
+```
+
+A hook failure stops the step. The final check catches a step that never
+submitted a payment. Keep this code in a shared checkout helper. The test
+API must include failed and reversed charges and wait for all writes.
+</Accordion>
 
 In the JSON report, `step.cache.write` records what happened to the entry:
 
 | `step.cache.write` | Meaning |
 | --- | --- |
 | `saved` | Recorded for future runs. |
-| `kept` | Existing entry left as is. |
-| `unconfirmed` | Not saved because no verification check passed after the step. |
-| `evicted` | Deleted because the replay failed, needed repair, or wasn't confirmed before a failure. |
-| `no-change` | Not saved because no visible control or route changed (including steps that only touch a [cross-origin iframe](/reference/web#framelocator)). Such a step runs live on every run. |
+| `kept` | Existing entry left as is, including any file [you edited](#review-and-edit-recordings). |
+| `unconfirmed` | Not saved because the test failed before a later check confirmed the step. |
+| `evicted` | Deleted because the replay failed, needed repair, or wasn't confirmed before a failure. Files you edited are never evicted. |
+| `no-change` | Not saved because the step had no valid replay checks, or they were all true before the step (including steps that only touch a [cross-origin iframe](/reference/web#framelocator)). Such a step runs live on every run. |
 | `not-written` | Not saved because the cache store rejected it or failed to write it (for example, exceeding the size limit). |
 
-If a test fails partway through, e2e still saves any earlier steps that were
-already confirmed, and evicts the broken replay. To preserve setup steps
-while you debug a failing assertion, put a quick `locator.waitFor()` after
-setup. Cancelling a run leaves the cache untouched.
+If a test fails partway through, e2e still saves earlier steps that a later
+passing check confirmed, such as a locator assertion, `locator.waitFor()`,
+`agent.assert`, or `agent.waitFor`, and evicts the broken replay. To keep
+setup steps while you debug a failing assertion, put a quick
+`locator.waitFor()` after setup. Cancelling a run leaves the cache untouched.
 
 <Accordion title="Failures where the model couldn't answer">
 If a test fails only because the model couldn't be reached (no model
@@ -94,6 +144,13 @@ and agent. A cache miss happens if you:
 - change the instruction text or a normal param,
 - switch to a different agent or change its `context` / `agentContext`,
 - switch engines, or change `projectId` or the target's `appIdentity` or `environment`.
+
+Changing an earlier `agent.act()` also invalidates later acts in the same
+attempt. If you change “Add 3 products” to “Add 4 products”, e2e records
+“Pay for the cart” again, even though its wording stayed the same. Steps
+before the edit keep their recordings. If a test sometimes skips an act,
+record both paths before running in strict mode. Each path gets its own
+recordings for the steps that follow.
 
 Switching models or upgrading the engine does **not** invalidate your cache.
 Use `--no-cache` when you want to test how a new model performs.
@@ -143,8 +200,8 @@ model calls:
 ## How a replay works
 
 1. **Check the starting screen** to make sure the app is on the same route.
-2. **Replay each recorded action**, matching controls by role, name, test
-   ID, and surrounding context. e2e waits for controls to appear and stops
+2. **Replay each recorded action** using the target saved in the recording.
+   e2e waits for controls to appear and stops
    if a match is ambiguous. A tap, hover, or drag at a point recorded inside
    a control waits until the point lands inside that control on screen, and
    a drag that waits for one end stops if a control named like the other
@@ -158,16 +215,17 @@ model calls:
    ambiguous drop point stops even while a source already on screen is still
    loading (hidden, without a box, or out of view). A source not on screen
    yet still waits.
-3. **Check the end state** (final route plus the controls that appeared,
-   disappeared, or changed state).
+3. **Run the replay checks.** If the result already shows before the next
+   action, e2e stops before dispatching it. An unexpected alert also stops
+   replay. After the final action, every check must pass.
 4. **Finish with zero model calls**, or hand off to the live agent with a
    summary of what already ran.
 
 Typed text replays verbatim; secret fills resolve the current secret by name
 and re-run authorization.
 
-Replay finishes as soon as the recorded UI changes appear, which can happen
-before content further down the page finishes loading. If the next step
+Replay finishes as soon as its checks pass, which can happen before
+content further down the page finishes loading. If the next step
 checks async content, use `agent.waitFor` instead of `agent.assert`.
 
 <Accordion title="What counts as the same route">
@@ -181,18 +239,6 @@ Pages on your app's own origin are compared by path only, so recordings work
 across preview URLs that share an `appIdentity` and `environment`.
 </Accordion>
 
-<Accordion title="How the end check verifies the screen">
-- At least one recorded change must happen during replay (or the last action
-  must navigate to another route). State that was already on screen before
-  the step doesn't count.
-- An unexpected alert that didn't happen during recording stops the replay.
-- Volatile values like dates, durations, or generated UUIDs are tolerated as
-  long as a stable UI change also happened. A labeled count that appeared on
-  the same screen (like `3 records imported`) must still match on replay.
-- Unnamed controls are matched by their position inside their named row,
-  list item, or group. If a test ID changed before replay found the control,
-  e2e can still match it by role and name when that match is unambiguous.
-</Accordion>
 
 ## Why a step was not replayed
 
@@ -226,7 +272,7 @@ also says so on the step's line, on every run until the step changes:
 | `action-failed` | The app rejected a replayed action. | Check the app. |
 | `action-uncertain` | A replayed action failed and may have taken effect; the agent checks the screen before acting. | Check the app. |
 | `viewport-changed` | A coordinate tap/hover/drag was recorded at a different viewport size. | Keep the viewport size consistent. |
-| `end-mismatch` | Every action ran, but the expected UI changes didn't match. | Check for leftover data, flaky banners, or a real regression. |
+| `end-mismatch` | The result was already present, an unexpected alert appeared, or the final checks failed. The agent can only inspect the outcome during this handoff. | Check for leftover data, flaky banners, or a real regression. |
 
 To rule out the cache when debugging a failure, run once with `--no-cache`:
 
@@ -266,34 +312,143 @@ live agent there. A gap is:
 
 Under `--strict-cache`, any of these gaps fails with `REPLAY_MISSING`.
 
-`e2e` 0.27.0 uses a new cache key, so recordings made before 0.27.0 miss once
-and are re-recorded on a `read-write` run. Under `--strict-cache`, they fail
-with `REPLAY_STALE` (or `REPLAY_MISSING` when the app identity changed or with
-a custom `cache.store`) until re-recorded. To record a step again, delete its
-file under the [cache directory](/reference/config#cache), remove its entry in
-a custom `cache.store`, or run `e2e cache clear`. An older version of `e2e`
-treats a recording that includes a tool call as an invalid entry
-(`REPLAY_STALE` under `--strict-cache`).
-
 Values passed in the instruction or `params` replay normally, and so do values
 composed by the agent. In a one-time-code field, or the focused field
 in a step that showed one, only a whole value of two or more characters
 spelled out in the instruction or `params` replays. Codes typed across
-separate digit boxes are a gap from the first character.
+separate digit boxes are a gap from the first character. The same rule applies
+to individual characters entered with `press` or `pressKey`. A recording that
+stops at a gap omits the final checks and summary from the agent.
 
 ## What a recording holds
 
-Each entry is a JSON file under `.e2e/cache/` containing the recorded
-actions, target descriptions, typed text, a short summary, and the expected
-end-state checks. For a read-only [project tool](/tools#cached-runs) call, it
+Each entry is a YAML file under `.e2e/cache/`, named after its test file and
+title with a short hash, like `cart-adds-an-item.3f9c2a1b7d40e5a6.replay.yaml`.
+The `prompt` field shows the instruction you passed to `agent.act()` or `agent.assert()` with
+placeholders like `{label}` intact. It's there for review. To change the
+instruction, edit your test. Changing `prompt` in YAML marks the file as
+edited but has no effect on replay.
+
+Review the prompt and `verify` first. An assertion recording has no steps.
+An action recording also holds the steps, target descriptions, typed text,
+a short summary and any route checks. For a read-only [project tool](/tools#cached-runs) call, it
 stores the tool's name, its input, and a hash of its output (not the output
-itself). Recordings never store prompts, transcripts, screenshots, DOM trees,
-or secret values (secret fills store only the secret's name).
+itself). Recordings never store system prompts, transcripts, screenshots, DOM trees,
+or the values of registered secrets. Secret fills store only the name.
+
+Leave `metadata` and the checksum at the bottom unchanged. e2e uses them
+to find the recording, detect edits and explain cache misses. For assertions,
+`metadata.evidence` identifies the screen the judge saw.
 
 <Warning>
-Non-secret typed values are stored verbatim. Review cache diffs before
-committing or sharing them. See [cache trust](/reference/security#cache-trust).
+Recordings include any text you type or put in the instruction unless e2e
+recognizes it as a secret. A generated credential can also appear in a
+check or summary. Review cache diffs before committing or sharing
+them. See [cache trust](/reference/security#cache-trust).
 </Warning>
+
+### Replay checks
+
+The agent can point to a node it observed and say what must be true.
+e2e checks that proposal against the screen before accepting the verdict.
+If it fails, the agent can inspect the screen again, correct the checks,
+or report failure. If the step succeeded without a result it can check
+reliably, it can omit `verify` and finish uncached.
+
+The recording stores a locator that works across runs. Temporary node IDs
+stay out of the file.
+
+```yaml title=".e2e/cache/cart-adds-an-item.3f9c2a1b7d40e5a6.replay.yaml (excerpt)"
+prompt: Add one item to the cart
+
+verify:
+  - role: status
+    check: exact
+    expected: 1 item
+
+  - testId: cart-row
+    check: count
+    expected: "1"
+
+  - role: button
+    name: Checkout
+    within: cart-panel
+    check: visible
+```
+
+| Field | Meaning |
+| --- | --- |
+| `testId`, `role`, or `text` | How to find the element. Use exactly one. |
+| `name` | Accessible name, only together with `role`. Required for a `visible` role check. |
+| `within` | Test ID of a parent to search inside. |
+| `check` | `visible`, `hidden`, `checked`, `unchecked`, `exact`, `contains`, `pattern`, `value`, or `count`. |
+| `expected` | The text for `exact` and `contains`, a label with one numeric slot for `pattern`, the field value for `value`, or a whole number in quotes for `count`. |
+
+Use `pattern` for a changing number inside a label. The whole label must
+match, with one slot such as `Download {positive} Mbps` for a reading above
+zero or `Order #{integer}` for a new order number. A new mobile screen title
+can follow that same integer pattern inside the same app. Use `exact` for a
+specific order or amount.
+
+Use `exact` for a result message. A stable test ID can show either
+“Paid” or “Declined”, and `contains` can match “Not paid”. Use `contains`
+only alongside a positive result. A heading by itself can verify that you
+opened a named screen, but cannot establish that a payment succeeded.
+
+A check that matches more than one element fails, except for `hidden` and
+`count`. Use `within` for a count. Pair a disappearance or a count of zero
+with a positive change, such as a deletion confirmation. An empty screen
+alone cannot prove a deletion. A field value or checkbox state can verify
+the edit itself. If the step also submits the form, check the result of
+submitting it.
+
+### Review and edit recordings
+
+You can edit `verify` and `steps` in a `.replay.yaml` file by hand, for
+example to tighten a check. The file's last line is a checksum of what e2e
+wrote, so any change, even to a comment or whitespace, marks the file as
+yours. e2e still replays it but never overwrites or evicts it, even after it
+stops matching the app. Until you fix it, the step runs live on every run.
+Under `--strict-cache`, a stale `agent.act()` recording fails the step.
+Delete the file, or run `e2e cache clear`, to record it again.
+
+When recording an action, e2e prefers a stable, unique test ID. For
+example, a button with `testId: checkout` can change from `Checkout (3)`
+to `Checkout (5)`. The original label stays in the summary for review.
+Replay still checks the control's role and input purpose when recorded.
+If an unlabelled wrapper carries the ID and its only child is a button,
+e2e can use the wrapper ID to find that button. Replay stops if a second
+button appears inside the wrapper.
+
+If each order has a `Delete` button, the target can identify both the row
+and the button.
+
+```yaml
+target:
+  role: button
+  testId: delete
+  withinTestId: order-123
+```
+
+Replay stops if that row disappears or the button ID becomes ambiguous
+inside it. Without a stable ID, e2e can use the control's role and name
+or visible text. An action's `within` field identifies its container by
+text. Keep it when it distinguishes records.
+
+The `verify` checks are independent of the action target. A stable ID can
+identify where to click, but the result still has to match the checks.
+
+Navigation and replay checks share the project's
+[`assertionTimeout`](/reference/config#assertiontimeout) (5 seconds by
+default), capped by the remaining step time. Changing the timeout applies
+to existing recordings.
+
+<Note>
+Recordings from earlier `e2e` versions were `.json` files and no longer
+replay. Run your suite once in `read-write` mode, commit the new
+`.replay.yaml` files, and delete the old `.json` ones. Until then, those
+steps run live, or fail under `--strict-cache`.
+</Note>
 
 ## Modes
 
@@ -329,9 +484,19 @@ Point multiple checkouts or worktrees at one shared folder with
 - Keep one directory per project so `--strict-cache` doesn't confuse entries
   from another repo.
 
-```bash
+<CodeGroup>
+```bash npm
 E2E_CACHE_DIR=~/.cache/my-app/e2e npx e2e run
 ```
+
+```bash pnpm
+E2E_CACHE_DIR=~/.cache/my-app/e2e pnpm exec e2e run
+```
+
+```bash bun
+E2E_CACHE_DIR=~/.cache/my-app/e2e bunx e2e run
+```
+</CodeGroup>
 
 ## Commit the replay cache
 
@@ -343,7 +508,8 @@ your team and CI, remove that line and commit `.e2e/cache/`. CI defaults to
 
 Local runs keep your git diff clean: e2e only rewrites a cache file when a
 step is recorded for the first time, heals after a UI or tool-output change,
-gets evicted, or an `e2e` upgrade changes the cache key format.
+gets evicted, or an `e2e` upgrade changes the cache key format. It never
+rewrites a file you edited.
 
 ## Fail on a stale recording
 
@@ -395,28 +561,28 @@ error message. Make the tool return the same data on every run, re-record the
 step if the change is permanent, or exclude the test from the strict run.
 
 <Note>
-`agent.assert`, `agent.waitFor`, and `agent.extract` are never recorded, so
-they call their model under strict mode too. A run that uses only
-`agent.act` and `expect` needs no model key in CI.
+Strict mode applies to `agent.act`. An assertion without a matching recording
+still calls the judge. For CI without a model key, use recorded `agent.act`
+steps and locator assertions.
 </Note>
 
 ## Inspect the cache
 
 <CodeGroup>
 ```bash npm
-npx e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+npx e2e cache ls      # one row per entry: test, target, age, steps, file
 npx e2e cache stats   # entry count and size
 npx e2e cache clear   # delete every entry
 ```
 
 ```bash pnpm
-pnpm exec e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+pnpm exec e2e cache ls      # one row per entry: test, target, age, steps, file
 pnpm exec e2e cache stats   # entry count and size
 pnpm exec e2e cache clear   # delete every entry
 ```
 
 ```bash bun
-bunx e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+bunx e2e cache ls      # one row per entry: test, target, age, steps, file
 bunx e2e cache stats   # entry count and size
 bunx e2e cache clear   # delete every entry
 ```

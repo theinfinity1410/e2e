@@ -1,0 +1,71 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes date-picker
+target: web
+
+prompt: "Complete this scenario as the page instructs: book an appointment for the exact date the page requires, navigating the calendar to it"
+summary: Navigated from June to September 2026, selected September 17, and confirmed the booking. The page shows “Appointment booked for September 17, 2026.”
+
+startPath: /e/date-picker
+endPath: /e/date-picker
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Appointment booked for September 17, 2026
+
+steps:
+  - name: tap
+    summary: tap textbox "Select date"
+    target:
+      role: textbox
+      name: Select date
+      testId: date-input
+      placeholder: Select date
+
+  - name: tap
+    summary: tap button "›"
+    target:
+      role: button
+      name: ›
+      testId: next-month-button
+
+  - name: tap
+    summary: tap button "›"
+    target:
+      role: button
+      name: ›
+      testId: next-month-button
+
+  - name: tap
+    summary: tap button "›"
+    target:
+      role: button
+      name: ›
+      testId: next-month-button
+
+  - name: tap
+    summary: tap button "17"
+    target:
+      role: button
+      name: "17"
+      testId: day-button-17
+
+  - name: tap
+    summary: tap button "Confirm booking"
+    target:
+      role: button
+      name: Confirm booking
+      testId: confirm-button
+
+metadata:
+  key: 76b68822165dfa495bb971c3996ea4eaba0b689e4abaa9c249ed0c775f61c0a7
+  recordedAt: 2026-12-18T22:33:49.632Z
+  call: 023a3bf3a435f96f6e9175cb6b1477bf9dec5fb1df4ae2763cdd124dada8704c
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 8469ec1804df211f9fb9f989034867ae8eaf6d013ecb30e7c61e55b8af1a8370

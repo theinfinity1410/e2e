@@ -1,0 +1,63 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Sticky Chrome Target
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: scroll down to the Accept terms button under the sticky footer, accept the terms, then tap Continue in the footer"
+summary: Scrolled to the Accept terms control, accepted the terms, and tapped Continue. The screen now confirms “Terms accepted.”
+
+startPath: dev.e2e.benchmark-ios / Sticky Chrome Target
+endPath: dev.e2e.benchmark-ios / Sticky Chrome Target
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Terms accepted
+
+steps:
+  - name: scrollUntil
+    summary: scroll down on scroll-view until "Accept terms" shows (1 screen)
+    text: Accept terms
+    direction: down
+    target:
+      role: scroll-view
+    spans: 0.8673
+
+  - name: scroll
+    summary: scroll down on scroll-view (1 of 1)
+    direction: down
+    target:
+      role: scroll-view
+      position:
+        index: 0
+        of: 1
+    times: 2
+    spans: 0.8673
+
+  - name: tap
+    summary: tap other "Accept terms"
+    target:
+      role: other
+      name: Accept terms
+      testId: accept-terms
+      selector: id=accept-terms
+
+  - name: tap
+    summary: tap other "Continue"
+    target:
+      role: other
+      name: Continue
+      testId: continue-button
+      selector: id=continue-button
+
+metadata:
+  key: 75091c2fc03700265914f5f30acabd2c842a84d5b118090b7304043fcf2d0bb2
+  recordedAt: 2026-12-18T22:41:26.670Z
+  call: d21551f0df33ab1485d34c25474f62712e0f6788e2de5b6efe67fe504de412e9
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 6e3646c9b112f7df1caf6fd374eb0ea12556fe0d28c0d47a8c340759bf0fa92c

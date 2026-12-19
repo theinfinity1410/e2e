@@ -1,0 +1,47 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Debounced Search
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: search for Benchmark Target and select exactly that result once it loads"
+summary: Searched for “Benchmark Target,” waited for the debounced result to load, and selected it once. The screen confirms “Selected Benchmark Target.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Selected Benchmark Target
+
+steps:
+  - name: type
+    summary: type "Benchmark Target" into textbox "Search…" in "Search for and select \"Benchmark Target\""
+    target:
+      role: textbox
+      name: Search…
+      testId: search-input
+      placeholder: Search…
+      selector: id=search-input
+      within: Search for and select "Benchmark Target"
+    value: Benchmark Target
+
+  - name: tap
+    summary: tap group "Benchmark Target"
+    target:
+      role: group
+      name: Benchmark Target
+      testId: result-Benchmark Target
+      selector: id="result-Benchmark Target"
+
+metadata:
+  key: edb3fc5ad289d545153622f3392b06ad714191532af98cb7cb95b42651c78d18
+  recordedAt: 2026-12-18T22:40:54.848Z
+  call: 779d238c5eb523b4698281139f8ff25652b38de9ce4451bdeae7e0a81eadd8d5
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 3560e265c3b431abbc2dded3e26a2f757f67502f5580441c6007d3f3fc2772f2

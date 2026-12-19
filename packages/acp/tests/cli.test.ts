@@ -17,14 +17,15 @@ const SCRIPT = {
   'Step: Add a todo named Buy milk.': [
     { call: 'type', on: 'textbox "New todo"', args: { value: 'Buy milk' } },
     { call: 'tap', on: 'button "Add"' },
-    pass,
+    // A pass without checks records no replay.
+    { call: 'complete_step', args: { status: 'passed', summary: 'done', verify: [{ text: 'Buy milk', check: 'visible' }] } },
   ],
   'Assertion: The list shows Buy milk.': [pass],
   'Step: Sign in as Ada.': [
     { call: 'type', on: 'textbox "Name"', args: { value: 'Ada' } },
     { call: 'type_secret', on: 'textbox "Password"', args: { name: 'admin.password' } },
     { call: 'tap', on: 'button "Sign in"' },
-    pass,
+    { call: 'complete_step', args: { status: 'passed', summary: 'done', verify: [{ role: 'status', check: 'exact', expected: 'Hello Ada' }] } },
   ],
 };
 const errorSchema = z.object({ category: z.string(), code: z.string(), message: z.string() });

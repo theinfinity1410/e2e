@@ -1,0 +1,67 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Login Form
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: log in with the given username and password"
+summary: Logged in as tester@tester.army with the supplied password and declined to save it. The app shows “Logged in successfully” and a Log out control.
+
+startPath: dev.e2e.benchmark-ios / Login Form
+endPath: dev.e2e.benchmark-ios / Login Form
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Logged in successfully
+
+steps:
+  - name: type
+    summary: type "tester@tester.army" into textbox "Email"
+    target:
+      role: textbox
+      testId: email-input
+      placeholder: Email
+      selector: id=email-input
+    value: tester@tester.army
+
+  - name: typeSecret
+    summary: fill secret "benchmark.password" into textbox "Password"
+    target:
+      role: textbox
+      testId: password-input
+      placeholder: Password
+      selector: id=password-input
+      inputPurpose: password
+    secret: benchmark.password
+
+  - name: tap
+    summary: tap key "return"
+    target:
+      testId: Return
+
+  - name: tap
+    summary: tap other "Log in"
+    target:
+      role: other
+      name: Log in
+      testId: login-button
+      selector: id=login-button
+
+  - name: tap
+    summary: tap button "Not Now" in "Save Password?"
+    target:
+      role: button
+      name: Not Now
+      within: Save Password?
+
+metadata:
+  key: 94591c7cc72d4e5d6fb3d53d29851c2a6efc1fa12d4d7e7005e436a414d3cd83
+  recordedAt: 2026-12-18T22:47:32.976Z
+  call: 7fccfbbdf774be7ca7c8541d20b735c00206c22a5131312e1fa702b7705031a5
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: 33c655b575d32af79d536b71dd73065c8c94b1c015707499b2641443030bc072

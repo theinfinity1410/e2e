@@ -1,0 +1,54 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/unique-cache.e2e.ts::act adds an address with a run-unique label
+target: web
+
+prompt: add a new address labelled {label} at {line}
+summary: Added Cabin mxtkhp3o at 7 Pine Way, Bend. The app displayed “Address saved” and the new entry appeared in Saved Addresses.
+
+startPath: /e/saved-addresses
+endPath: /e/saved-addresses
+
+verify:
+  - role: listitem
+    name: "{{param:/label}} 7 Pine Way, Bend Delete"
+    within: address-list
+    check: visible
+
+steps:
+  - name: type
+    summary: type "{{param:/label}}" into textbox "Label (e.g. Cabin)"
+    target:
+      role: textbox
+      name: Label (e.g. Cabin)
+      testId: label-input
+      placeholder: Label (e.g. Cabin)
+    value: "{{param:/label}}"
+
+  - name: type
+    summary: type "7 Pine Way, Bend" into textbox "Street address"
+    target:
+      role: textbox
+      name: Street address
+      testId: line-input
+      placeholder: Street address
+    value: 7 Pine Way, Bend
+
+  - name: tap
+    summary: tap button "Add address"
+    target:
+      role: button
+      name: Add address
+      testId: add-button
+
+metadata:
+  key: d693a83da94c4f8a07b629f08b6b5903c6d228bc1edf9d678182c700ec5b9fb3
+  recordedAt: 2026-12-18T22:36:12.109Z
+  call: 1c6702b3b16f6b6bf5d41967e73f1aa4241cd8f4a16972e700c3022d2b7c2bab
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: d6deea0c77a2678e0c89273116ce4974ed90ad69038226e6abdf57de508b55ca

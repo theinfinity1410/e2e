@@ -1,17 +1,29 @@
 import type { ResolvedCacheConfig } from '../config/resolve.ts';
 import { FileCacheStore, MAX_CACHE_WIRE_BYTES } from './store.ts';
-import type { TraceKeyContext, TraceProvenance } from './trace.ts';
+import { callDigest } from './identity.ts';
+import type { ActionTrace, TraceProvenance } from './trace.ts';
 
 export class StoredRecordings {
   private readonly store: FileCacheStore;
+  /** Key hashes by the call digest of the step each entry was recorded for. */
   private listing: Promise<ReadonlyMap<string, readonly string[]>> | undefined;
 
   constructor(store: FileCacheStore) {
     this.store = store;
   }
 
-  async underAnotherKey(keyHash: string, step: TraceProvenance): Promise<{ readonly keyHash: string; readonly keyedBy?: TraceKeyContext } | 'unlisted' | undefined> {
-    const key = stepKey(step);
+  /**
+   * The key hash of an entry recorded for `step` under a key other than
+   * `keyHash`, with the key context it recorded, undefined when there is
+   * none, or `unlisted` when the store cannot be listed. `step` is in the form an entry stores it (`recordedProvenance`).
+   * Only an entry that records the whole step counts: one written before the
+   * params, occurrence, and agent were recorded could belong to another call
+   * of the same instruction, and a read-write run that replays it completes
+   * it (`settleStagedTraces`). A truncated entry never replays under any key,
+   * so it is never the reason a step is stale.
+   */
+  async underAnotherKey(keyHash: string, step: TraceProvenance): Promise<{ readonly keyHash: string; readonly keyedBy?: ActionTrace['keyedBy'] } | 'unlisted' | undefined> {
+    const key = callDigest(step);
     if (key === undefined) return undefined;
     let listing: ReadonlyMap<string, readonly string[]>;
     try {
@@ -36,10 +48,9 @@ export class StoredRecordings {
 
   private async list(): Promise<ReadonlyMap<string, readonly string[]>> {
     const steps = new Map<string, string[]>();
-    for (const keyHash of await this.store.keyHashes()) {
-      const read = await this.store.read(keyHash);
-      if (read.status !== 'hit' || read.entry.payload.truncated === true) continue;
-      const key = read.entry.payload.recordedFor === undefined ? undefined : stepKey(read.entry.payload.recordedFor);
+    for (const { keyHash, read } of await this.store.recordings()) {
+      if (!keyHash || read.status !== 'hit' || read.entry.payload.truncated === true || read.entry.payload.assertionDigest) continue;
+      const key = callDigest(read.entry.payload.recordedFor);
       if (key !== undefined) steps.set(key, [...(steps.get(key) ?? []), keyHash]);
     }
     return steps;
@@ -49,10 +60,4 @@ export class StoredRecordings {
 export function storedRecordingsFor(cache: ResolvedCacheConfig): StoredRecordings | undefined {
   if (cache.strict === false || cache.mode === 'off' || cache.store !== undefined) return undefined;
   return new StoredRecordings(new FileCacheStore({ directory: cache.dir, maxBytes: MAX_CACHE_WIRE_BYTES, writable: false }));
-}
-
-function stepKey(step: TraceProvenance): string | undefined {
-  const { testId, targetId, instructionDigest, paramsDigest, callIndex, agent, actor, identityDigest } = step;
-  if (paramsDigest === undefined || callIndex === undefined || agent === undefined) return undefined;
-  return JSON.stringify([testId, targetId, instructionDigest, paramsDigest, callIndex, agent, identityDigest ?? null, actor ?? null]);
 }

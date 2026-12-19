@@ -40,7 +40,7 @@ export function scripted(): StepExecutor & { calls: number } {
       const { text } = await context.observe();
       await context.actions.check({ id: idOf(text, 'checkbox', 'Apply coupon SAVE10') }, true);
       await tap('button', 'Pay now');
-      return { status: 'passed' as const, summary: 'paid' };
+      return { status: 'passed' as const, summary: 'paid', verify: [{ role: 'status', name: 'Paid', check: 'visible' }] as const };
     },
   };
   return brain;

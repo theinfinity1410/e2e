@@ -1,0 +1,133 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Flattened Registration Form
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: fill the registration form with first name Ada, last name Lovelace, email ada@example.com, and password Lovelace1815, then sign up until it says Account created. The screen lists nothing useful; take a screenshot and work from it."
+summary: Submitted the registration for Ada Lovelace (ada@example.com) with the supplied password and declined to save it. The app displays “Account created”.
+
+startPath: dev.e2e.benchmark-ios / Flattened Registration Form
+endPath: dev.e2e.benchmark-ios / Flattened Registration Form
+
+verify:
+  - role: other
+    name: Account created
+    check: visible
+
+steps:
+  - name: tapAt
+    summary: tap the point (190, 225) on other "Create your benchmark account, First na…"
+    point:
+      x: 190
+      y: 225
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multi…
+      fx: 0.4726
+      fy: 0.1438
+
+  - name: typeText
+    summary: type "Ada" into the focused field
+    value: Ada
+    replace: false
+
+  - name: tapAt
+    summary: tap the point (166, 312) on other "Create your benchmark account, First na…"
+    point:
+      x: 166
+      y: 312
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multi…
+      fx: 0.4129
+      fy: 0.2586
+
+  - name: typeText
+    summary: type "Lovelace" into the focused field
+    value: Lovelace
+    replace: false
+
+  - name: tapAt
+    summary: tap the point (166, 394) on other "Create your benchmark account, First na…"
+    point:
+      x: 166
+      y: 394
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multi…
+      fx: 0.4129
+      fy: 0.3668
+
+  - name: typeText
+    summary: type "ada@example.com" into the focused field
+    value: ada@example.com
+    replace: false
+
+  - name: tapAt
+    summary: tap the point (163, 481) on other "Create your benchmark account, First na…"
+    point:
+      x: 163
+      y: 481
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multi…
+      fx: 0.4055
+      fy: 0.4815
+
+  - name: typeText
+    summary: type "Lovelace1815" into the focused field
+    value: Lovelace1815
+    replace: false
+
+  - name: dismissKeyboard
+    summary: dismiss the keyboard
+
+  - name: tapAt
+    summary: tap the point (199, 757) on other "Create your benchmark account, First na…"
+    point:
+      x: 199
+      y: 757
+    viewport:
+      width: 402
+      height: 874
+    within:
+      target:
+        role: other
+        name: Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multi…
+      fx: 0.495
+      fy: 0.8456
+
+  - name: tap
+    summary: tap button "Not Now" in "Save Password?"
+    target:
+      role: button
+      name: Not Now
+      within: Save Password?
+
+metadata:
+  key: 92eb538615c5452dc04e30e898cd134bcf970e2429325fa87ad3719c817403e6
+  recordedAt: 2026-12-18T22:48:55.886Z
+  call: 495ca9ed96fa96f0191e10295f906a60a5a840f575da014b1090655698353439
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: 686630221113668df51f208185db8653bba86746d4d769d565d975692ee3f503

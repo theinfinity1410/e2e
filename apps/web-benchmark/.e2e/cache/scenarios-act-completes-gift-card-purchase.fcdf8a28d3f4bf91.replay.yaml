@@ -1,0 +1,58 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes gift-card-purchase
+target: web
+
+prompt: "Complete this scenario as the page instructs: buy a gift card for friend@example.com and complete the purchase"
+summary: Selected a $25 gift card, entered friend@example.com, and completed the purchase. The page confirms the gift card was sent to friend@example.com and that a $25.00 gift card is on its way.
+
+startPath: /e/gift-card-purchase
+endPath: /e/gift-card-purchase
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Gift card sent to friend@example.com
+
+  - text: A $25.00 gift card is on its way.
+    check: exact
+    expected: A $25.00 gift card is on its way.
+
+steps:
+  - name: tap
+    summary: tap button "gift_card_amount_option_undefined"
+    target:
+      role: button
+      name: gift_card_amount_option_undefined
+      text: $25
+      testId: amount-25
+      twinsWithoutTestId: true
+
+  - name: type
+    summary: type "friend@example.com" into textbox "{{recipient_email_label}}"
+    target:
+      role: textbox
+      name: "{{recipient_email_label}}"
+      testId: recipient-input
+      placeholder: friend@example.com
+    value: friend@example.com
+
+  - name: tap
+    summary: tap button "btn_purchase_label"
+    target:
+      role: button
+      name: btn_purchase_label
+      text: Buy gift card
+      testId: buy-button
+
+metadata:
+  key: fcdf8a28d3f4bf91c4d192a08ffd064ec220e244be6967ca408a79a4051b9ec5
+  recordedAt: 2026-12-18T22:34:25.548Z
+  call: bc9b796e47c67f212087a012dd324b46fb3f3849b5625066e70a9333dc8c0c0d
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 3aa904a1f090e55414eaf8a9f55928627e724cbf72d08a51b7a17de5a4c3d50b

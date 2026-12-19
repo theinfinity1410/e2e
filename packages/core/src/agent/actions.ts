@@ -55,6 +55,14 @@ export type RecordableAction =
   | { readonly name: PointPathActionName; readonly from: PlacedPoint; readonly to: PlacedPoint; readonly viewport: ViewportSize };
 
 export interface Placement {
+  /** The scope where the test ID alone identified this control on the original screen. */
+  readonly idScope?: Pick<TraceTargetDescriptor, 'within' | 'withinTestId'> | 'ambiguous';
+  /**
+   * The container's key whole (`containerText`): describing the action
+   * redacts it with the ledger as it is then, and only then cuts it to the
+   * length `containerKey` gives, so a secret learned after the look is
+   * matched whole.
+   */
   readonly within?: string;
   readonly position?: TracePosition;
   readonly twinsWithoutTestId?: true;
@@ -66,7 +74,10 @@ export interface PlacedPoint extends Placement {
   readonly under?: RedactedNode;
 }
 
-const CONTAINER_ROLES: ReadonlySet<string> = new Set(['row', 'listitem', 'article', 'group', 'region', 'dialog', 'tabpanel']);
+
+/** Roles whose first text names the thing a control belongs to: a row's key, a list item's title. */
+const CONTAINER_ROLES: ReadonlySet<string> = new Set(['row', 'listitem', 'article', 'group', 'region', 'dialog', 'alert', 'alertdialog', 'tabpanel']);
+/** Longest container key kept. */
 const MAX_WITHIN_CHARS = 80;
 
 export function withinKey(text: string): string {
@@ -94,7 +105,12 @@ export function containerText(
   while (cursor !== undefined) {
     const container = nodes.get(cursor);
     if (container !== undefined && CONTAINER_ROLES.has(container.role ?? '')) {
-      const key = (namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container)) ?? ownLabel(container);
+      // Repeated action labels and icons identify the button, never its row.
+      const row = container.role === 'row' || container.role === 'listitem' || container.role === 'article';
+      const leaf = namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container, row);
+      // Native alerts can list Cancel before the title. Scope their buttons by the alert itself.
+      const alert = container.role === 'alert' || container.role === 'alertdialog';
+      const key = alert ? ownLabel(container) : leaf ?? ownLabel(container);
       const clean = key === undefined ? '' : collapseText(key);
       return clean === '' || squash(withinKey(clean)) === own ? undefined : clean;
     }
@@ -122,11 +138,13 @@ export function parentsOf(nodes: ReadonlyMap<string, RedactedNode>): ReadonlyMap
   return parents;
 }
 
-function firstLeafText(node: RedactedNode): string | undefined {
+/** The first readable leaf under a container, excluding whole button subtrees in rows. */
+function firstLeafText(node: RedactedNode, skipButtons = false): string | undefined {
   for (const child of node.children ?? []) {
+    if (skipButtons && child.role === 'button') continue;
     const own = (child.children?.length ?? 0) === 0 ? (child.text ?? child.name ?? '').trim() : '';
     if (own !== '') return own;
-    const deeper = firstLeafText(child);
+    const deeper = firstLeafText(child, skipButtons);
     if (deeper !== undefined) return deeper;
   }
   return undefined;
@@ -145,7 +163,8 @@ export interface DescribedAction {
   readonly target: TraceTargetDescriptor | undefined;
   readonly summary: string;
   readonly destination?: TraceTargetDescriptor;
-  readonly regrouped?: true;
+  /** Redaction changed a scope, or identical controls shared the same scoped ID. */
+  readonly unsafeTarget?: true;
 }
 
 const NODE_ACTION_PROSE: Readonly<Record<NodeActionName, (where: string) => string>> = {
@@ -202,9 +221,13 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
   const { target: targetPlace, destination: destinationPlace } = actionEnds(action);
   const target = describePlaced(targetPlace, redaction);
   const destination = describePlaced(destinationPlace, redaction);
-  const regrouped = [targetPlace, destinationPlace].some(
-    (place) => place?.within !== undefined && withinKey(redaction.redact(place.within)) !== withinKey(place.within),
-  );
+  // Compared as replay compares keys: a secret past the cut leaves the key, and so the twins counted on it, as they were.
+  const unsafeTarget = [targetPlace, destinationPlace].some((place) => {
+    if (place?.idScope === 'ambiguous') return true;
+    const parent = place?.idScope?.withinTestId;
+    if (parent !== undefined && redaction.redact(parent) !== parent) return true;
+    return place?.within !== undefined && withinKey(redaction.redact(place.within)) !== withinKey(place.within);
+  });
   const where = describeForSummary(target);
   const safe = (value: string) => quote(redaction.redact(sanitizeText(value)));
   const prose = (() => {
@@ -268,10 +291,27 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
     }
   })();
   return {
-    target,
+    target: recordingTarget(target, targetPlace?.idScope, redaction),
     summary: bound(prose, MAX_TRACE_SUMMARY_CHARS),
-    ...(destination === undefined ? {} : { destination }),
-    ...(regrouped ? { regrouped } : {}),
+    ...(destination === undefined ? {} : { destination: recordingTarget(destination, destinationPlace?.idScope, redaction)! }),
+    ...(unsafeTarget ? { unsafeTarget } : {}),
+  };
+}
+
+/** Keep the label in the event summary without making it a replay constraint. */
+function recordingTarget(
+  target: TraceTargetDescriptor | undefined,
+  scope: Placement['idScope'],
+  redaction: NodeRedaction,
+): TraceTargetDescriptor | undefined {
+  if (scope === undefined || scope === 'ambiguous' || !target || target.testId?.includes('<secret:')) return target;
+  const { role, testId, inputPurpose, within } = target;
+  return {
+    ...(role === undefined ? {} : { role }),
+    ...(testId === undefined ? {} : { testId }),
+    ...(inputPurpose === undefined ? {} : { inputPurpose }),
+    ...(scope.within === undefined || within === undefined ? {} : { within }),
+    ...(scope.withinTestId === undefined ? {} : { withinTestId: redaction.redact(scope.withinTestId) }),
   };
 }
 

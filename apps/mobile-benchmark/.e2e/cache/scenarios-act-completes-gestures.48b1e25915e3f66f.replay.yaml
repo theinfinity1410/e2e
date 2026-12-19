@@ -1,0 +1,66 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Gestures
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: long-press the first target, swipe the card left, then double-tap the last target"
+summary: Long-pressed the first target, swiped the card left, and double-tapped the last target. The screen confirms “All gestures completed.”
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: All gestures completed
+
+steps:
+  - name: longPress
+    summary: long-press group "Hold me" in "Step 1 of 3"
+    target:
+      role: group
+      name: Hold me
+      testId: long-press-target
+      selector: id=long-press-target
+      within: Step 1 of 3
+
+  - name: swipeAt
+    summary: swipe from the point (202, 533) on text "Swipe me left" to the point (33, 533) on group in "Navigate up" (6 of 8)
+    from:
+      point:
+        x: 202
+        y: 533
+      within:
+        target:
+          role: text
+          name: Swipe me left
+        fx: 0.4601
+        fy: 0.4934
+    to:
+      point:
+        x: 33
+        y: 533
+    viewport:
+      width: 411
+      height: 914
+
+  - name: doubleTap
+    summary: double-tap group "Double-tap me" in "Step 3 of 3"
+    target:
+      role: group
+      name: Double-tap me
+      testId: double-tap-target
+      selector: id=double-tap-target
+      within: Step 3 of 3
+
+metadata:
+  key: 48b1e25915e3f66f6205decdc597640827d67d01c5ac26efc25638aea0c361cb
+  recordedAt: 2026-12-18T22:40:28.745Z
+  call: 5eec076281e066877a5d1a03eb3fb6945a36a53b17ca738cfa8db84130f5b34e
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 0733b0c8979a4dc82f4796a71f9502971ab521f23e66cec3212fe501c6b35dc7

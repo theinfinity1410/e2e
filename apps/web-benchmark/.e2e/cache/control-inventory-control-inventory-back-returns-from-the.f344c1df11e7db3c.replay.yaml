@@ -1,0 +1,39 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/control-inventory.e2e.ts::control inventory::back returns from the details view to the inventory
+target: web
+
+prompt: open the details, then return to the inventory through the browser history
+summary: Opened the details view and returned to the inventory using browser history. The Navigation state now reads “back on the inventory.”
+
+startPath: /e/control-inventory
+endPath: /e/control-inventory
+
+verify:
+  - role: status
+    name: Navigation state
+    check: exact
+    expected: back on the inventory
+
+steps:
+  - name: tap
+    summary: tap button "Open details" in "Navigation"
+    target:
+      role: button
+      name: Open details
+      within: Navigation
+
+  - name: back
+    summary: navigate back
+
+metadata:
+  key: f344c1df11e7db3c0fb48c39dec4a01a2db3f4ea5b079464f40592de82798afb
+  recordedAt: 2026-12-18T22:32:32.748Z
+  call: f56b7d49e304a7dbb9fde605ec130159bfeb60bd8386c772be028fc6d6dad11a
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 499872f1b7c3c5034ec1a76544bc8c5187fb8625e7286f5a91376a96b0f81ed8

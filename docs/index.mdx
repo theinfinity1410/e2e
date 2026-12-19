@@ -35,8 +35,8 @@ test('a member upgrades to Pro', async ({ agent, screen }) => {
 - **Less test maintenance.** Describe the user goal instead of fragile
   chains of selectors and waits. When the UI shifts, the agent adapts so you
   fix fewer tests.
-- **Fast, cheap reruns.** After an `agent.act` step passes and a later check
-  confirms the result, e2e [caches the recorded actions](/cache). Future runs
+- **Fast, cheap reruns.** After an `agent.act` step passes and its checks
+  confirm the result, e2e [caches the recorded actions](/cache). Future runs
   replay them with zero model calls and fall back to the agent only when the
   app changes.
 
@@ -67,8 +67,8 @@ CI without calling a model:
   calls a model: a step whose recording is missing, incomplete, or stale
   fails.
 - **Deterministic checks.** `expect(locator)` runs locally with no model.
-  With the built-in agent, `agent.assert`, `agent.waitFor`, and
-  `agent.extract` always call the model.
+  `agent.assert` can [reuse checks](/cache#assertion-checks) on an unchanged
+  screen. It still needs a model for misses, as do `agent.waitFor` and `agent.extract`.
 
 ## Get started
 

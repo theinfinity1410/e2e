@@ -1,0 +1,39 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/control-inventory.e2e.ts::control inventory::upload attaches the named project files
+target: web
+
+prompt: attach both files to the Attachments input
+summary: Attached both requested project files; the Attachments state now lists attachment.txt and second.txt.
+
+startPath: /e/control-inventory
+endPath: /e/control-inventory
+
+verify:
+  - role: status
+    name: Attachments state
+    check: exact
+    expected: attachment.txt, second.txt
+
+steps:
+  - name: upload
+    summary: upload "fixtures/attachment.txt", "fixtures/second.txt" to button "Attachments" in "Files"
+    target:
+      role: button
+      name: Attachments
+      within: Files
+    paths:
+      - fixtures/attachment.txt
+      - fixtures/second.txt
+
+metadata:
+  key: 22cb7a28bd4188267a0021462cf7f6a3871c4343e565fb9e5ea13b3331d8ad62
+  recordedAt: 2026-12-18T22:32:27.500Z
+  call: 205292ab27fd7464bcc8460d4301322c2ae263384f03b3a3d5fc53ffcdb3568a
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: f50839bfe14743c0a587fdedc7d2038a72f27aab51f2c4c5f5579362a6a25350

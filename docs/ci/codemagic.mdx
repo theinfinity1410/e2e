@@ -246,7 +246,7 @@ group only in workflows that run on branches and tags you trust, and run
 pull requests without it. See [Model credentials](/ci#model-credentials).
 </Warning>
 
-Agent steps don't need the key on every run. Once a later check confirms the
+Agent steps don't need the key on every run. Once its checks confirm the
 outcome, e2e records what an `agent.act` step did, and later runs replay it
 from the cache, by default `.e2e/cache`, without a model call. Commit the
 recording and Codemagic replays it on every build. CI only reads the cache.

@@ -360,6 +360,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         status === 'interrupted'
           ? undefined
           : {
+              passed: status === 'passed' && failure === undefined,
               lastVerifiedStepIndex: failure === undefined ? steps.lastVerifiedStepIndex : lastVerifiedAtFailure,
               implicatesUnconfirmed: failure === undefined || implicatesUnconfirmed,
             },

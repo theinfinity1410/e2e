@@ -112,6 +112,7 @@ describe('relocation with a recorded position', () => {
           target: { role: 'button', name: 'Set up', position: { index: 1, of: 3 } },
         },
       ],
+      verify: [{ text: 'Saved', check: 'visible' }],
       executor: { name: 'example-agent', version: '1' },
       summary: 'configured the card',
       startPath: '/integrations',

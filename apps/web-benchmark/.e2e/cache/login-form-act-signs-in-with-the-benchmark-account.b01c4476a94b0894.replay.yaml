@@ -1,0 +1,57 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/login-form.e2e.ts::act signs in with the benchmark account
+target: web
+
+prompt: log in with the given credentials
+summary: Signed in as tester@tester.army. The page shows “Logged in successfully” and a Log out button.
+
+startPath: /e/login-form
+endPath: /e/login-form
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Logged in successfully
+
+  - testId: logout-button
+    check: visible
+
+steps:
+  - name: type
+    summary: type "tester@tester.army" into textbox "Email"
+    target:
+      role: textbox
+      name: Email
+      testId: email-input
+      placeholder: Email
+    value: tester@tester.army
+
+  - name: typeSecret
+    summary: fill secret "benchmark.password" into textbox "Password"
+    target:
+      role: textbox
+      name: Password
+      testId: password-input
+      placeholder: Password
+      inputPurpose: password
+    secret: benchmark.password
+
+  - name: tap
+    summary: tap button "Log in"
+    target:
+      role: button
+      name: Log in
+      testId: login-button
+
+metadata:
+  key: b01c4476a94b0894494fbdb3ca8b29a9d3a57f261452f446964fd02b56a428a9
+  recordedAt: 2026-12-18T22:35:39.674Z
+  call: 8c4212d743bfffbdd1f691865101d2b7a3fb1a589bdfe89bfe321206eb3e0c2f
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: 4d0d782bb94f730ebe4245346ca4dd37f9d225a8c9860d8ca9ce9e5f9f7c6ffc

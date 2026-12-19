@@ -14,7 +14,6 @@ import {
 } from '@e2e-dev/core/lib/agent/observation';
 import { OBSERVED_NAME_LIMIT, OBSERVED_TEXT_LIMIT } from '@e2e-dev/core/lib/engine/contract';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
-import { describeDelta } from '@e2e-dev/core/lib/cache/anchors';
 import { ObservationFeed } from '@e2e-dev/core/lib/agent/observation-feed';
 import { OperationQueue } from '@e2e-dev/core/lib/internal/operation-queue';
 import type { AgentContext } from '@e2e-dev/core/lib/agent/invocation';
@@ -290,9 +289,9 @@ describe('prepareObservation', () => {
     expect(prepared.nodes.get('n5')?.text).toBe(cutText('plain-control-plain'));
     expect(prepared.nodes.get('n6')).toEqual(tree.children?.[4]);
     expect(prepared.nodes.get('n7')).toEqual(tree.children?.[5]);
+    // Collapsed cut secret and widened-whitespace secret leave no fragment in text, projected tree, or the replay node index.
     expect(prepared.nodes.get('n9')).toMatchObject({ name: 'say <secret:phrase> now', testId: '<secret:phrase>' });
-    const anchors = describeDelta(new Map(), prepared.nodes, false).appeared;
-    for (const shown of [prepared.text, JSON.stringify(projectTree(prepared.tree)), JSON.stringify(anchors)]) {
+    for (const shown of [prepared.text, JSON.stringify(projectTree(prepared.tree)), JSON.stringify([...prepared.nodes.values()])]) {
       expect(shown).toContain('<secret:multi>');
       expect(shown).not.toContain(lead.slice(0, 8));
       expect(shown).not.toContain('horse');

@@ -1,0 +1,44 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Apple Pay
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: start the Apple Pay payment and authorize it in the sheet that appears; the sheet is not in the tree, use the screenshot"
+summary: "Started Apple Pay, authorized the payment with Pay with Passcode, and the screen confirms Payment complete: $8.99."
+
+startPath: dev.e2e.benchmark-ios / Apple Pay
+endPath: dev.e2e.benchmark-ios / Apple Pay
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: "Payment complete: $8.99"
+
+steps:
+  - name: tap
+    summary: tap other "Buy with Apple Pay"
+    target:
+      role: other
+      name: Buy with Apple Pay
+      testId: apple-pay-button
+      selector: id=apple-pay-button
+
+  - name: tap
+    summary: tap button "Pay with Passcode"
+    target:
+      role: button
+      name: Pay with Passcode
+      testId: footer
+      selector: id=footer
+
+metadata:
+  key: 1b98a4d892b24cb772e882c059beb69daa9fc279d00886e179c3aff2d5b5dffd
+  recordedAt: 2026-12-18T22:44:56.079Z
+  call: f6469c6ced354281ecd902cd57e1b6141b35decb50322b2fe4ea8c8db53031a8
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 42f37cb9df4eb1972f2623bd31c8e29536aef9fc0122bd558d352a04fb09325c

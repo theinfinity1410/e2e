@@ -74,7 +74,9 @@ burns its budget or hits the deadline.
 - **Same-turn verdicts:** when a step only asks for actions, the agent can
   send its verdict in the same turn as its last action to save a model call.
   The runner refuses that verdict if an earlier action failed or the last
-  action changed nothing.
+  action changed nothing. When recording, the agent is asked to read the
+  result before it returns a verdict. A verdict sent with the action can
+  pass the live step but cannot supply [replay checks](/cache).
 </Accordion>
 
 ## Assertion exploration
@@ -155,10 +157,8 @@ test('places an order with a saved card', async ({ agent, screen }) => {
 
 - **Wait after setup, assert at the end.** When setup uses `agent.act`, end
   setup with a wait for the starting state, and check the final outcome in
-  the assert block. A later passing verification check, such as a locator
-  assertion or `locator.waitFor()`, confirms earlier goals for the
-  [replay cache](/cache#when-a-recording-is-written). An `expect` on a plain
-  value and `expect.poll` do not.
+  the assert block. If the test fails later, that wait also lets the
+  [replay cache](/cache#when-a-recording-is-written) keep the setup goals.
 - **Match the UI's wording.** Use the field and button names shown on
   screen, and say the order when it matters, such as filling shipping info,
   picking a delivery option, then placing the order.

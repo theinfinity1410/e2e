@@ -1,3 +1,5 @@
+/** trace-2 key identity. */
+
 import { describe, expect, it } from 'vitest';
 import {
   buildTraceCacheKey,
@@ -81,14 +83,14 @@ describe('traceCacheKeyHash', () => {
   });
 
   it('hashes a fixed key to the same value across releases', () => {
-    expect(traceCacheKeyHash(buildTraceCacheKey(parts))).toBe('188b2eac7970db5ddd1a3f5c43c7ec3dc39324f4982f657384e0ef86367cfe60');
+    expect(traceCacheKeyHash(buildTraceCacheKey(parts))).toBe('49d12c51ea0ec709083b2a97035423129c6820705dc96c233f835c107fe42cc6');
     const withParams = {
       ...parts,
       signature: traceCallSignature('act', 'upgrade to {{plan}}', { plan: 'Pro', seats: 3 }),
       callIndex: 2,
       agent: { name: 'buyer', context: undefined },
     };
-    expect(traceCacheKeyHash(buildTraceCacheKey(withParams))).toBe('c59a3889ac4fb971f6e0b813d5e137988e42f2cf1f73dd83c23bf01b7b13b062');
+    expect(traceCacheKeyHash(buildTraceCacheKey(withParams))).toBe('bb802eb70348f8e970a9b1205449173dfbeb8d593c0d95a0adeecd05223f0cc4');
   });
 
   it('keys the agent context by digest, never by its text', () => {
@@ -101,7 +103,7 @@ describe('traceCacheKeyHash', () => {
 
 describe('keyContextChanges', () => {
   const context = {
-    cacheSchema: 'trace-1',
+    cacheSchema: 'trace-2',
     policyVersion: 'conservative/6',
     project: 'p'.repeat(64),
     platform: 'web',

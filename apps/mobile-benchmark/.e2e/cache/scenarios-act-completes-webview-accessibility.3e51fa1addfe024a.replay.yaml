@@ -1,0 +1,28 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes WebView Accessibility
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: read the coupon code inside the web view, enter it in the web form, accept the terms, and apply it"
+summary: step passed
+
+startPath: dev.e2e.benchmark-ios / WebView Accessibility
+
+verify: []
+
+steps:
+  - name: tool
+    summary: tool type (run-time value)
+    derived: pixels
+
+metadata:
+  key: 3e51fa1addfe024a2a4ba443c50fc008317bf68f6abfeeb5fbf5501adc645de2
+  recordedAt: 2026-12-18T22:51:16.285Z
+  call: a23b8fe86d8839865e512ae902523fba39641844bc1e7cef8a5e0037e0ccafd1
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: a3003d953774980485c9c7c283429b2813cfa6b3a518803c085d23908203dadf

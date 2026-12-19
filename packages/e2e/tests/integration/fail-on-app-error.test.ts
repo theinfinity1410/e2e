@@ -249,7 +249,7 @@ describe('failOnAppError and the cache', { timeout: 120_000 }, () => {
     async runStep(context) {
       const observation = await context.observe();
       await context.actions.tap({ id: nodeIdFor(observation.text, /button "More"/) });
-      return { status: 'passed', summary: 'tapped More' };
+      return { status: 'passed', summary: 'tapped More', verify: [{ role: 'status', name: 'Count', check: 'exact', expected: '1' }] };
     },
   };
 

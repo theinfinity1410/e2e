@@ -1,0 +1,44 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Bottom Tabs
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: go to the Actions tab and complete the action there"
+summary: Opened the Actions tab and pressed its button; the screen now shows “Action completed.”
+
+startPath: dev.e2e.benchmark-ios
+endPath: dev.e2e.benchmark-ios
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Action completed
+
+steps:
+  - name: tap
+    summary: tap button "Actions, tab, 3 of 3"
+    target:
+      role: button
+      name: Actions, tab, 3 of 3
+      testId: tab-actions
+      selector: id=tab-actions
+
+  - name: tap
+    summary: tap other "Complete action"
+    target:
+      role: other
+      name: Complete action
+      testId: complete-action-button
+      selector: id=complete-action-button
+
+metadata:
+  key: 7af9744ab690391b68c8f43f7a35f77666139a0243e78256460d22e0ef7ae009
+  recordedAt: 2026-12-18T22:36:11.151Z
+  call: e8604b10b0a51ec07fb3ab54e857ef9642a2e844db1e687ce1af840dae57ad0c
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: f76c7b0810028d171867599c354aa3a7d339267315d9dd59ea379e3177b4d44b

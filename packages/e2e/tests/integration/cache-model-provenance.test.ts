@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { parseDocument } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelInstance } from '@e2e-dev/core/lib/types';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
@@ -23,7 +24,7 @@ function counterModel(modelId: string): ModelInstance {
   const model = installFakeLoopModel((call) => {
     const screen = call.lastToolResult === '' ? call.prompt : call.lastToolResult;
     if (/"Counter" text="2"/u.test(screen)) {
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'the counter shows 2' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'the counter shows 2', verify: [{ role: 'status', name: 'Counter', check: 'exact', expected: '2' }] } }];
     }
     const target = nodeIdFor(screen, /button "Increment"/u);
     const remaining = /"Counter" text="1"/u.test(screen) ? 1 : 2;
@@ -34,7 +35,7 @@ function counterModel(modelId: string): ModelInstance {
 
 describe('model attribution on replay', () => {
   let project: FixtureProject;
-  let recording: ReturnType<typeof readEntries>[number];
+  let recording: Awaited<ReturnType<typeof readEntries>>[number];
   let original: string;
   const source = { provider: 'fake-loop', model: 'model-A' };
 
@@ -42,7 +43,7 @@ describe('model attribution on replay', () => {
     project = createProject({ 'tests/provenance.e2e.ts': SUITE });
     const recorded = await runExisting(project, { config: { targets: [counterTarget('counter')], agents: { default: { model: counterModel('model-A') } } } });
     expect(recorded.exitCode).toBe(0);
-    const [entry] = readEntries(project);
+    const [entry] = await readEntries(project);
     expect(entry!.entry.payload.recordedBy).toEqual(source);
     recording = entry!;
     original = readFileSync(recording.file, 'utf8');
@@ -69,16 +70,16 @@ describe('model attribution on replay', () => {
   });
 
   it.each(['same', 'different', 'legacy', 'null', 'invalid-model', 'missing-provider', 'blank-model', 'oversized-provider', 'oversized-model'])('reports recording attribution without changing replay, %s', async (mode) => {
-    const { file, entry } = recording;
+    const { file } = recording;
     const known = mode === 'same' || mode === 'different';
-    const { recordedBy: _recordedBy, ...payload } = entry.payload;
     const invalid: Record<string, unknown> = {
       null: null, 'invalid-model': { provider: 'test', model: 1 }, 'missing-provider': { model: 'test' },
       'blank-model': { provider: 'test', model: ' ' }, 'oversized-provider': { provider: 'x'.repeat(301), model: 'A' }, 'oversized-model': { provider: 'test', model: 'x'.repeat(301) },
     };
-    const before = known
-      ? original
-      : JSON.stringify({ ...entry, payload: { ...payload, ...(mode === 'legacy' ? {} : { recordedBy: invalid[mode] }) } });
+    const document = parseDocument(original);
+    if (mode === 'legacy') document.deleteIn(['metadata', 'recordedBy']);
+    else if (!known) document.setIn(['metadata', 'recordedBy'], invalid[mode]);
+    const before = known ? original : document.toString();
     writeFileSync(file, before);
     const lines: string[] = [];
     const list = new ListReporter({ write: (line) => lines.push(line) }, { live: false, colors: false });
@@ -118,7 +119,7 @@ it.each([true, false])('attributes an executor to its configured model only, con
       await ctx.actions.tap(target);
       await ctx.actions.tap(target);
       ctx.budgets.recordModelCall(configured ? { provider: 'decision-provider', modelId: 'decision-model' } : undefined);
-      return { status: 'passed', summary: 'the counter shows 2' };
+      return { status: 'passed', summary: 'the counter shows 2', verify: [{ role: 'status', name: 'Counter', check: 'exact', expected: '2' }] };
     },
   };
   const lines: string[] = [];
@@ -127,7 +128,7 @@ it.each([true, false])('attributes an executor to its configured model only, con
   try {
     const recorded = await runExisting(project, { config });
     expect(recorded.exitCode).toBe(0);
-    const [entry] = readEntries(project);
+    const [entry] = await readEntries(project);
     expect(entry!.entry.payload.recordedBy).toEqual(configured ? { provider: 'fake-loop', model: 'text-model' } : undefined);
     expect(onlyActStep(recorded, TITLE).model).toMatchObject(configured ? { provider: 'decision-provider', model: 'decision-model', calls: 2 } : { provider: 'mixed-model', model: 'mixed-model', calls: 2 });
     lines.length = 0;

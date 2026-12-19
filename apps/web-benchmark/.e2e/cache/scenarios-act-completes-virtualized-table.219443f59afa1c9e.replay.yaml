@@ -1,0 +1,43 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes virtualized-table
+target: web
+
+prompt: "Complete this scenario as the page instructs: scroll the windowed table until the Golden Row (row 4322) is rendered, then claim it"
+summary: Scrolled the windowed table to Row 4322 - Golden Row and clicked Claim. The page confirmed “Golden Row claimed”.
+
+startPath: /e/virtualized-table
+endPath: /e/virtualized-table
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Golden Row claimed
+
+steps:
+  - name: scrollUntil
+    summary: scroll down on node "table-viewport" until "Row 4322" shows (497 screens)
+    text: Row 4322
+    direction: down
+    target:
+      testId: table-viewport
+    spans: 0.3083
+
+  - name: tap
+    summary: tap button "Claim"
+    target:
+      role: button
+      name: Claim
+      testId: claim-button
+
+metadata:
+  key: 219443f59afa1c9e58263b07cb2138b6ea15f162d67824a8f36c296de0f7cadf
+  recordedAt: 2026-12-18T22:51:16.263Z
+  call: 455cbbd796fd2e5fe2c5c40f8888d766ea92a1e67c0851b7875a427f889c0c63
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6.3-astra
+
+# e2e-checksum: 3c9904db931ccb2d09b7d4f7f2d2f01cfab1ab8daf67649c28d92f0b5333511b

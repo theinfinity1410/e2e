@@ -1958,7 +1958,7 @@ export default defineConfig({
       if (turn === 1) return [{ toolName: 'read_inbox', input: {} }];
       if (turn === 2) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Finish"/) } }];
 
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: call.toolResults.find((result) => result.includes('from the call')) ?? 'nothing read' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', verify: [{ role: 'status', name: 'Progress', check: 'exact', expected: 'Done' }], summary: call.toolResults.find((result) => result.includes('from the call')) ?? 'nothing read' } }];
     });
     const scene = (): ScriptedNode[] => {
       const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
@@ -2068,7 +2068,7 @@ test('passes a factory', async ({ agent }) => {
       if (turn === 1) return [{ toolName: tools[source], input: {} }];
       if (turn === 2) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Finish"/) } }];
 
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: call.toolResults.find((result) => /^(code|ada|note)/.test(result)) ?? 'nothing read' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', verify: [{ role: 'status', name: 'Progress', check: 'exact', expected: 'Done' }], summary: call.toolResults.find((result) => /^(code|ada|note)/.test(result)) ?? 'nothing read' } }];
     });
     const scene = (): ScriptedNode[] => {
       const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
@@ -2134,7 +2134,7 @@ for (const source of ['inbox', 'profile', 'note']) {
       if (call.prompt.includes('Cached replay already performed')) {
         return call.toolResults.length === 0
           ? [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Continue"/) } }]
-          : [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+          : [{ toolName: 'complete_step', input: { status: 'passed', verify: [{ role: 'status', name: 'Progress', check: 'exact', expected: 'Done' }], summary: 'done' } }];
       }
       const turns = [
         { toolName: 'read_pin', input: {} },
@@ -2142,7 +2142,7 @@ for (const source of ['inbox', 'profile', 'note']) {
         { toolName: 'type_secret', input: { target: nodeIdFor(screen, /textbox "PIN"/), name: 'pin' } },
         { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Go"/) } },
       ];
-      return [turns[call.toolResults.length] ?? { toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+      return [turns[call.toolResults.length] ?? { toolName: 'complete_step', input: { status: 'passed', verify: [{ role: 'status', name: 'Progress', check: 'exact', expected: 'Done' }], summary: 'done' } }];
     });
     const scene = (): ScriptedNode[] => {
       const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
@@ -2206,7 +2206,7 @@ test('enters the PIN', async ({ agent, screen }) => {
       if (turn === 2) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Code"/), value: read } }];
       if (turn === 3) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Verify"/) } }];
 
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: `signed in with ${code}` } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', verify: [{ role: 'status', name: 'Status', check: 'exact', expected: 'Verified' }], summary: `signed in with ${code}` } }];
     });
     const scene = (): ScriptedNode[] => {
       const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };

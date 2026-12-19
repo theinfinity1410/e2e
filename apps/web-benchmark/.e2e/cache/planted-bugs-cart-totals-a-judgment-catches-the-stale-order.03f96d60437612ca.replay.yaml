@@ -1,0 +1,48 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: "tests-agent/planted-bugs.e2e.ts::cart totals: a judgment catches the stale order summary"
+target: web
+
+prompt: increase the quantity of the first item in the cart by two
+summary: Increased the first cart item's quantity by two, from 1 to 3. Organic Cotton Tee now shows quantity 3 and a $60.00 line total.
+
+startPath: /e/cart-totals
+endPath: /e/cart-totals
+
+verify:
+  - testId: quantity-tee
+    check: exact
+    expected: "3"
+
+  - testId: line-total-tee
+    check: exact
+    expected: $60.00
+
+steps:
+  - name: tap
+    summary: tap button "+" in "Organic Cotton Tee"
+    target:
+      role: button
+      name: +
+      testId: increase-tee
+      within: Organic Cotton Tee
+
+  - name: tap
+    summary: tap button "+" in "Organic Cotton Tee"
+    target:
+      role: button
+      name: +
+      testId: increase-tee
+      within: Organic Cotton Tee
+
+metadata:
+  key: 03f96d60437612cade7c6bd1d0ec291efb69e030fa2c6fd77cb84aa3e3acdf0c
+  recordedAt: 2026-12-18T22:44:39.453Z
+  call: c03577edb94e7f3f09bb7b99f223f8944a1e1489ba095c151eddff18b0bfae8f
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: f1db572c5a239861ad641c3055f53032cf9120279adf8c6d97d02d7cbcb8fde4

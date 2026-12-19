@@ -1,3 +1,10 @@
+/**
+ * `validateJudgmentResponse` and `schema/agent-judgment-v2.schema.json` give
+ * the same answer for every input. The schema wins on divergence, so a case
+ * that fails here is a runtime bug. The provider-facing `JUDGMENT_SCHEMA`,
+ * the copy a recording model fills, requires an explicit evidence array.
+ */
+
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +53,10 @@ const cases: readonly { readonly name: string; readonly value: unknown; readonly
   { name: 'an explanation of 8192 lone surrogates', value: judgment({ explanation: LONE_SURROGATE.repeat(8192) }), accepted: true },
   { name: 'an explanation of 8193 lone surrogates', value: judgment({ explanation: LONE_SURROGATE.repeat(8193) }), accepted: false },
   { name: 'an extra key', value: judgment({ confidence: 0.9 }), accepted: false },
+  { name: 'no cacheable evidence', value: judgment({ verify: [] }), accepted: true },
+  { name: 'observed evidence', value: judgment({ verify: [{ node: 'n4', check: 'checked' }] }), accepted: true },
+  { name: 'invented expected text', value: judgment({ verify: [{ node: 'n4', check: 'exact', expected: 'Paid' }] }), accepted: false },
+  { name: 'too many checks', value: judgment({ verify: Array.from({ length: 7 }, () => ({ node: 'n4', check: 'exact' })) }), accepted: false },
   { name: 'a verdict outside the enum', value: judgment({ verdict: 'true' }), accepted: false },
   { name: 'a boolean verdict', value: judgment({ verdict: true }), accepted: false },
   { name: 'a null verdict', value: judgment({ verdict: null }), accepted: false },
@@ -58,9 +69,9 @@ const cases: readonly { readonly name: string; readonly value: unknown; readonly
 ];
 
 describe('agent-judgment-2', () => {
-  it.each(cases)('$name: the wire schema, the provider schema, and the runtime agree', ({ value, accepted }) => {
+  it.each(cases)('$name: judgment validation and recording requirements', ({ value, accepted }) => {
     expect(wireSchema(value), 'wire schema').toBe(accepted);
-    expect(providerSchema(value), 'provider schema').toBe(accepted);
+    expect(providerSchema(value), 'recording schema').toBe(accepted && Object.hasOwn(Object(value), 'verify'));
     expect(validateJudgmentResponse(value).ok, 'runtime').toBe(accepted);
   });
 });

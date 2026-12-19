@@ -1,0 +1,52 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Error Recovery
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: retry the failed load, then delete the draft and confirm"
+summary: Retried the failed draft load, then deleted the draft and confirmed. The screen confirms “Draft deleted.”
+
+startPath: dev.e2e.benchmark-ios / Error Recovery
+endPath: dev.e2e.benchmark-ios / Error Recovery
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Draft deleted
+
+steps:
+  - name: tap
+    summary: tap other "Retry"
+    target:
+      role: other
+      name: Retry
+      testId: retry-button
+      selector: id=retry-button
+
+  - name: tap
+    summary: tap other "Delete draft"
+    target:
+      role: other
+      name: Delete draft
+      testId: delete-draft
+      selector: id=delete-draft
+
+  - name: tap
+    summary: tap other "Delete"
+    target:
+      role: other
+      name: Delete
+      testId: confirm-delete
+      selector: id=confirm-delete
+
+metadata:
+  key: 6cd412c2f1c345526ec37f15cf29d37e152fc8f1c195667fd4207325b7ec6284
+  recordedAt: 2026-12-18T22:43:02.892Z
+  call: 33fe2c20c348eb70cad7112aed3566e32f2e96a1dc26769309288e82306e2011
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: a76d6b1c48b2578b4fe42ea33f74a170d6089221a2bd0039194e449d4b73caee

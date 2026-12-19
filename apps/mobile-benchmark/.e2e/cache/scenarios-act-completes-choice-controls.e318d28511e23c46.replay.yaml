@@ -1,0 +1,88 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Choice Controls
+target: android-emulator
+
+prompt: "Complete this scenario as the screen instructs: order a Medium pizza with exactly Cheese and Olives, enable rush delivery, dismiss the keyboard, and place the order"
+summary: "Selected Medium, checked exactly Cheese and Olives, enabled rush delivery, dismissed the keyboard, and placed the order. The confirmation reads “Order placed: Medium with Cheese, Olives (rush)”."
+
+startPath: dev.e2e.benchmark-android
+endPath: dev.e2e.benchmark-android
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: "Order placed: Medium with Cheese, Olives (rush)"
+
+steps:
+  - name: check
+    summary: check checkbox "Cheese" in "Order a Medium pizza with exactly Chees…"
+    target:
+      role: checkbox
+      name: Cheese
+      testId: topping-cheese
+      selector: id=topping-cheese
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+    checked: true
+
+  - name: check
+    summary: check checkbox "Olives" in "Order a Medium pizza with exactly Chees…"
+    target:
+      role: checkbox
+      name: Olives
+      testId: topping-olives
+      selector: id=topping-olives
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+    checked: true
+
+  - name: check
+    summary: check switch "rush-delivery" in "Order a Medium pizza with exactly Chees…"
+    target:
+      role: switch
+      testId: rush-delivery
+      selector: id=rush-delivery
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+    checked: true
+
+  - name: tap
+    summary: tap radio "Medium" in "Order a Medium pizza with exactly Chees…"
+    target:
+      role: radio
+      name: Medium
+      testId: size-medium
+      selector: id=size-medium
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+
+  - name: tap
+    summary: tap textbox "Ring the doorbell twice" in "Order a Medium pizza with exactly Chees…"
+    target:
+      role: textbox
+      name: Ring the doorbell twice
+      testId: delivery-notes
+      placeholder: Ring the doorbell twice
+      selector: id=delivery-notes
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+
+  - name: dismissKeyboard
+    summary: dismiss the keyboard
+
+  - name: tap
+    summary: tap group "Place order" in "Order a Medium pizza with exactly Chees…"
+    target:
+      role: group
+      name: Place order
+      testId: place-order
+      selector: id=place-order
+      within: Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then…
+
+metadata:
+  key: e318d28511e23c46b2f37c61f2d029fa5b692c8723722b0be2c89d594800c720
+  recordedAt: 2026-12-18T22:45:03.276Z
+  call: 9d30886245bd26e813025a8f8e5ec2a5d4209bf0e3a4d4255adfafa6dba3ef3e
+  context: da62c78e70ffad4012f74505f60ed56ad524c1a01b866cd5f5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: f1a98d1395a3892690d1823daa18d8f934c596c16bf508bfd6f1f54b91240ab1

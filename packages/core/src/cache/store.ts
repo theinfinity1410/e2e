@@ -1,18 +1,59 @@
+/**
+ * Trace entry storage.
+ *
+ * One YAML recording per key under `.e2e/cache/`, named for the test it was
+ * recorded in and the head of the key digest
+ * (`checkout-pays-by-card.3f2a9c1d0b7e4a51.replay.yaml`); the full digest is
+ * inside the file and must match. Reads fail closed: an oversized,
+ * unparseable, or mismatched file is a miss, never a repair. Writes go
+ * through a temporary file and an atomic rename, so a crashed or concurrent
+ * writer cannot leave a torn entry behind.
+ *
+ * A recording a person edited (`recording-yaml.ts`) belongs to them: it
+ * replays like any other, but a run never overwrites or evicts it, and
+ * neither does it replace a file it cannot read. Only an explicit
+ * `e2e cache clear` removes those.
+ *
+ * There is no locking. Two writers only ever collide on a key when the same
+ * step runs concurrently on the same path, and then they are writing the same
+ * flow, so last-write-wins is the correct outcome rather than a hazard.
+ *
+ * The interface exists so a remote store — the cloud's shared cache — can
+ * replace the filesystem without the harness noticing.
+ */
+
 import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { writeFileAtomic } from '../internal/atomic-write.ts';
 import { errorMessage } from '../internal/errors.ts';
-import { buildTraceEntry, type ActionTrace, type TraceEntry } from './trace.ts';
+import { parseRecording, RECORDING_NAME_HASH_CHARS, RECORDING_SUFFIX, recordingSlug, serializeRecording } from './recording-yaml.ts';
+import { buildTraceEntry, TRACE_SCHEMA_VERSION, type ActionTrace, type TraceEntry } from './trace.ts';
 import { readTraceEntry } from './trace-read.ts';
 
 export const MAX_CACHE_WIRE_BYTES = 1_048_576;
 
 const KEY_HASH = /^[a-f0-9]{64}$/u;
 
+/** A recording's file name: slug, digest head, suffix. Nothing in it can name another directory. */
+const RECORDING_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.([a-f0-9]{16})\.replay\.yaml$/u;
+
+/** Files earlier releases wrote, which no longer replay: a JSON entry per key digest and its writer's leftovers. */
+const LEGACY_FILE = /^[a-f0-9]{64}\.json(?:\.[a-f0-9]{16}\.tmp)?$/u;
+
+/** A crashed writer's leftover from `writeFileAtomic`. */
+const TEMPORARY_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-f0-9]{16}\.replay\.yaml\.[a-f0-9]{16}\.tmp$/u;
+
 export type CacheReadResult =
-  | { readonly status: 'hit'; readonly entry: TraceEntry; readonly bytes: number }
+  | {
+      readonly status: 'hit';
+      readonly entry: TraceEntry;
+      readonly bytes: number;
+      /** Set when a person changed the recording after it was written; a file store never overwrites or evicts it. */
+      readonly edited?: boolean;
+    }
   | { readonly status: 'miss' }
-  | { readonly status: 'invalid'; readonly reason: string; readonly bytes?: number };
+  | { readonly status: 'invalid'; readonly reason: string; readonly bytes?: number; readonly edited?: boolean };
 
 /** Where the replay cache keeps its entries: the file store by default, or a host's own through `cache.store`. */
 export interface CacheStore {
@@ -31,10 +72,43 @@ export interface CacheStore {
   delete?(keyHash: string): Promise<void>;
 }
 
+/** Validate custom store results just like local files. An unavailable store leaves the step live. */
+export async function readRecording(store: CacheStore, keyHash: string): Promise<CacheReadResult | undefined> {
+  try {
+    const read = await store.read(keyHash);
+    if (read.status !== 'hit') return read;
+    const entry = readTraceEntry(read.entry);
+    if (entry) return { ...read, entry };
+    return { status: 'invalid', reason: 'the store returned a malformed recording', ...(read.edited && { edited: true }) };
+  } catch {
+    return undefined;
+  }
+}
+
 export interface FileCacheStoreOptions {
   readonly directory: string;
   readonly maxBytes: number;
   readonly writable: boolean;
+}
+
+/** One recording file in the store directory and what reading it gave. */
+export interface StoredRecording {
+  readonly name: string;
+  /** The key digest the file records, when it could be read. */
+  readonly keyHash?: string;
+  readonly read: Exclude<CacheReadResult, { readonly status: 'miss' }>;
+}
+
+/**
+ * What a file in a store directory is to the store: a recording, a file an
+ * earlier release wrote that must be recorded again, a crashed writer's
+ * leftover, or none of these (undefined), which the store never touches.
+ */
+export function storeFileKind(name: string): 'recording' | 'legacy' | 'temporary' | undefined {
+  if (RECORDING_FILE.test(name)) return 'recording';
+  if (LEGACY_FILE.test(name)) return 'legacy';
+  if (TEMPORARY_FILE.test(name)) return 'temporary';
+  return undefined;
 }
 
 export class FileCacheStore implements CacheStore {
@@ -50,75 +124,137 @@ export class FileCacheStore implements CacheStore {
   }
 
   async read(keyHash: string): Promise<CacheReadResult> {
-    const path = this.entryPath(keyHash);
-    if (path === undefined) return { status: 'invalid', reason: 'key hash is not a SHA-256 digest' };
-
-    let bytes: number;
-    try {
-      bytes = (await stat(path)).size;
-    } catch {
-      return { status: 'miss' };
+    if (!KEY_HASH.test(keyHash)) return { status: 'invalid', reason: 'key hash is not a SHA-256 digest' };
+    const names = await this.namesFor(keyHash);
+    if (names.length > 1) return { status: 'invalid', reason: `${names.length} recordings share this key: ${names.join(', ')}` };
+    if (names[0] === undefined) return { status: 'miss' };
+    const file = await this.readRecording(names[0]);
+    if (file === undefined) return { status: 'miss' };
+    if (file.read.status === 'hit' && file.keyHash !== keyHash) {
+      return { status: 'invalid', reason: `${names[0]} records another key`, bytes: file.read.bytes };
     }
-    if (bytes > this.maxBytes) {
-      return {
-        status: 'invalid',
-        reason: `cache entry is ${bytes} bytes, over the ${this.maxBytes}-byte limit`,
-        bytes,
-      };
-    }
-
-    let entry: TraceEntry | undefined;
-    try {
-      entry = readTraceEntry(JSON.parse(await readFile(path, 'utf8')));
-    } catch (cause) {
-      return { status: 'invalid', reason: `cache entry is unreadable: ${errorMessage(cause)}`, bytes };
-    }
-    if (entry === undefined) {
-      return { status: 'invalid', reason: 'cache entry is not a replayable trace-1 entry', bytes };
-    }
-    return { status: 'hit', entry, bytes };
+    return file.read;
   }
 
-  async write(keyHash: string, payload: ActionTrace): Promise<{ bytes: number } | undefined> {
-    if (!this.writable) return undefined;
-    const path = this.entryPath(keyHash);
-    if (path === undefined) return undefined;
+  async write(keyHash: string, payload: ActionTrace, prompt?: string): Promise<{ bytes: number } | undefined> {
+    if (!this.writable || !KEY_HASH.test(keyHash)) return undefined;
 
-    const serialized = `${JSON.stringify(buildTraceEntry(payload), null, 2)}\n`;
+    const existing = await this.namesFor(keyHash);
+    if (existing.length > 1) return undefined;
+    if (existing[0] !== undefined && !(await this.replaceable(existing[0], keyHash))) return undefined;
+    // An existing file keeps its name, even one a person renamed.
+    const name = existing[0] ?? `${recordingSlug(payload.recordedFor)}.${keyHash.slice(0, RECORDING_NAME_HASH_CHARS)}${RECORDING_SUFFIX}`;
+
+    const serialized = serializeRecording(keyHash, buildTraceEntry(payload), prompt);
+    if (serialized === undefined) return undefined;
     const bytes = Buffer.byteLength(serialized, 'utf8');
     if (bytes > this.maxBytes) return undefined;
 
     await mkdir(this.directory, { recursive: true });
-    await writeFileAtomic(path, serialized, { mode: 0o600 });
+    await writeFileAtomic(join(this.directory, name), serialized, { mode: 0o600 });
     return { bytes };
   }
 
+  /** Rejects rather than delete a recording a person edited or that cannot be read. */
   async delete(keyHash: string): Promise<void> {
-    if (!this.writable) return;
-    const path = this.entryPath(keyHash);
-    if (path === undefined) return;
+    if (!this.writable || !KEY_HASH.test(keyHash)) return;
+    const names = await this.namesFor(keyHash);
+    if (names.length > 1) throw new Error(`${names.length} recordings share key ${keyHash}; none was evicted`);
+    if (names[0] === undefined) return;
+    if (!(await this.replaceable(names[0], keyHash))) {
+      throw new Error(`${names[0]} was edited or cannot be read, so it is kept`);
+    }
     try {
-      await unlink(path);
+      await unlink(join(this.directory, names[0]));
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
     }
   }
 
-  async keyHashes(): Promise<string[]> {
-    let names: string[];
+  /** Every recording-named file in the directory, read, in name order; none when the directory does not exist. */
+  async recordings(): Promise<StoredRecording[]> {
+    const recordings: StoredRecording[] = [];
+    for (const name of (await this.names()).toSorted()) {
+      if (!RECORDING_FILE.test(name)) continue;
+      const recording = await this.readRecording(name);
+      if (recording !== undefined) recordings.push(recording);
+    }
+    return recordings;
+  }
+
+  private async names(): Promise<string[]> {
     try {
-      names = await readdir(this.directory);
+      return await readdir(this.directory);
     } catch (cause) {
       if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw cause;
     }
-    return names.flatMap((name) => {
-      const keyHash = name.endsWith('.json') ? name.slice(0, -'.json'.length) : undefined;
-      return keyHash !== undefined && KEY_HASH.test(keyHash) ? [keyHash] : [];
-    });
   }
 
-  private entryPath(keyHash: string): string | undefined {
-    return KEY_HASH.test(keyHash) ? join(this.directory, `${keyHash}.json`) : undefined;
+  /**
+   * The recording files whose name carries this key's digest head. Names
+   * come from the directory listing and must match `RECORDING_FILE`, so no
+   * caller-supplied text ever becomes a path component.
+   */
+  private async namesFor(keyHash: string): Promise<string[]> {
+    const head = keyHash.slice(0, RECORDING_NAME_HASH_CHARS);
+    return (await this.names()).filter((name) => RECORDING_FILE.exec(name)?.[1] === head).toSorted();
+  }
+
+  /** Reads one recording file; undefined when it vanished since the listing. */
+  private async readRecording(name: string): Promise<StoredRecording | undefined> {
+    const loaded = await this.load(name);
+    if (loaded === undefined) return undefined;
+    if ('reason' in loaded) return { name, read: { status: 'invalid', ...loaded } };
+    const { text, bytes } = loaded;
+    const parsed = parseRecording(text);
+    if (parsed === undefined) return { name, read: { status: 'invalid', reason: `${name} is not a single plain YAML mapping`, bytes, edited: true } };
+    // A key whose head is not the one in the name would be unreachable by `read`, so it does not count.
+    const head = RECORDING_FILE.exec(name)?.[1];
+    const keyHash = typeof parsed.keyHash === 'string' && KEY_HASH.test(parsed.keyHash) && parsed.keyHash.startsWith(head ?? '-') ? parsed.keyHash : undefined;
+    const entry = readTraceEntry(parsed.entry);
+    // A typo in an edited selector or path must never drop a constraint.
+    if (keyHash === undefined || entry === undefined || !isDeepStrictEqual(parsed.entry, entry)) {
+      return {
+        name,
+        ...(keyHash === undefined ? {} : { keyHash }),
+        read: { status: 'invalid', reason: `${name} is not a replayable ${TRACE_SCHEMA_VERSION} entry`, bytes, ...(parsed.edited ? { edited: true } : {}) },
+      };
+    }
+    return { name, keyHash, read: { status: 'hit', entry, bytes, ...(parsed.edited ? { edited: true } : {}) } };
+  }
+
+  /**
+   * Whether an automatic write or eviction may replace this file: only one
+   * e2e wrote, left unchanged, for this very key. A file from an older
+   * schema qualifies; an edited, unparseable, or oversized one does not.
+   */
+  private async replaceable(name: string, keyHash: string): Promise<boolean> {
+    const loaded = await this.load(name);
+    if (loaded === undefined) return true;
+    if ('reason' in loaded) return false;
+    const parsed = parseRecording(loaded.text);
+    return parsed !== undefined && !parsed.edited && parsed.keyHash === keyHash;
+  }
+
+  /**
+   * The file's text, a reason it cannot be read, or undefined when it is
+   * gone. The size is checked before the read, so an oversized file is never
+   * pulled into memory.
+   */
+  private async load(name: string): Promise<{ text: string; bytes: number } | { reason: string; bytes?: number } | undefined> {
+    const path = join(this.directory, name);
+    let bytes: number;
+    try {
+      bytes = (await stat(path)).size;
+    } catch {
+      return undefined;
+    }
+    if (bytes > this.maxBytes) return { reason: `recording is ${bytes} bytes, over the ${this.maxBytes}-byte limit`, bytes };
+    try {
+      return { text: await readFile(path, 'utf8'), bytes };
+    } catch (cause) {
+      return { reason: `recording is unreadable: ${errorMessage(cause)}`, bytes };
+    }
   }
 }

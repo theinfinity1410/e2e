@@ -36,15 +36,16 @@ function firstSetUp(calls: Calls): StepExecutor {
       const observation = await context.observe();
       calls.statuses.push(/status "Setup"[^\n]*/.exec(observation.text)?.[0] ?? '');
       await context.actions.tap({ id: nodeIdFor(observation.text, /button "Set up"/) });
-      return { status: 'passed' as const, summary: 'pressed Set up' };
+      return { status: 'passed' as const, summary: 'pressed Set up', verify: [{ role: 'status', name: 'Setup', check: 'exact', expected: 'Setup opened' }] };
     },
   };
 }
 
-function recordedTargets(project: FixtureProject): Record<string, TraceTargetDescriptor | undefined> {
+/** The recorded target of the entry each test wrote, by test title. */
+async function recordedTargets(project: FixtureProject): Promise<Record<string, TraceTargetDescriptor | undefined>> {
   const targets: Record<string, TraceTargetDescriptor | undefined> = {};
-  for (const { entry } of readEntries(project)) {
-    const title = decodeURIComponent(entry.payload.recordedFor?.testId.split('::').at(-1) ?? '');
+  for (const { entry } of await readEntries(project)) {
+    const title = entry.payload.recordedFor?.testId.split('::').at(-1) ?? '';
     const [first] = entry.payload.actions;
     targets[title] = first?.name === 'tap' ? first.target : undefined;
   }
@@ -84,9 +85,16 @@ describe('trace cache: the recorded control is gone and its twin is left', () =>
   it('hands the step back with nothing pressed, with or without test ids', async () => {
     const first = await runExisting(project, options());
     expect(first.exitCode).toBe(0);
-    const targets = recordedTargets(project);
+    const targets = await recordedTargets(project);
     expect(targets['sets up without test ids']).toEqual({ role: 'button', name: 'Set up', position: { index: 0, of: 2 } });
-    expect(targets['sets up by test id']).toMatchObject({ role: 'button', name: 'Set up', testId: 'setup-primary' });
+    expect(targets['sets up by test id']).toEqual({ role: 'button', testId: 'setup-primary' });
+
+    app.setVariant('renamed');
+    const renamed = await runExisting(project, { ...options(), runOptions: { strictCache: true } });
+    expect(renamed.exitCode).toBe(0);
+    expect(runs.at(-1)!.statuses).toEqual([]);
+
+    const refusal = (title: string) => title === 'sets up by test id' ? 'target-not-found' : 'target-ambiguous';
 
     app.setVariant('b');
     const strict = await withAcceleratedClock(() => runExisting(project, { ...options(), runOptions: { strictCache: true } }));
@@ -94,7 +102,7 @@ describe('trace cache: the recorded control is gone and its twin is left', () =>
     for (const title of ['sets up without test ids', 'sets up by test id']) {
       const step = resultByTitle(strict, title).attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!;
       expect(step.error?.code, title).toBe('REPLAY_STALE');
-      expect(step.cache, title).toMatchObject({ reason: 'target-ambiguous', replayedActions: 0 });
+      expect(step.cache, title).toMatchObject({ reason: refusal(title), replayedActions: 0 });
     }
     expect(runs.at(-1)!.statuses).toEqual([]);
 
@@ -102,7 +110,7 @@ describe('trace cache: the recorded control is gone and its twin is left', () =>
     expect(second.exitCode).toBe(0);
     for (const title of ['sets up without test ids', 'sets up by test id']) {
       const step = resultByTitle(second, title).attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!;
-      expect(step.cache, title).toMatchObject({ mode: 'missed', reason: 'target-ambiguous', replayedActions: 0 });
+      expect(step.cache, title).toMatchObject({ mode: 'missed', reason: refusal(title), replayedActions: 0 });
     }
     expect(runs.at(-1)!.statuses).toEqual(['status "Setup" text="Not started"', 'status "Setup" text="Not started"']);
   }, 240_000);
@@ -121,7 +129,7 @@ describe('trace cache: one step presses two twins from one look', () => {
       const observation = await context.observe();
       const ids = [...observation.text.matchAll(/#(\S+) button "Remove"/g)].map((match) => match[1]!);
       for (const id of ids) await context.actions.tap({ id });
-      return { status: 'passed' as const, summary: `removed ${String(ids.length)}` };
+      return { status: 'passed' as const, summary: `removed ${String(ids.length)}`, verify: [{ role: 'status', name: 'Removed', check: 'exact', expected: '2 removed' }] };
     },
   });
 
@@ -166,7 +174,8 @@ test('removes both drafts', async ({ agent, screen }) => {
     const first = options();
     expect((await runExisting(project, first.run)).exitCode).toBe(0);
     expect(first.calls[0]).toBe(1);
-    const [entry] = readEntries(project);
+    // The second press was addressed from the look the first one ran from, so its count is marked.
+    const [entry] = await readEntries(project);
     expect(entry!.entry.payload.actions.map((action) => (action.name === 'tap' ? action.target : undefined))).toEqual([
       { role: 'button', name: 'Remove', position: { index: 0, of: 2 } },
       { role: 'button', name: 'Remove', position: { index: 1, of: 2 }, countedOnEarlierLook: true },
@@ -193,7 +202,7 @@ describe('trace cache: one step presses two twins with a look between', () => {
         const ids = [...observation.text.matchAll(/#(\S+) button "Set up"/g)].map((match) => match[1]!);
         await context.actions.tap({ id: ids[index]! });
       }
-      return { status: 'passed' as const, summary: 'pressed both' };
+      return { status: 'passed' as const, summary: 'pressed both', verify: [{ role: 'status', name: 'Setup', check: 'exact', expected: '2 opened' }] };
     },
   };
 
@@ -203,9 +212,9 @@ describe('trace cache: one step presses two twins with a look between', () => {
       'tests/both.e2e.ts': `import { test, expect } from 'e2e';
 
 test('sets up both', async ({ agent, screen }) => {
-  await screen.navigate('/setup-twins');
+  await screen.navigate('/setup-twins?variant=count');
   await agent.act('set up both integrations');
-  await expect(screen.getByRole('status')).toHaveText('Setup opened');
+  await expect(screen.getByRole('status')).toHaveText('2 opened');
 });
 `,
     });
@@ -222,7 +231,7 @@ test('sets up both', async ({ agent, screen }) => {
       config: { tests: 'tests/**/*.e2e.ts', reporters: ['json'] as const, workers: 1, agents: { default: { executor: lookBetween } }, cache: 'read-write' as const },
     });
     expect(run.exitCode).toBe(0);
-    const [entry] = readEntries(project);
+    const [entry] = await readEntries(project);
     expect(entry!.entry.payload.actions.map((action) => (action.name === 'tap' ? action.target : undefined))).toEqual([
       { role: 'button', name: 'Set up', position: { index: 0, of: 2 } },
       { role: 'button', name: 'Set up', position: { index: 1, of: 2 } },
@@ -241,7 +250,7 @@ describe('trace cache: one step presses a twin and a lone control from one look'
       const observation = await context.observe();
       await context.actions.tap({ id: nodeIdFor(observation.text, /button "Set up"/) });
       await context.actions.tap({ id: nodeIdFor(observation.text, /button "Done"/) });
-      return { status: 'passed' as const, summary: 'set up and done' };
+      return { status: 'passed' as const, summary: 'set up and done', verify: [{ role: 'status', name: 'Setup', check: 'exact', expected: 'Setup opened' }] };
     },
   };
 
@@ -270,7 +279,7 @@ test('sets up and finishes', async ({ agent, screen }) => {
       config: { tests: 'tests/**/*.e2e.ts', reporters: ['json'] as const, workers: 1, agents: { default: { executor: oneLook } }, cache: 'read-write' as const },
     });
     expect(run.exitCode).toBe(0);
-    const [entry] = readEntries(project);
+    const [entry] = await readEntries(project);
     expect(entry!.entry.payload.actions.map((action) => (action.name === 'tap' ? action.target : undefined))).toEqual([
       { role: 'button', name: 'Set up', position: { index: 0, of: 2 } },
       { role: 'button', name: 'Done' },
@@ -300,7 +309,7 @@ describe('trace cache: a press right after scrolling to text', () => {
         await context.observe();
         await context.actions.scrollUntil('Set up', 'down');
         await context.actions.tap({ id: 'first' });
-        return { status: 'passed' as const, summary: 'pressed Set up' };
+        return { status: 'passed' as const, summary: 'pressed Set up', verify: [{ role: 'status', name: 'Setup', check: 'exact', expected: 'Setup opened' }] };
       },
     };
     const project = createProject({
@@ -322,7 +331,7 @@ test('scrolls and sets up', async ({ app, agent, screen }) => {
         },
       });
       expect(run.exitCode, JSON.stringify(run.report.run.errors)).toBe(0);
-      const [entry] = readEntries(project);
+      const [entry] = await readEntries(project);
       const tap = entry!.entry.payload.actions.find((action) => action.name === 'tap');
       expect(tap?.name === 'tap' ? tap.target : undefined).toEqual({ role: 'button', name: 'Set up', within: 'Not started', position: { index: 0, of: 2 } });
     } finally {
@@ -352,7 +361,7 @@ test('scrolls and sets up', async ({ app, agent, screen }) => {
         await context.actions.tap({ id: 'first' });
         await context.actions.scrollUntil('Set up', 'down');
         await context.actions.tap({ id: 'second' });
-        return { status: 'passed' as const, summary: 'pressed Set up twice' };
+        return { status: 'passed' as const, summary: 'pressed Set up twice', verify: [{ role: 'status', name: 'Setup', check: 'exact', expected: 'Setup opened' }] };
       },
     };
     const project = createProject({
@@ -374,7 +383,7 @@ test('sets up twice', async ({ app, agent, screen }) => {
         },
       });
       expect(run.exitCode, JSON.stringify(run.report.run.errors)).toBe(0);
-      const [entry] = readEntries(project);
+      const [entry] = await readEntries(project);
       const last = entry!.entry.payload.actions.findLast((action) => action.name === 'tap');
       expect(last?.name === 'tap' ? last.target : undefined).toMatchObject({ position: { index: 1, of: 2 }, countedOnEarlierLook: true });
     } finally {

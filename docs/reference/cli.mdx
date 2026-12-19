@@ -1618,9 +1618,9 @@ bunx e2e cache ls --config packages/web/e2e.config.ts
 
 | Command | Prints |
 | --- | --- |
-| `e2e cache ls` | One row per entry: the test and target it was recorded for, the first 12 characters of its instruction digest, its age, and how many actions a replay would run (`(truncated)` when recording hit the action cap). Rows are grouped by test, then target, oldest first. |
-| `e2e cache stats` | The store directory, the number of readable entries, their total size, and the number of unreadable files when there are any. |
-| `e2e cache clear` | Deletes every cache file, then the directory when nothing else is left in it, and reports how many files went. |
+| `e2e cache ls` | Each recording's test, target, age, steps and filename. Hand-edited files are marked `(edited)`. |
+| `e2e cache stats` | The directory, number and size of recordings, and counts of edited, unreadable and legacy files. |
+| `e2e cache clear` | Removes recordings, including hand-edited files and legacy JSON entries. Removes the directory if empty. |
 
 | Option | Description |
 | --- | --- |
@@ -1628,9 +1628,9 @@ bunx e2e cache ls --config packages/web/e2e.config.ts
 | `--cache-dir <dir>` | The store directory. Default: `E2E_CACHE_DIR`, then `cache.dir`, then `.e2e/cache/`. |
 
 ```text
-TEST                             TARGET  INSTRUCTION   AGE  ACTIONS
-tests/billing.e2e.ts::upgrades   web     4f1c0a9d3b62  2h   4
-tests/signup.e2e.ts::signs%20up  web     9ab7715ce004  3d   7 (truncated)
+TEST                            TARGET  AGE  STEPS  FILE
+tests/billing.e2e.ts::upgrades  web     2h   4      billing-upgrades.4f1c0a9d3b62ccfb.replay.yaml
+tests/signup.e2e.ts::signs up   web     3d   7      signup-signs-up.9ab7715ce00419bc.replay.yaml (edited)
 ```
 
 - An entry with no recorded provenance prints `-` in those columns and still

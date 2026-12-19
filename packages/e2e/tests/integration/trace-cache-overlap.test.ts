@@ -18,13 +18,13 @@ function counter() {
       calls.count += 1;
       const observation = await context.observe();
       await context.actions.tap({ id: nodeIdFor(observation.text, /button "Increment"/) });
-      return { status: 'passed', summary: 'incremented' };
+      return { status: 'passed', summary: 'incremented', verify: [{ role: 'status', name: 'Counter', check: 'exact', expected: '1' }] };
     },
   };
   return { config: { targets: [counterTarget('fake')], agents: { default: { executor } }, cache: 'read-write' as const }, calls };
 }
 
-it.each(['same client', 'other client', 'nested hook'])('only saves completed acts when steps overlap (%s)', async (where) => {
+it.each(['same client', 'other client', 'nested hook'])('saves both verified acts when steps overlap (%s)', async (where) => {
   const project = createProject({ 'tests/overlap.e2e.ts': `import { test, expect } from 'e2e';
     test('overlap', async ({ app, agent, screen, launch }) => {
       await app.open();
@@ -55,16 +55,16 @@ it.each(['same client', 'other client', 'nested hook'])('only saves completed ac
       expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
       const acts = attempt.steps.filter((step) => step.api === 'agent.act');
       expect(acts.map((step) => [step.actor, step.cache?.mode, step.cache?.write])).toEqual([
-        ['reviewer', 'missed', 'unconfirmed'],
+        ['reviewer', replay ? 'self-finalized' : 'missed', replay ? 'kept' : 'saved'],
         [undefined, replay ? 'self-finalized' : 'missed', replay ? 'kept' : 'saved'],
       ]);
-      expect(readEntries(project)).toHaveLength(1);
+      expect(await readEntries(project)).toHaveLength(2);
     }
-    expect(calls.count).toBe(3);
+    expect(calls.count).toBe(2);
   } finally { project.cleanup(); }
 });
 
-it('evicts a replay when the only check runs inside the acting client\'s hook', async () => {
+it('keeps a verified replay when the only assertion runs inside the acting client\'s hook', async () => {
   const project = createProject({ 'tests/hook.e2e.ts': `import { test, expect } from 'e2e';
     test('hook', async ({ app, screen, launch }) => {
       await app.open();
@@ -84,17 +84,23 @@ it('evicts a replay when the only check runs inside the acting client\'s hook', 
     for (const replay of [false, true]) {
       const attempt = resultByTitle(await runExisting(project, { config }), 'hook').attempts[0]!;
       expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
-      expect(attempt.steps.find((step) => step.api === 'agent.act')?.cache?.write).toBe(replay ? 'evicted' : 'saved');
-      expect(readEntries(project)).toHaveLength(replay ? 0 : 1);
+      expect(attempt.steps.find((step) => step.api === 'agent.act')?.cache?.write).toBe(replay ? 'kept' : 'saved');
+      expect(await readEntries(project)).toHaveLength(1);
     }
     expect(calls.count).toBe(1);
   } finally { project.cleanup(); }
 });
 
-function checkoutSessions(executor: StepExecutor) {
+/** Shared project and cache across independent launches of the same checkout. */
+function checkoutSessions(executor: StepExecutor, preceding?: string) {
   const project = createProject({ 'package.json': '{}' });
+  let priming = false;
+  const withHistory: StepExecutor = {
+    ...executor,
+    runStep: async (ctx) => priming ? { status: 'passed', summary: 'ready' } : executor.runStep(ctx),
+  };
   const runtime = prepare(createFakeEngine({ scene: shop }).engine, {
-    cwd: project.dir, agents: { default: { executor } }, cache: 'read-write',
+    cwd: project.dir, agents: { default: { executor: withHistory } }, cache: 'read-write',
   });
   onTestFinished(async () => {
     await runtime.dispose();
@@ -105,12 +111,22 @@ function checkoutSessions(executor: StepExecutor) {
     await session.screen.navigate('/');
     return session;
   };
+  // Seed and probe under the same preceding instruction as the overlapping checkout.
+  const baseline = async () => {
+    const session = await open();
+    if (preceding) {
+      priming = true;
+      await session.agent.act(preceding);
+      priming = false;
+    }
+    return session;
+  };
   const seed = async () => {
-    await using session = await open();
+    await using session = await baseline();
     await session.agent.act('checkout');
     await session.screen.getByRole('status', 'Paid').waitFor();
   };
-  return { project, open, seed };
+  return { project, open, baseline, seed };
 }
 
 it.each([
@@ -133,7 +149,7 @@ it.each([
       return { status: 'failed', summary: 'missing sale' };
     },
   };
-  const { project, open, seed } = checkoutSessions(executor);
+  const { project, open, baseline, seed } = checkoutSessions(executor, failsFirst ? undefined : 'find sale');
   if (seeded) await seed();
   {
     await using session = await open();
@@ -158,8 +174,8 @@ it.each([
     await session.screen.getByRole('status', 'Paid').waitFor();
   }
   expect(brain.calls).toBe(1);
-  const retained = readEntries(project).length;
-  await using next = await open();
+  const retained = (await readEntries(project)).length;
+  await using next = await baseline();
   const result = await next.agent.act('checkout');
   expect([retained, result.cache?.mode]).toEqual(failsFirst ? [1, 'self-finalized'] : [0, 'missed']);
 });
@@ -175,7 +191,7 @@ describe.each(['serial', 'overlapping'])('%s failures after a checkout replay', 
     const entered = gate();
     const release = gate();
     const brain = scripted();
-    const { project, open, seed } = checkoutSessions({
+    const { project, open, baseline, seed } = checkoutSessions({
       ...brain,
       async runStep(context) {
         const instruction = context.step.instruction;
@@ -187,7 +203,7 @@ describe.each(['serial', 'overlapping'])('%s failures after a checkout replay', 
         if (instruction === 'offline') throw new AgentError('MODEL_PROVIDER_FAILED', 'offline');
         return { status: 'failed', summary: 'missing sale' };
       },
-    });
+    }, order === 'overlapping' ? first : undefined);
     await seed();
     {
       await using session = await open();
@@ -202,8 +218,8 @@ describe.each(['serial', 'overlapping'])('%s failures after a checkout replay', 
       if (checkBetween) await session.screen.getByRole('status', 'Paid').waitFor();
       if (second) await fail(second);
     }
-    const retained = readEntries(project).length;
-    await using next = await open();
+    const retained = (await readEntries(project)).length;
+    await using next = await baseline();
     const result = await next.agent.act('checkout');
     expect([retained, result.cache?.mode, brain.calls]).toEqual(kept ? [1, 'self-finalized', 1] : [0, 'missed', 2]);
   });

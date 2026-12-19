@@ -1,0 +1,44 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes debounced-search
+target: web
+
+prompt: "Complete this scenario as the page instructs: search for trail mix and add exactly the item the page asks for to the cart"
+summary: Searched for trail mix and selected Trail Mix 500 g; the page confirms it was added to the cart.
+
+startPath: /e/debounced-search
+endPath: /e/debounced-search
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Added Trail Mix 500 g to the cart
+
+steps:
+  - name: type
+    summary: type "trail mix" into combobox "Search snacks"
+    target:
+      role: combobox
+      name: Search snacks
+      testId: search-input
+      placeholder: Search snacks
+    value: trail mix
+
+  - name: tap
+    summary: tap option "Trail Mix 500 g"
+    target:
+      role: option
+      name: Trail Mix 500 g
+      testId: option-trail-mix-500-g
+
+metadata:
+  key: a9ae48b1a2922cbce454941352132cecb775b990194dd25d6d0ee0ede43af5fe
+  recordedAt: 2026-12-18T22:32:52.729Z
+  call: 8e13d2da2d744dd84ea3feb4f9839543b48969e3d690cb172fb62de8d6d44a22
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 2ca5523c1f97be7fe49b9abda5a0b2dd9e51404dfbfdbeb3e2eda006356b3564

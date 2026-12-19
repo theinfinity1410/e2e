@@ -59,6 +59,7 @@ describe('an anonymous target', () => {
   it('survives the trace reader with a count of one', () => {
     const entry = buildTraceEntry({
       actions: [{ name: 'type', summary: 'type "x" into textbox (1 of 1)', target: { role: 'textbox', position: { index: 0, of: 1 } }, value: 'x' }],
+      verify: [{ text: 'Saved', check: 'visible' }],
       executor: { name: 'test' },
       summary: 'typed',
       startPath: '/form',

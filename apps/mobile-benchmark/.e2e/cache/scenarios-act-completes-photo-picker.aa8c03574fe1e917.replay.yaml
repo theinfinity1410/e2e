@@ -1,0 +1,44 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Photo Picker
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: choose a photo and pick the most recent one from the library so it is attached as the receipt"
+summary: "Selected the most recent library photo (October 15, 10:27 AM). The expense screen confirms “Receipt attached: icon.png.”"
+
+startPath: dev.e2e.benchmark-ios / Photo Picker
+endPath: dev.e2e.benchmark-ios / Photo Picker
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: "Receipt attached: icon.png"
+
+steps:
+  - name: tap
+    summary: tap other "Choose photo"
+    target:
+      role: other
+      name: Choose photo
+      testId: choose-photo
+      selector: id=choose-photo
+
+  - name: tap
+    summary: tap image "Photo, October 15, 10:27 AM"
+    target:
+      role: image
+      name: Photo, October 15, 10:27 AM
+      testId: PXGGridLayout-Info
+      selector: id=PXGGridLayout-Info
+
+metadata:
+  key: aa8c03574fe1e91783db265df1fb9d62144b65a38f575a6dc2acc05f67f34159
+  recordedAt: 2026-12-18T22:42:35.604Z
+  call: 875c8ee5cd3023dd02d79832c4c3cd6b667d66a10884a630807638cc29baa784
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 179f30592bfa3d7b8e18bb9db74ad5dbcbd1bfd3bece44d94f350aaceba7d624

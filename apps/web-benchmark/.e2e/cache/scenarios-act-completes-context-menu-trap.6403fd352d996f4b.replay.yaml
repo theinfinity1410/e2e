@@ -1,0 +1,63 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes context-menu-trap
+target: web
+
+prompt: "Complete this scenario as the page instructs: rename the file report.pdf to summary.pdf in the file manager"
+summary: Renamed report.pdf to summary.pdf in the file manager; the page confirms “File renamed to summary.pdf.”
+
+startPath: /e/context-menu-trap
+endPath: /e/context-menu-trap
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: File renamed to summary.pdf
+
+  - text: summary.pdf
+    check: exact
+    expected: summary.pdf
+
+steps:
+  - name: secondaryTap
+    summary: secondary-tap node "report.pdf"
+    target:
+      text: report.pdf
+
+  - name: tap
+    summary: tap button "More actions for report.pdf"
+    target:
+      role: button
+      name: More actions for report.pdf
+      text: ⋯
+
+  - name: tap
+    summary: tap button "Rename"
+    target:
+      role: button
+      name: Rename
+
+  - name: type
+    summary: type "summary.pdf" into textbox "New file name"
+    target:
+      role: textbox
+      name: New file name
+    value: summary.pdf
+
+  - name: tap
+    summary: tap button "Save"
+    target:
+      role: button
+      name: Save
+
+metadata:
+  key: 6403fd352d996f4b0b37d48da02e9bcd40966068174ca0cc6f95e35db6aa8048
+  recordedAt: 2026-12-18T22:33:17.989Z
+  call: 69d1a7f921b9487dabf69004b8bffe750b060de9c761b40886f4f2bf6c210671
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 929defa0e7f2909006b81c066e9577fccd0936e29a2966aedf66a5a0291b3e55

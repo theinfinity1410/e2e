@@ -18,6 +18,16 @@ The rules below are for each step. A step ends when you call complete_step; then
 
 const RULES = `${SESSION_RULES}\n\n${BASE_RULES}\n\n${VERDICT_RULES}`;
 
+/** Opens a step that only judges whether its actions, which may already have run, reached the outcome. */
+const VERIFY_ONLY =
+  'Verify only: this step\'s actions may already have run, and the runner could not confirm their outcome. Do not act: no tap, type, press, scroll, navigation, or tool that changes anything. ' +
+  'Judge from the current screen alone whether it shows the outcome the step asks for: call complete_step with passed when it does, and failed when it does not or when you cannot tell.';
+
+/** Asks a step whose actions are recorded for replay for the checks that replay runs. */
+const RECORDING =
+  'This step is recorded for replay: with a passed verdict, send verify as complete_step describes it, written from a screen you saw after your last action.';
+
+/** How long a step waits for the turn of a step the runner gave up on to stop. */
 const LAST_TURN_GRACE_MS = 5_000;
 
 interface Held {
@@ -208,7 +218,15 @@ async function stepMessage(active: ActiveStep, tools: readonly ServedTool[], int
   const parts: string[] = [];
   if (introduction !== undefined) parts.push(...introduction.filter((part): part is string => part !== undefined && part.trim() !== ''));
   const { step } = ctx;
-  parts.push(`${step.kind === 'assert' ? 'Assertion' : 'Step'}: ${step.instruction}`);
+  const verifyOnly = ctx.verifyOnly === true;
+  const label = verifyOnly ? 'Step to verify, without acting' : 'Step';
+  parts.push(`${step.kind === 'assert' ? 'Assertion' : label}: ${step.instruction}`);
+  if (verifyOnly) {
+    parts.push(VERIFY_ONLY);
+    if (!ctx.replayedPrefix) parts.push('No action ran in this step. Its checks already passed on arrival. Fail if the goal requires a new action or a fresh result.');
+  } else if (ctx.recordChecks !== undefined && step.kind === 'act') {
+    parts.push(RECORDING);
+  }
   const params = plainParams(step.params);
   if (params !== undefined) parts.push(`Parameters: ${JSON.stringify(params)}`);
   if (step.secrets.length > 0) {
@@ -219,10 +237,11 @@ async function stepMessage(active: ActiveStep, tools: readonly ServedTool[], int
   if (ctx.ledger !== '') parts.push(`Steps completed so far in this test, including any replayed without you:\n${ctx.ledger}`);
   const prefix = ctx.replayedPrefix;
   if (prefix !== undefined) {
+    const judge = verifyOnly ? 'Judge the current screen; do not act.' : undefined;
     parts.push(
       prefix.replayedActions.length === 0
-        ? `A cached replay started this step and stopped (${prefix.stopReason}) before any recorded action completed. Continue from the current screen.`
-        : `A cached replay already performed these actions for this step: ${prefix.replayedActions.join('; ')}. It stopped (${prefix.stopReason}). Continue from the current screen; do not redo them.`,
+        ? `A cached replay started this step and stopped (${prefix.stopReason}) before any recorded action completed. ${judge ?? 'Continue from the current screen.'}`
+        : `A cached replay already performed these actions for this step: ${prefix.replayedActions.join('; ')}. It stopped (${prefix.stopReason}). ${judge ?? 'Continue from the current screen; do not redo them.'}`,
     );
     if (prefix.uncertainAction !== undefined) {
       parts.push(`This replayed action may have taken effect although it failed: ${prefix.uncertainAction}. Check the screen before doing anything like it again.`);

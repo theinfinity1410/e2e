@@ -1,0 +1,61 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes Text Input Variations
+target: ios-simulator
+
+prompt: "Complete this scenario as the screen instructs: fill the username, the 4-digit PIN, and at least ten characters of notes, then submit"
+summary: Entered username testuser, a 4-digit PIN, and notes exceeding 10 characters, then submitted. The screen confirms “Form submitted.”
+
+startPath: dev.e2e.benchmark-ios / Text Input Variations
+endPath: dev.e2e.benchmark-ios / Text Input Variations
+
+verify:
+  - testId: success-message
+    check: exact
+    expected: Form submitted
+
+steps:
+  - name: type
+    summary: type "testuser" into textbox "username-input"
+    target:
+      role: textbox
+      testId: username-input
+      selector: id=username-input
+    value: testuser
+
+  - name: type
+    summary: type "1234" into textbox "pin-input"
+    target:
+      role: textbox
+      testId: pin-input
+      selector: id=pin-input
+      inputPurpose: password
+    value: "1234"
+
+  - name: type
+    summary: type "These notes are at least ten characters." into textbox "notes-input"
+    target:
+      role: textbox
+      testId: notes-input
+      selector: id=notes-input
+    value: These notes are at least ten characters.
+
+  - name: tap
+    summary: tap other "Submit"
+    target:
+      role: other
+      name: Submit
+      testId: submit-button
+      selector: id=submit-button
+
+metadata:
+  key: a84458ec89933c037edbf34e1dddbb1b7c19795bfc1d4799f10001d8cc830822
+  recordedAt: 2026-12-18T22:36:32.540Z
+  call: 9ec38a33cad2f9a63ccb131bdd3b69b7157887d83ed575000a9f5050bc789110
+  context: da62c78e70ffad4012f7450548ee0460d524c1a08ead0e4af5f6d9ce
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 3be16dc23b7970acf870c9db9ff9902273633c93a5f649bcf80ba39219bcb656

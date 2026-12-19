@@ -649,7 +649,7 @@ test('blocked setup', () => test.setTimeout(10_000));
       const modelCalls = loopCalls.length;
       expect(modelCalls).toBeGreaterThan(before);
       expect(loopCalls[before]!.prompt).toContain('Test: increments the counter');
-      expect(entriesFor(project, counter.title)).toHaveLength(1);
+      expect(await entriesFor(project, counter.title)).toHaveLength(1);
 
       expect((await sessions.open({ test: 'tests/flows.e2e.ts' })).text).toMatch(/^Test "increments the counter" \(tests\/flows\.e2e\.ts:\d+\) passed/);
       await sessions.close('done');

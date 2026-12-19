@@ -1,0 +1,47 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: "tests-agent/planted-bugs.e2e.ts::wishlist: a judgment catches the lost saved items"
+target: web
+
+prompt: save the first product to the wishlist, then open the wishlist tab
+summary: Saved Weekly Desk Planner, then opened Wishlist. The tab shows Wishlist (1), but the panel displays “No saved items yet.”
+
+startPath: /e/wishlist
+endPath: /e/wishlist
+
+verify:
+  - testId: tab-wishlist
+    check: exact
+    expected: Wishlist (1)
+
+  - testId: wishlist-empty
+    check: exact
+    expected: No saved items yet.
+
+steps:
+  - name: tap
+    summary: tap button "♡ Save" in "Weekly Desk Planner $24.00"
+    target:
+      role: button
+      name: ♡ Save
+      testId: save-planner
+      within: Weekly Desk Planner $24.00
+
+  - name: tap
+    summary: tap button "Wishlist (1)"
+    target:
+      role: button
+      name: Wishlist (1)
+      testId: tab-wishlist
+
+metadata:
+  key: f447f89785850ecfc9fde538c6fb94376b9207d70a5019c5f4e2aef7da7f4d40
+  recordedAt: 2026-12-18T22:44:44.068Z
+  call: 4778ae8bf161d3380a4739bf0c63568436b547558c972147d3c5a1132f278bc2
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: 4da0f22aa366e19b21177751e310e4f4fbf98c75ca1fe677b590e7e7b4284a67

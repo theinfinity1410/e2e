@@ -6,7 +6,7 @@ description: "Learn how self-healing tests work in e2e, where a replayed agent s
 A self-healing test keeps passing even when the UI changes under a recorded
 `agent.act()` step. e2e replays the recording as far as it still matches the
 screen, then hands off to the live agent to finish the goal. In `read-write`
-mode, the updated flow is saved automatically once a later assertion passes.
+mode, the updated flow is saved automatically once the test passes.
 
 The run summary counts each step that healed this way as `handed off`:
 
@@ -30,13 +30,15 @@ test('applies a discount code', async ({ agent, screen }) => {
 ```
 
 1. Replay types `SUMMER` into the `Discount code` field without a model call.
-2. Replay looks for the recorded button `Apply`. The button is now
-   `Redeem`, so no control matches within 15 seconds. Replay stops with
+2. The button had no test ID, so replay looks for it by its recorded
+   name, `Apply`. It's now called `Redeem`, so no control matches within
+   15 seconds. Replay stops with
    `target-not-found`.
 3. The agent gets the step with a record of what replay did. It reads the
    screen, sees `Redeem`, and taps it.
-4. The `expect` passes. At the end of the attempt, the runner saves the new
-   recording, with `Redeem` in place of `Apply`.
+4. The agent's replay checks pass and so does the `expect`. At the end of
+   the attempt, the runner saves the new recording, with `Redeem` in place
+   of `Apply`.
 5. The next run replays the whole step without a model call.
 
 Replay never guesses. A recorded control that no longer matches is a
@@ -59,10 +61,9 @@ Continue the step from the CURRENT screen state shown below — do NOT redo the 
 The prompt tells the agent not to repeat those actions, such as a submit
 that already went through. Two stop reasons add a warning:
 
-- `end-mismatch`: every action ran, but replay can't show it produced the
-  recorded result. The result didn't show, or it was already on screen
-  before replay acted. The agent is told to check whether the step took
-  effect before it acts.
+- `end-mismatch`: the result already showed before an action, an unexpected
+  alert appeared, or a final [replay check](/cache#replay-checks) failed. The agent only reads the screen to decide whether the step
+  took effect. It cannot submit a second payment during this handoff.
 - `action-uncertain`: an action failed, and it may have reached the app.
   The agent is told to check the current state before it tries anything
   like it again.
@@ -75,11 +76,12 @@ hand-off: the agent runs it from the beginning with no notice.
 
 ## How the recording repairs itself
 
-A healed step saves a fresh recording in `read-write` mode once a later
-verification check (like a locator or engine assertion, or `agent.assert()`)
-passes. Otherwise the stale entry is removed, for instance if the step
-failed, wasn't confirmed by a later check, changed nothing on screen, or
-needed a repair after an `end-mismatch`.
+A healed step saves a fresh recording in `read-write` mode when its
+[replay checks](/cache#replay-checks) pass and the test passes. Otherwise
+the stale entry is removed, for instance if the step failed or had no
+valid checks. A recording you
+[edited by hand](/cache#review-and-edit-recordings) is never overwritten or
+removed.
 
 If the run was cancelled or the model couldn't be reached, the existing
 entry stays intact. See
@@ -104,7 +106,7 @@ reason, and `step.cache.detail` says where and why replay stopped. The
 [trace page](/debugging#traces) shows it under the step:
 
 ```text
-cache: replayed 1 of 2 recorded actions, then the agent took over: a recorded target is not on the screen; recorded with `openai/gpt-6-luna-fast`; at action 2 of 2, tap button "Apply"; recording saved (`.e2e/cache/<entry>.json`)
+cache: replayed 1 of 2 recorded actions, then the agent took over: a recorded target is not on the screen; recorded with `openai/gpt-6-luna-fast`; at action 2 of 2, tap button "Apply"; recording saved (`.e2e/cache/*.<key-prefix>.replay.yaml`)
 ```
 
 `agent.act()` returns the same record, without `write`, as `result.cache`.

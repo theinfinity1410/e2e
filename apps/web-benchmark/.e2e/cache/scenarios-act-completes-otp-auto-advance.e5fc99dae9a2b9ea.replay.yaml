@@ -1,0 +1,28 @@
+# Edit checks and steps here. Delete this file to record again.
+
+format: trace-2
+test: tests-agent/scenarios.e2e.ts::act completes otp-auto-advance
+target: web
+
+prompt: "Complete this scenario as the page instructs: enter the 6-digit code the page shows into the segmented code inputs and verify it"
+summary: step passed
+
+startPath: /e/otp-auto-advance
+
+verify: []
+
+steps:
+  - name: tool
+    summary: tool type (run-time value)
+    derived: minted-token
+
+metadata:
+  key: e5fc99dae9a2b9ea5346f45a355e2408f04e6d710dec2619a348134d2c48ecff
+  recordedAt: 2026-12-18T22:51:16.261Z
+  call: c17f4bcf5e64eff6cf7e5975ca426ef2218f86152c573142d7c7680c9927f7aa
+  context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
+  recordedBy:
+    provider: gateway
+    model: openai/gpt-6-luna-fast
+
+# e2e-checksum: cfca05faf0a5b4be59fe03593daa3097c50301c8060893dbfdda9734effe5a80
