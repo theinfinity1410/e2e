@@ -92,7 +92,8 @@ describe('TraceRecorder', () => {
     const within = 'Shared group '.repeat(25) + 'Budget';
     const oversized = makeRecorder();
     oversized.record({ name: 'tap', node: icon, within });
-    expect(oversized.finalize(conclusion)?.truncated).toBe(true);
+    const truncated = oversized.finalize(conclusion)!;
+    expect(readTraceEntry(buildTraceEntry(truncated))?.payload.truncated).toBe(true);
 
     const unique = makeRecorder();
     unique.record({ name: 'tap', node: upgradeButton, within, idScope: {} });

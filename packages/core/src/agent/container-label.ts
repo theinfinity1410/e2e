@@ -19,6 +19,19 @@ export function firstLeafText(node: RedactedNode, skipButtons = false, except?: 
   return (leaf?.text ?? leaf?.name)?.trim();
 }
 
+/** A document heading can distinguish two regions that share a generic accessible name. */
+export function sectionHeading(node: RedactedNode): string | undefined {
+  for (const child of node.children ?? []) {
+    if (child.states?.hidden) continue;
+    if (child.role === 'heading') return ownLabel(child) ?? firstLeafText(child);
+    if (!child.role || child.role === 'generic' || child.role === 'other') {
+      const heading = sectionHeading(child);
+      if (heading) return heading;
+    }
+  }
+  return undefined;
+}
+
 /** A nested action group can be identical in every row. */
 export function enclosingRow(id: string, nodes: ReadonlyMap<string, RedactedNode>, parents: ReadonlyMap<string, string>): RedactedNode | undefined {
   for (let key = parents.get(id); key !== undefined; key = parents.get(key)) {

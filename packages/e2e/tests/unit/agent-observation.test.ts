@@ -69,7 +69,7 @@ function makeFeed(capture: () => Promise<Observation>, api: 'agent.act' | 'agent
 }
 
 it.each([
-  [{ onPath: '/checkout' }, 'end-mismatch'],
+  [{ onPath: '/checkout' }, 'target-not-found'],
   [{}, 'target-not-found'],
 ] as const)('keeps the replay guard for %j when the capture budget expires in the queue', async (scope, stopReason) => {
   const capture = vi.fn(async () => observation(node('pay', { role: 'button', name: 'Pay' })));

@@ -43,7 +43,7 @@ describe('verifyEndState', () => {
   it.each([false, true])('rejects a late verification capture (settle=%s)', async (settle) => {
     const host = makeHost({});
     host.capture = async () => {
-      if (!settle || host.looks.at(-1) === 'held-still') await new Promise((resolve) => setTimeout(resolve, 120));
+      if (!settle || host.looks.at(-1) === 'held-still') vi.setSystemTime(Date.now() + 120);
       return screen([saved]);
     };
     await expect(verifyEndState(host, () => true, 100, settle)).resolves.toBe(false);
@@ -290,7 +290,7 @@ describe('replayTrace', () => {
   it('does not tap a target first seen after the relocation deadline', async () => {
     const host = makeHost({});
     host.capture = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 15_001));
+      vi.setSystemTime(Date.now() + 15_001);
       return screen([upgrade]);
     };
     expect(await replayTrace(host, trace([tapUpgrade]))).toMatchObject({ completed: false, executed: 0 });

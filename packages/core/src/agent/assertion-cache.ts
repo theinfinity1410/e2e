@@ -1,7 +1,7 @@
 import { assertionHolds, readChecks, resultText, type ReplayCheck } from '../cache/checks.ts';
 import { recordedProvenance } from '../cache/recorder.ts';
 import { resultLocator } from '../cache/relocate.ts';
-import { readRecording } from '../cache/store.ts';
+import { lockNotice, readRecording } from '../cache/store.ts';
 import { sha256Hex } from '../internal/ids.ts';
 import type { JsonValue, VisionMode } from '../types.ts';
 import { withAbort, withTimeout } from '../internal/time.ts';
@@ -50,7 +50,7 @@ export async function judgeAssertion(
   ) : undefined;
   invocation.checkDeadline();
   const saved = read?.status === 'hit' ? read.entry.payload : undefined;
-  const details = { entry: keyHash, replayedActions: 0, totalActions: 0 };
+  const details = { entry: keyHash, replayedActions: 0, totalActions: 0, ...(read?.locked && { detail: lockNotice(keyHash) }) };
   if (saved?.assertionDigest === assertionDigest && assertionHolds(saved.verify, nodes)) {
     invocation.checkDeadline();
     runtime.steps.attachAgentDetails({ cache: { ...details, mode: 'self-finalized' } });

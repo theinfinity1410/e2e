@@ -1,5 +1,5 @@
 import type { ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { enclosingRow, firstLeafText, ownLabel, rowLabel } from './container-label.ts';
+import { enclosingRow, firstLeafText, ownLabel, rowLabel, sectionHeading } from './container-label.ts';
 import { redactNode, type NodeRedaction, type RedactedNode } from './observation.ts';
 import {
   isNodeAction,
@@ -102,7 +102,12 @@ export function containerKey(
         if (!groups.length && leaf && squash(leaf) === own) return undefined;
         return rowLabel(container, id, leaf, groups);
       }
-      const key = alert || (container.role === 'group' && label) ? label : leaf ?? label;
+      const section = container.role === 'region' || container.role === 'group';
+      if (section) {
+        const heading = sectionHeading(container);
+        if (heading) return collapseText(label && label !== heading ? JSON.stringify([label, heading]) : heading);
+      }
+      const key = alert || (section && label) ? label : leaf ?? label;
       const clean = key === undefined ? '' : collapseText(key);
       return clean === '' || squash(clean) === own ? undefined : clean;
     }

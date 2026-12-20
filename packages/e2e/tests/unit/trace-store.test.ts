@@ -138,14 +138,37 @@ steps:
     });
     syncBuiltinESMExports();
     try {
-      if (operation === 'evict' || operation === 'save during eviction') await expect(store.delete(KEY)).rejects.toThrow('kept');
-      else expect(await store.write(KEY, payload)).toBeUndefined();
+      const eviction = operation === 'evict' || operation === 'save during eviction';
+      const [result] = await Promise.allSettled([eviction ? store.delete(KEY) : store.write(KEY, payload)]);
+      const kept = expect.stringContaining('kept');
+      expect(result).toMatchObject(eviction
+        ? { status: 'rejected', reason: { message: kept } }
+        : { status: 'fulfilled', value: undefined });
       expect(await readFile(file, 'utf8')).toBe(edited);
       expect(await store.recordings()).toHaveLength(1);
     } finally {
       move.mockRestore();
       syncBuiltinESMExports();
     }
+  });
+
+  it('notices a second recording and a writer lock added between reads', async () => {
+    const { directory, store } = await makeStore();
+    await store.write(KEY, payload);
+    expect((await store.read(KEY)).status).toBe('hit');
+    const file = path.join(directory, FILE);
+    const other = path.join(directory, 'another-' + FILE);
+    await fs.copyFile(file, other);
+    expect((await store.read(KEY)).status).toBe('invalid');
+    await fs.unlink(other);
+    const lock = path.join(directory, `.${KEY.slice(0, 16)}.lock`);
+    await fs.link(file, lock);
+    expect(await store.read(KEY)).toMatchObject({ status: 'hit', locked: true });
+    expect(await store.write(KEY, payload)).toBeUndefined();
+    await expect(store.delete(KEY)).rejects.toThrow('writer lock');
+    await fs.unlink(lock);
+    await store.delete(KEY);
+    expect(await store.read(KEY)).toEqual({ status: 'miss' });
   });
 
   it('keeps the displaced recording readable and blocks a second writer during replacement', async () => {

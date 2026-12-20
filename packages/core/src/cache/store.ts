@@ -71,8 +71,15 @@ export interface CacheStore {
   delete?(keyHash: string): Promise<void>;
 }
 
+type RecordingRead = CacheReadResult & { readonly locked?: true };
+
+/** A writer can exit with the lock still held. The lock itself can contain a recording. */
+export function lockNotice(keyHash: string): string {
+  return `Found a writer lock .${keyHash.slice(0, RECORDING_NAME_HASH_CHARS)}.lock. After all writers exit, recover any edits and remove the leftover lock to resume writes.`;
+}
+
 /** Validate custom store results just like local files. An unavailable store leaves the step live. */
-export async function readRecording(store: CacheStore, keyHash: string): Promise<CacheReadResult | undefined> {
+export async function readRecording(store: CacheStore, keyHash: string): Promise<RecordingRead | undefined> {
   try {
     const read = await store.read(keyHash);
     if (read.status !== 'hit') return read;
@@ -131,6 +138,7 @@ export class FileCacheStore implements CacheStore {
 
   private readonly directory: string;
   private readonly maxBytes: number;
+  private index?: { stamp: string; files: Map<string, string[]>; locks: Set<string> };
 
   constructor(options: FileCacheStoreOptions) {
     this.directory = options.directory;
@@ -138,17 +146,19 @@ export class FileCacheStore implements CacheStore {
     this.writable = options.writable;
   }
 
-  async read(keyHash: string): Promise<CacheReadResult> {
+  async read(keyHash: string): Promise<RecordingRead> {
     if (!KEY_HASH.test(keyHash)) return { status: 'invalid', reason: 'key hash is not a SHA-256 digest' };
-    const names = await this.namesFor(keyHash);
+    const { files, locks } = await this.readIndex();
+    const head = keyHash.slice(0, RECORDING_NAME_HASH_CHARS);
+    const names = files.get(head) ?? [];
+    const lock = this.writable && locks.has(`.${head}.lock`) ? { locked: true as const } : {};
     if (names.length > 1) return { status: 'invalid', reason: `${names.length} recordings share this key: ${names.join(', ')}` };
-    if (names[0] === undefined) return { status: 'miss' };
-    const file = await this.readRecording(names[0]);
-    if (file === undefined) return { status: 'miss' };
+    const file = names[0] === undefined ? undefined : await this.readRecording(names[0]);
+    if (file === undefined) return { status: 'miss', ...lock };
     if (file.read.status === 'hit' && file.keyHash !== keyHash) {
       return { status: 'invalid', reason: `${names[0]} records another key`, bytes: file.read.bytes };
     }
-    return file.read;
+    return { ...file.read, ...lock };
   }
 
   async write(keyHash: string, payload: ActionTrace, prompt?: string): Promise<{ bytes: number } | undefined> {
@@ -191,7 +201,10 @@ export class FileCacheStore implements CacheStore {
   private async commit(name: string, keyHash: string, pending?: string, create = false): Promise<boolean> {
     const file = join(this.directory, name);
     const lock = join(this.directory, `.${keyHash.slice(0, RECORDING_NAME_HASH_CHARS)}.lock`);
-    if (!(await publish(pending ?? file, lock))) return false;
+    if (!(await publish(pending ?? file, lock))) {
+      if (!pending) throw new Error(lockNotice(keyHash));
+      return false;
+    }
     try {
       const names = await this.names();
       if (names.includes(`.${name}${REPLACING_SUFFIX}`)) return false;
@@ -230,6 +243,32 @@ export class FileCacheStore implements CacheStore {
       if (await publish(claimed, restore ? file : recovery)) await unlink(claimed);
       else if (pending) await rename(claimed, join(this.directory, conflict));
     }
+  }
+
+  /** Reuse only the names across reads. Always open the YAML again and rescan before writes and evictions. */
+  private async readIndex() {
+    let stamp: string | undefined;
+    try {
+      const dir = await stat(this.directory, { bigint: true });
+      // Multiple changes can share the same filesystem clock tick, even with nanosecond fields.
+      if (Date.now() - Number(dir.ctimeMs) > 1_000) stamp = `${dir.dev}:${dir.ino}:${dir.mtimeNs}:${dir.ctimeNs}`;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+      return { files: new Map<string, string[]>(), locks: new Set<string>() };
+    }
+    if (stamp && this.index?.stamp === stamp) return this.index;
+    const files = new Map<string, string[]>();
+    const locks = new Set<string>();
+    for (const name of await this.activeNames()) {
+      if (name.endsWith('.lock')) locks.add(name);
+      const head = RECORDING_FILE.exec(name)?.[1];
+      if (!head) continue;
+      const matches = files.get(head);
+      if (matches) matches.push(name);
+      else files.set(head, [name]);
+    }
+    if (stamp) this.index = { stamp, files, locks };
+    return { files, locks };
   }
 
   /** An interrupted replacement still has an active recording. An eviction never does. */

@@ -102,7 +102,23 @@ describe('container keys', () => {
     const key = describeAction({ name: 'tap', node: confirm, within, idScope }, { redact: identity, redactCut: identity }).target!;
     expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
     expect(relocateDescriptor(key, page('Forecast'))).toMatchObject({ kind: 'failed' });
-    if (groupName) expect(relocateDescriptor(key, page('Budget', 'Actions for Forecast'))).toMatchObject({ kind: 'failed' });
+    expect(relocateDescriptor(key, page('Budget', 'Actions for Forecast'))).toMatchObject({ kind: 'failed' });
+  });
+
+  it.each(['region', 'group'])('keeps the document heading in a %s with a shared label', (role) => {
+    const button = redacted({ ref: { id: 'b', revision: 'r' }, role: 'button', name: 'Archive', testId: 'archive' });
+    const page = (name: string) => {
+      const title = redacted({ ref: { id: 'h', revision: 'r' }, role: 'heading', name });
+      const section = redacted({ ref: { id: 's', revision: 'r' }, role, name: 'Documents', children: [title, button] });
+      return new Map([button, title, section].map((node) => [node.ref.id, node]));
+    };
+    const nodes = page('Budget');
+    const parents = parentsOf(nodes);
+    const within = containerKey('b', nodes, parents)!;
+    const idScope = recordingIdScope(button, within, nodes, parents)!;
+    const key = describeAction({ name: 'tap', node: button, within, idScope }, { redact: identity, redactCut: identity }).target!;
+    expect(relocateDescriptor(key, nodes)).toEqual({ kind: 'found', id: 'b' });
+    expect(relocateDescriptor(key, page('Forecast'))).toMatchObject({ kind: 'failed' });
   });
 
   it('keeps a confirmation in its original dialog even when its ID is unique', () => {

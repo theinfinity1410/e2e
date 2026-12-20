@@ -216,6 +216,7 @@ describe('StepTraceSession', () => {
     liveEligible = false;
     await liveSession.conclude('passed', 'finished from pixels', undefined, [savedCheck]);
     expect(missCache.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
+    expect(liveSession.cacheInfo?.detail).toContain('complete accessibility tree');
 
     const replayCache = entryContext({ actions: [
       { name: 'navigate', url: '/first', summary: 'opened first' },
@@ -412,8 +413,8 @@ describe('StepTraceSession', () => {
     });
     await replay.begin();
     expect(tap).not.toHaveBeenCalled();
-    expect(replay.cacheInfo).toMatchObject({ reason: 'end-mismatch', replayedActions: 1 });
-    expect(replay.verifyOnly).toBe(true);
+    expect(replay.cacheInfo).toMatchObject({ reason: 'target-not-found', replayedActions: 1 });
+    expect(replay.verifyOnly).toBe(false);
   });
 
   it.each(['/home', '/billing'])('does not save a result already showing before the final action from %s', async (start) => {
@@ -851,7 +852,8 @@ describe('StepTraceSession', () => {
     }
   });
 
-  it.each(['unchanged', 'new message', 'already saved'])('rechecks the alert and outcome after a stale tap (%s)', async (state) => {
+  it.each(['unchanged', 'new message', 'already saved', 'new count', 'different operation'])('rechecks the recorded constraints after a stale tap (%s)', async (state) => {
+    const counter = state === 'new count' || state === 'different operation';
     const taps: string[] = [];
     const location = 'https://fixture.test/settings';
     const engine = defineEngine({
@@ -860,6 +862,10 @@ describe('StepTraceSession', () => {
         actions: { kinds: LOCATOR_ACTION_KINDS },
         observe: async () => {
           if (taps.length === 2) return engineSnapshot([savedMarker], { location });
+          if (counter) {
+            const label = state === 'new count' ? 'Checkout (5)' : 'Refund (5)';
+            return engineSnapshot([{ ref: { id: taps.length ? 'new' : 'old', revision: '' }, role: 'button', name: taps.length ? label : 'Checkout (3)', testId: 'checkout' }], { location });
+          }
           const text = taps.length && state === 'new message' ? 'Share location' : 'Record voice notes';
           return engineSnapshot([{ ref: { id: 'dialog', revision: '' }, role: 'alert', name: 'Permission', children: [
             { ref: { id: 'msg', revision: '' }, role: 'text', text },
@@ -872,15 +878,18 @@ describe('StepTraceSession', () => {
         },
       }),
     });
-    const context = entryContext({ startPath: location, actions: [{ name: 'tap', summary: 'allow', target: { role: 'button', testId: 'allow', alertText: 'Record voice notes' } }] });
+    const target = counter
+      ? { role: 'button', testId: 'checkout', actionLabelPattern: 'Checkout ({integer})' }
+      : { role: 'button', testId: 'allow', alertText: 'Record voice notes' };
+    const context = entryContext({ startPath: location, actions: [{ name: 'tap', summary: 'tap', target }] });
     const { fixtures } = await attemptFixtures(engine, {
       cache: { ...context, mode: 'read-only', strict: { advice: 're-record', recordAdvice: 'record' } },
       config: { agents: { default: { executor: { name: 'test', async runStep() { throw new Error('unexpected hand-off'); } } } } },
     });
-    const step = fixtures.agent.act('allow voice notes');
-    if (state === 'unchanged') await step;
-    else await expect(step).rejects.toMatchObject({ code: 'REPLAY_STALE' });
-    expect(taps).toEqual(state === 'unchanged' ? ['old', 'new'] : ['old']);
+    const succeeds = state === 'unchanged' || state === 'new count';
+    const [step] = await Promise.allSettled([fixtures.agent.act(counter ? 'check out' : 'allow voice notes')]);
+    expect(step).toMatchObject(succeeds ? { status: 'fulfilled' } : { status: 'rejected', reason: { code: 'REPLAY_STALE' } });
+    expect(taps).toEqual(succeeds ? ['old', 'new'] : ['old']);
   });
 
   it.each([{ withinTestId: 'mic' }, { within: 'Enable microphone?' }, { alertText: 'Record voice notes' }])('accepts only the targeted alert with scope %j', async (scope) => {
@@ -903,16 +912,15 @@ describe('StepTraceSession', () => {
       actions: { navigate: async () => undefined, tap: async ({ id }: { id: string }) => taps.push(id) } as unknown as ExecutorActions,
     }).begin();
     expect((await run([dialog, allow, message]))?.status).toBe('passed');
-    if ('alertText' in scope) {
-      const body: SemanticNode = { ref: { id: 'body', revision: 'r1' }, role: 'group', children: [{ ...message, role: 'paragraph' }] };
-      expect((await run([{ ...dialog, children: [allow, body] }, allow, body]))?.status).toBe('passed');
-      for (const child of [{ ...body, states: { hidden: true } }, { ...body, role: 'button' }, { ...body, role: 'dialog' }]) {
-        expect(await run([{ ...dialog, children: [allow, child] }, allow, child])).toBeUndefined();
-      }
+    const body: SemanticNode = { ref: { id: 'body', revision: 'r1' }, role: 'group', children: [{ ...message, role: 'paragraph' }] };
+    expect((await run([{ ...dialog, children: [allow, body] }, allow, body]))?.status).toBe('passed');
+    const excluded = [{ ...body, states: { hidden: true } }, { ...body, role: 'button' }, { ...body, role: 'dialog' }];
+    for (const child of 'alertText' in scope ? excluded : []) {
+      expect(await run([{ ...dialog, children: [allow, child] }, allow, child])).toBeUndefined();
     }
     const warning: SemanticNode = { ref: { id: 'other', revision: 'r1' }, role: 'alert', name: 'Account locked' };
     expect(await run([dialog, allow, warning])).toBeUndefined();
-    expect(taps).toEqual('alertText' in scope ? ['allow', 'allow'] : ['allow']);
+    expect(taps).toEqual(['allow', 'allow']);
   });
 
   it.each([

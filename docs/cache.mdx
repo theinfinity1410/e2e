@@ -297,8 +297,13 @@ bunx e2e run --no-cache
 A recording is marked `truncated` if a step took more than 50 actions, typed
 a string longer than 4,096 characters (or a registered secret directly),
 interacted with a control that had no usable description, or acted inside a
-container whose name holds, in the 80 characters replay compares, a secret the
-run learned after it read the screen.
+container whose identifying label exceeds 300 characters or includes a
+secret the run learned after reading the screen.
+
+If the engine cuts off the accessibility tree, e2e skips recording the
+step. The missing part could hide a duplicate target or an error alert.
+Check the step's `cache.detail` in the report. Narrow the view, for example
+by filtering a large table, before recording again.
 
 Some actions can't be replayed safely and are marked as a `gap`. Recording stops
 at the first gap. e2e stores nothing after it, and replay hands the step to the
@@ -468,13 +473,16 @@ target:
 ```
 
 When a row has both a test ID and identifying text, replay checks both.
-This catches a table that reuses a row ID for a different order. Without a
-stable ID, e2e can use the control's role and name or visible text.
+For a region or group with a heading, replay also checks the heading.
+This catches a control that keeps its ID when a different document opens.
+Without a stable ID, e2e can use the control's role and name or visible text.
 
 For later actions in a step, `onPath` records where the agent saw the
 control. Replay waits for that location before acting. A return to the
 starting page must match this run's starting location. Other intermediate
-paths must match exactly. If the app generates a new order URL every run,
+paths must match exactly. If the page never appears, the live agent can
+continue from the current page. Strict mode stops before the action.
+If the app generates a new order URL every run,
 split creation and payment into separate steps and verify the order
 before paying.
 
@@ -548,10 +556,15 @@ E2E_CACHE_DIR=~/.cache/my-app/e2e bunx e2e run
 <span id="commit-your-traces" />
 
 `e2e init` adds `.e2e/cache/` to `.gitignore`. To share recordings across
-your team and CI, remove that line and commit `.e2e/cache/`. CI defaults to
-`read-only`, so it replays committed entries without modifying them.
+your team and CI, replace that line with these rules. Commit only active
+recordings. This keeps recovery copies, locks and temporary files out of Git.
 
-Local runs keep your git diff clean: e2e only rewrites a cache file when a
+```gitignore
+.e2e/cache/*
+!.e2e/cache/*.replay.yaml
+```
+
+CI defaults to `read-only`. A local run changes a recording only when a
 step is recorded for the first time, heals after a UI or tool-output change,
 gets evicted, or an `e2e` upgrade changes the cache key format. It never
 rewrites a file you edited.

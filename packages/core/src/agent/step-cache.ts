@@ -21,7 +21,7 @@ import { recordedProvenance, TraceRecorder, type CompletedToolCall } from '../ca
 import { expandTrace, templateParams, templatesCollide, templateText, templateTrace, type ParamTemplate } from '../cache/template.ts';
 import { holdsSecret, jsonWords } from '../cache/tool-call.ts';
 import { type ActionTrace, type DerivedReason, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
-import { readRecording } from '../cache/store.ts';
+import { lockNotice, readRecording } from '../cache/store.ts';
 import type { StepCacheInfo } from '../run/steps.ts';
 import type { JsonValue } from '../types.ts';
 import { enclosingRow } from './container-label.ts';
@@ -153,6 +153,7 @@ export class StepTraceSession {
   /** Active only during replay, including fresh captures inside a stale-node retry. */
   private guardReplay: ((screen: SemanticScreen) => void) | undefined;
   private edited = false;
+  private locked = false;
 
   private correctingVerdict = false;
 
@@ -183,10 +184,16 @@ export class StepTraceSession {
     const info = this.info;
     if (info === undefined) return undefined;
     const edited = this.edited && info.mode !== 'self-finalized';
+    const detail = [
+      edited && 'Edited recording preserved.',
+      this.locked && lockNotice(this.keyHash),
+      !this.host.traceEligible && 'Replay needs a complete accessibility tree. The engine truncated it or returned no tree.',
+      info.detail ?? (edited && 'Review the YAML checks.'),
+    ].filter(Boolean).join(' ');
     return {
       ...info,
+      ...(detail && { detail: this.reportable(detail) }),
       ...(this.recordedBy === undefined ? {} : { recordedBy: this.recordedBy }),
-      ...(edited ? { detail: this.reportable(`Edited recording preserved. ${info.detail ?? 'Review the YAML checks.'}`) } : {}),
     };
   }
 
@@ -346,7 +353,8 @@ export class StepTraceSession {
         ? { what: TOOL_STOPS[toolStop.kind].what(JSON.stringify(toolStop.tool)), fix: TOOL_STOPS[toolStop.kind].fix }
         : UNCOVERED[reason];
     if (uncovered !== undefined) {
-      throw new AgentError('REPLAY_MISSING', `${uncovered.what}, and ${STRICT_HANDS_OFF_NOTHING}; ${uncovered.fix ?? strict.recordAdvice}`);
+      const hint = reason === 'no-entry' ? ' If a live run saved nothing, check its cache detail for an incomplete accessibility tree or missing checks.' : '';
+      throw new AgentError('REPLAY_MISSING', `${uncovered.what}, and ${STRICT_HANDS_OFF_NOTHING}; ${uncovered.fix ?? strict.recordAdvice}${hint}`);
     }
     throw new AgentError(
       'REPLAY_STALE',
@@ -406,6 +414,7 @@ export class StepTraceSession {
   private async readEntry(): Promise<EntryRead> {
     const read = await readRecording(this.cache.store, this.keyHash);
     if (!read) return { status: 'miss', reason: 'invalid-entry', unavailable: true };
+    this.locked = read.locked === true;
     if (read.status === 'miss') return { status: 'miss', reason: 'no-entry' };
     this.edited = read.edited === true;
     if (read.status === 'invalid') return { status: 'miss', reason: 'invalid-entry', detail: this.reportable(read.reason) };

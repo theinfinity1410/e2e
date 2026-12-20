@@ -13,7 +13,7 @@
  * make a node unequal to its own recording.
  */
 
-import { enclosingRow, resultScopeLabel } from '../agent/container-label.ts';
+import { enclosingRow, resultScopeLabel, sectionHeading } from '../agent/container-label.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { containerKey, describeTarget, parentsOf, type Placement } from '../agent/actions.ts';
 import type { TracePosition, TraceTargetDescriptor } from './trace.ts';
@@ -242,7 +242,9 @@ export function recordingIdScope(
     if (parent === undefined) break;
     if (record && parent !== record) continue;
     const row = parent === record;
-    const labelled = isDialog(parent) || (parent.role === 'group' && (parent.name || parent.text));
+    const section = parent.role === 'region' || parent.role === 'group';
+    const labelled = isDialog(parent) || (parent.role === 'group' && (parent.name || parent.text))
+      || (section && within !== undefined && (parent.name || parent.text || sectionHeading(parent)));
     if (unique && !row && !labelled) continue;
     const withinTestId = stableId(parent);
     if (withinTestId !== undefined && alone({ withinTestId })) {

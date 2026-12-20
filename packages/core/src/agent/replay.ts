@@ -608,6 +608,10 @@ export class ReplayTarget implements ExecutorTarget {
     this.#twinned = hasTwinsWithoutTestId(found.node, undefined, found.screen.nodes);
   }
 
+  get actionLabelPattern(): string | undefined {
+    return this.#descriptor.actionLabelPattern;
+  }
+
   matches(node: RedactedNode, nodes: ObservedNodes): boolean {
     if (nodes === this.#original) return node.ref.id === this.id;
     const rank = matchedTierRank(this.#descriptor, nodes);
@@ -617,7 +621,8 @@ export class ReplayTarget implements ExecutorTarget {
     const observed = this.#observed;
     const candidate = describeTarget(node);
     if (observed === undefined || candidate === undefined) return false;
-    if (!fieldsEqual(observed, candidate, ['role', 'name', 'placeholder', 'inputPurpose'])) return false;
+    if (!fieldsEqual(observed, candidate, ['role', 'placeholder', 'inputPurpose'])) return false;
+    if (!this.actionLabelPattern && observed.name !== candidate.name) return false;
     if (observed.name === undefined && observed.testId === undefined && !fieldsEqual(observed, candidate, ['text'])) return false;
     if (observed.testId !== undefined && candidate.testId !== observed.testId) {
       const same = relocateDescriptor({ ...observed, ...(this.#twinned ? { twinsWithoutTestId: true } : {}) }, nodes);
@@ -848,7 +853,7 @@ async function pollSettled<T>(
     await sleep(delay, host.signal);
     screen = await captureBefore(host, 'raw', deadline, target);
   }
-  if (wrongPath) throw new ReplayGuardError('the recorded screen did not appear before the next action');
+  if (wrongPath) throw new ReplayGuardError('the recorded screen did not appear before the next action', 'target-not-found');
   return undefined;
 }
 

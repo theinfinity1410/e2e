@@ -178,7 +178,24 @@ export class TraceRecorder {
     return value === undefined || value === '' ? undefined : this.verbatim(value);
   }
 
-  private toRecorded(action: RecordableAction, { target, summary, destination }: DescribedAction): RecordedAction {
+  /**
+   * Builds the stored variant for one action. The descriptor and the prose
+   * come from `describeAction` — already redacted and bounded, and the same
+   * text the live event carried. Stored inputs still go through `verbatim`,
+   * whose poisoning marks the trace non-replayable when a value cannot be
+   * kept whole.
+   */
+  private toRecorded(action: RecordableAction, described: DescribedAction): RecordedAction {
+    // Oversized scopes already make the trace non-replayable. Keep its diagnostic readable.
+    const bounded = (end: TraceTargetDescriptor | undefined) => end?.within && end.within.length > MAX_TRACE_DESCRIPTOR_CHARS
+      ? { ...end, within: bound(end.within, MAX_TRACE_DESCRIPTOR_CHARS) } : end;
+    const target = bounded(described.target);
+    const destination = bounded(described.destination);
+    const { summary } = described;
+    // A targeted commit whose node yields no descriptor a replay could
+    // re-find it by (none at all, or an unnamed twin with no named row to
+    // tell it apart) cannot replay; the trace stays honest by poisoning
+    // instead of guessing.
     const require = (descriptor: TraceTargetDescriptor | undefined): TraceTargetDescriptor => {
       if (descriptor !== undefined && isRelocatableDescriptor(descriptor)) return descriptor;
       this.truncated = true;
