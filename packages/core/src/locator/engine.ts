@@ -541,10 +541,11 @@ export class LocatorEngine {
   async performWithin(
     expression: LocatorExpression,
     offset: ViewportPoint,
-    action: PointerAction,
+    action: Extract<PointerAction, { kind: 'tap' }>,
     timeoutMs?: number,
   ): Promise<void> {
-    this.checkPointerAction(action);
+    const positioned = this.session.tapPosition && this.session.actions.has('tap') ? { ...action, position: offset } : undefined;
+    if (positioned === undefined) this.checkPointerAction(action);
     const deadline = this.deadline(timeoutMs);
     if (this.session.actions.has('scrollIntoView')) {
       await this.performUntil(expression, { kind: 'scrollIntoView' }, deadline);
@@ -559,7 +560,7 @@ export class LocatorEngine {
         if (deadline.expired()) return false;
         const { node } = await this.tryRead(expression, reads);
         if (!isNodeVisible(node) || node.rect === undefined) return false;
-        origin = node.origin ?? node.rect;
+        if (positioned === undefined) origin = node.origin ?? node.rect;
         return true;
       },
       onTimeout: (cause) =>
@@ -568,6 +569,10 @@ export class LocatorEngine {
           ...(cause === undefined ? {} : { cause }),
         }),
     });
+    if (positioned !== undefined) {
+      await this.performUntil(expression, positioned, deadline);
+      return;
+    }
     const at = origin!;
     await this.dispatchAt({ x: at.x + offset.x, y: at.y + offset.y }, action, deadline);
   }

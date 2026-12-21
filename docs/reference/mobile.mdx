@@ -375,11 +375,15 @@ not turn off the 2-second checks after Android launch or gestures below.
   blind, and a point has no control to check for movement, so consecutive
   blind point actions wait between them even on a still screen.
 - A point placed from a read after the last action goes out at once: a
-  percentage (it reads the viewport), `tap({ position })`, `click({ position })`,
-  and a replayed `tap_at` or `swipe_at`. Point actions wait out `transition`
-  unless a screen read started after the last action.
-  `screen.keyboard.isShown()` doesn't count as a read, and point actions don't
-  compare layouts.
+  percentage (it reads the viewport) and a replayed `tap_at` or `swipe_at`.
+  Point actions wait out `transition` unless a screen read started after the
+  last action. `screen.keyboard.isShown()` doesn't count as a read, and point
+  actions don't compare layouts.
+- `locator.tap({ position })` and `locator.click({ position })` wait like a
+  plain `tap()` for screen transitions and for the control to stop moving before
+  tapping the point. They don't wait for a control that keeps animating on its
+  own, so the tap may land while it moves. If a visible control becomes hidden,
+  the tap fails with `ACTION_FAILED` and taps nothing.
 - The wait counts against the action's timeout. A timeout too short for the
   rest of the budget, or for a swipe's `duration` after it, fails with
   `ACTION_FAILED` and sends nothing.
@@ -573,8 +577,8 @@ timeout; the next attempt waits for them to finish.
 | Contract member | On a device |
 | --- | --- |
 | `observe` | The accessibility tree with bounds. Element types map to [Roles](#roles); iOS accessibility identifiers and Android resource IDs map to `testId`, and nodes expose `label`, `placeholder`, `resource-id`, `class`, and Android `content-desc` via [`getAttribute`](/reference/screen#getattribute). On Android, coordinates use dp by default, matching iOS points, or physical pixels with [`coordinates: 'px'`](#coordinates). Screenshots mask secure fields. |
-| `perform` | `tap`, `doubleTap`, `multiTap` (up to `count: 200`), `longPress` (default 1 s), `fill`, `clear`, `hover`, `check`, `uncheck` (requires a reported `checked` state, else `UNSUPPORTED_CAPABILITY`; the new state is confirmed after the tap, see [`check`](/reference/screen#check)), `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe` (timed drags), `scrollTo`, `scrollIntoView` (see [Scrolling](#scrolling)), `dragTo`, and `focus` on editable fields. Unsupported: `blur`, `selectOption`, `setInputFiles`, `secondaryTap`, and key `modifiers`. |
-| `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at screen coordinates (`screen.tapAt`, `screen.doubleTapAt`, `tap({ position })`, `screen.swipe({ from, to })`). On Android, points are in dp unless [`coordinates: 'px'`](#coordinates) is set. No `hover`, `secondaryTap`, or `dragTo` at a bare point. |
+| `perform` | `tap` (including `position`), `doubleTap`, `multiTap` (up to `count: 200`), `longPress` (default 1 s), `fill`, `clear`, `hover`, `check`, `uncheck` (requires a reported `checked` state, else `UNSUPPORTED_CAPABILITY`; the new state is confirmed after the tap, see [`check`](/reference/screen#check)), `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe` (timed drags), `scrollTo`, `scrollIntoView` (see [Scrolling](#scrolling)), `dragTo`, and `focus` on editable fields. Unsupported: `blur`, `selectOption`, `setInputFiles`, `secondaryTap`, and key `modifiers`. |
+| `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at screen coordinates (`screen.tapAt`, `screen.doubleTapAt`, `screen.swipe({ from, to })`). On Android, points are in dp unless [`coordinates: 'px'`](#coordinates) is set. No `hover`, `secondaryTap`, or `dragTo` at a bare point. |
 | `keyboard` | `type` and `press` into the focused field, the agent's `type` and `press` without a target and the fallback of `type_at` and `press_at`, and `dismiss`, the agent's `dismiss_keyboard`. |
 | `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `screen.locator('id=…')` is agent-device's selector and takes the full id. |
 | `navigate`, `back`, `openApp`, `closeApp`, `reset` | `navigate` opens a link in the pinned app. `openApp` launches or foregrounds it. With `{ restart: true }`, it starts a fresh process. `closeApp` quits the app and keeps its storage. `reset` clears storage. |

@@ -93,7 +93,7 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     observe: async (options, call) => held.value.observe(call, options),
     locate: async (expression, call) => held.value.locate(expression, call),
     perform: async (ref, action, call) => held.value.perform(ref, action, call),
-    actions: { kinds: physical ? PHYSICAL_ACTIONS : ACTIONS },
+    actions: physical ? { kinds: PHYSICAL_ACTIONS, position: true } : { kinds: ACTIONS },
     ...(physical ? { performAt: async (point, action, call) => held.value.performAt(point, action, call), pointerActions: { kinds: PHYSICAL_POINTER_ACTIONS } } : {}),
     info: async () => held.value.info(),
     async openApp(given, call) {

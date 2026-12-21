@@ -1158,18 +1158,30 @@ click in a browser and a tap on a device. The options are `TapOptions`:
   `Alt`, `Meta`, or `ControlOrMeta` (Control on Windows and Linux, Meta on
   macOS). The browser engine holds them.
 - `position`: an offset from the node's top-left corner, inside its border,
-  in the same unit as [`boundingBox()`](#boundingbox). Without it the platform picks the point, usually the node's
-  center. The engine scrolls the node into view when it lists
-  `scrollIntoView`. The platform's other actionability checks (enabled, not
-  covered) do not run.
+  in the same unit as [`boundingBox()`](#boundingbox). Without it, the platform
+  picks the point, usually the node's center. The engine scrolls the node into
+  view when it lists `scrollIntoView`. On the official engines, it then waits
+  for the element to stop moving and taps that point where it rests. If the
+  element is replaced while waiting, the runner finds the new match and taps
+  it. Enabled and covering checks do not run.
+
+To tap an element that never stops moving, read its box with
+[`boundingBox()`](#boundingbox) and call [`screen.tapAt()`](#screen-tapat),
+which does not wait:
+
+```ts
+const box = await screen.getByRole('button', 'Stop').boundingBox();
+if (box === null) throw new Error('Stop button has no box');
+await screen.tapAt({ x: box.x + 12, y: box.y + 12 });
+```
 
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | An unknown or repeated modifier, `modifiers` beside `position`, a `count` that is not a positive safe integer, or a `count` above 1 beside `position`. |
 | `UNSUPPORTED_CAPABILITY` | `modifiers` on an engine whose `actions` do not declare `modifiers`, the mobile engine among them; thrown before it acts. |
 | `UNSUPPORTED_CAPABILITY` | A `count` of 3 or more on an engine without the `multiTap` action, or above the engine's limit (200 on the mobile engine); thrown before it acts. |
-| `UNSUPPORTED_CAPABILITY` | `position` on an engine without the `tap` pointer action. |
-| `ACTION_FAILED` | `position` on a node the browser engine cannot bring into view; its scroll waits for visibility. Other engines fail as they report it. |
+| `UNSUPPORTED_CAPABILITY` | `position` on an engine that declares neither `actions.position` nor the `tap` pointer action. |
+| `ACTION_FAILED` | `position` on an element that keeps moving until the timeout. On the browser engine, also on a node the engine cannot bring into view while its scroll waits for visibility, or one that turns hidden and stays hidden until the timeout while its locator still matches it. Nothing is tapped. |
 | `LOCATOR_NOT_FOUND` | `position` on a node that resolves but never shows a visible box within the timeout. |
 
 #### `doubleTap`

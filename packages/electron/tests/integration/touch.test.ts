@@ -186,6 +186,8 @@ declare global {
     seen: string[];
     frame: string[];
     taps: string[];
+    touchX: number[];
+    clickX: number[];
     lifts: number;
   }
 }
@@ -663,6 +665,11 @@ const SERVED: Record<string, string> = {
   globalThis.taps = [];
   for (const type of ['touchstart', 'click']) document.addEventListener(type, (event) => taps.push(type + ':' + event.target.id), { capture: true, passive: true });
 </script>`,
+  '/growing': `<title>Growing</title><style>body { margin: 0 }
+  #grow { position: fixed; left: 0; top: 0; box-sizing: border-box; width: 400px; height: 60px; padding: 0; border: 0 solid black; border-left-width: 1px; transition: border-left-width 1000ms linear }
+  #grow.wide { border-left-width: 301px }
+</style>
+<button id="grow">Grow</button>`,
   '/pane-past-centre': `<title>Pane past centre</title><style>body { margin: 0 }</style><div role="list" style="height: calc(50vh + 40px); overflow: auto"><div style="height: 4000px">Rows</div></div><div style="height: 3000px"></div>`,
   '/lift': `<title>Lift</title><style>body { margin: 0 }</style>
 <div role="button" aria-label="Card" style="position: fixed; left: 20px; top: 20px; width: 80px; height: 40px">Card</div>
@@ -980,6 +987,72 @@ describe('electron({ touchscreen: true }) through the public API', () => {
     await screen.evaluate(() => document.getElementById('panel')?.classList.add('open'));
     await screen.getByRole('button', 'Toggle').tap();
     expect(await screen.evaluate(() => window.taps)).toEqual(['touchstart:panel', 'click:panel']);
+  });
+
+  it('taps a position on an element that slides into place where it comes to rest', async () => {
+    const { screen } = await openOn('/sliding');
+    await screen.evaluate(() => {
+      window.touchX = [];
+      document.addEventListener('touchstart', (event) => window.touchX.push(Math.round(event.touches[0]?.clientX ?? -1)), { capture: true, passive: true });
+      document.getElementById('panel')?.classList.add('open');
+    });
+    await screen.getByRole('button', 'Toggle').tap({ position: { x: 5, y: 5 } });
+    expect(await screen.evaluate(() => window.taps)).toEqual(['touchstart:panel', 'click:panel']);
+    const rest = await screen.evaluate(() => {
+      const panel = document.getElementById('panel');
+      return panel === null ? -1 : Math.round(panel.getBoundingClientRect().left + panel.clientLeft + 5);
+    });
+    expect(rest).toBeGreaterThanOrEqual(455);
+    expect(await screen.evaluate(() => window.touchX)).toEqual([rest]);
+  });
+
+  it('clicks a position on an element that slides into place where it comes to rest', async () => {
+    const { screen } = await openOn('/sliding');
+    await screen.evaluate(() => {
+      window.clickX = [];
+      document.addEventListener('click', (event) => window.clickX.push(Math.round(event.clientX)), { capture: true, passive: true });
+      document.getElementById('panel')?.classList.add('open');
+    });
+    await screen.getByRole('button', 'Toggle').click({ position: { x: 5, y: 5 } });
+    expect(await screen.evaluate(() => window.taps)).toEqual(['click:panel']);
+    const rest = await screen.evaluate(() => {
+      const panel = document.getElementById('panel');
+      return panel === null ? -1 : Math.round(panel.getBoundingClientRect().left + panel.clientLeft + 5);
+    });
+    expect(rest).toBeGreaterThanOrEqual(455);
+    expect(await screen.evaluate(() => window.clickX)).toEqual([rest]);
+  });
+
+  it.each(['tap', 'click'] as const)('refuses to %s a position on an element that never stops moving', async (verb) => {
+    const { screen } = await openOn('/contents');
+    await expect(screen.locator('#inner')[verb]({ position: { x: 5, y: 5 }, timeout: 1_500 })).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('it is not stable') });
+    expect(await screen.evaluate(() => window.taps)).toEqual([]);
+  });
+
+  it.each(['tap', 'click'] as const)('refuses to %s a position on an element that hides while it slides into place', async (verb) => {
+    const { screen } = await openOn('/sliding');
+    const toggle = screen.getByRole('button', 'Toggle');
+    await expect.poll(() => toggle.boundingBox()).not.toBeNull();
+    await screen.evaluate(() => {
+      const panel = document.getElementById('panel');
+      panel?.classList.add('open');
+      setTimeout(() => panel?.style.setProperty('visibility', 'hidden'), 150);
+    });
+    await expect(toggle[verb]({ position: { x: 5, y: 5 }, timeout: 1_500 })).rejects.toMatchObject({ code: expect.stringMatching(/^(ACTION_FAILED|LOCATOR_NOT_FOUND)$/) });
+    expect(await screen.evaluate(() => window.taps)).toEqual([]);
+  });
+
+  it.each(['tap', 'click'] as const)('%ss a position measured from the inner corner once a growing border stops moving it', async (verb) => {
+    const { screen } = await openOn('/growing');
+    const grow = screen.getByRole('button', 'Grow');
+    await expect.poll(() => grow.boundingBox()).not.toBeNull();
+    await screen.evaluate(() => {
+      window.clickX = [];
+      document.addEventListener('click', (event) => window.clickX.push(Math.round(event.clientX)), { capture: true, passive: true });
+      document.getElementById('grow')?.classList.add('wide');
+    });
+    await grow[verb]({ position: { x: 5, y: 5 }, timeout: 5_000 });
+    expect(await screen.evaluate(() => window.clickX)).toEqual([306]);
   });
 
   it.each(['Go', 'AriaGo'])('refuses a button (%s) the page disables as it scrolls into view, rather than touch it once it rests', async (name) => {

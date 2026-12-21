@@ -39,7 +39,7 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     locate: (expression, call) => operate(held, 'locate', call, (surface, budget) => surface.locate(expression, call, budget)),
     measureViewportIntersection: (ref, call) => operate(held, 'viewport intersection', call, (surface, budget) => surface.viewportIntersection(ref, call, budget)),
     perform: (ref, action, call) => operate(held, action.kind, call, (surface, budget) => surface.perform(ref, action, call, budget)),
-    actions: { kinds: DEVICE_ACTIONS },
+    actions: { kinds: DEVICE_ACTIONS, position: true },
     performAt: (point, action, call) => operate(held, action.kind, call, (surface, budget) => surface.performAt(point, action, call, budget)),
     pointerActions: { kinds: DEVICE_POINTER_ACTIONS },
     info: async () => held.value.info(),

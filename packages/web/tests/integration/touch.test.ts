@@ -510,6 +510,7 @@ describe('web({ touchscreen })', () => {
     expect(await session.screen.evaluate('window.heard')).toEqual([]);
   });
 
+
   it('does not retry or chase a control that re-renders or moves during doubleTap / multiTap', async () => {
     await using session = await launch(touchHost);
     await session.screen.navigate('/rerender');

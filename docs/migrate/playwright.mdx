@@ -377,7 +377,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | `getByTitle()` | `screen.locator('[title="Close"]')`. A title is a DOM attribute, so it has no `screen` query |
 | `page.waitForLoadState()` | An assertion on what the next page shows. A navigation waits for `load`, and each action and assertion waits for its node |
 | `npx playwright codegen`, the Inspector | [`npx e2e mcp`](/coding-agents#let-the-agent-use-the-app) lets a coding agent drive the app while it writes the test; `screen.debug()` prints the tree |
-| `{ force: true }`, `{ trial: true }` | `click({ position })` skips the actionability checks; `toBeVisible()` and `toBeEnabled()` for a trial |
+| `{ force: true }`, `{ trial: true }` | `click({ position })` skips enabled and covering checks, though it still waits for the element to stop moving. Use `toBeVisible()` and `toBeEnabled()` for a trial |
 | `ariaSnapshot()`, `toMatchAriaSnapshot()`, `toMatchSnapshot()` | `expect(await screen.tree()).toContain(...)`; a fixture file and `toEqual` |
 | `keyboard.insertText()`, `inputValue()` on a `<label>` | `fill()`; the control itself, located with `getByLabel` |
 | `use.connectOptions`, trace modes `retain-on-first-failure` and `retain-on-failure-and-retries` | `web({ connect })` over CDP, chromium only; `retain-on-failure` |

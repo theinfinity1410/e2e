@@ -45,7 +45,7 @@ export function bounded(node: SemanticNode): SemanticNode {
   };
 }
 
-function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
+export function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
   return a !== undefined && b !== undefined && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 

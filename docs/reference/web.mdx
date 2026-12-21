@@ -484,10 +484,16 @@ web({ touchscreen: true }); // default: false
 - Touch actions on an element, including `tap()`, `doubleTap()`, `longPress()`,
   `check()`, `uncheck()`, `dragTo()`, and `swipe()`, wait for the element and
   any containing frame to stop moving on screen, and fail if another element
-  covers the target or its frame. `tap({ position })` still waits for its
-  element to appear and scrolls it into view, but `tap({ position })`,
-  `screen.tapAt()`, and `screen.doubleTapAt()` don't wait for movement to stop
-  or check for covering elements.
+  covers the target or its frame. `tap({ position })` and `click({ position })`
+  also scroll the element into view. They never tap through a hidden element or
+  hidden frame, though they still skip enabled and covering checks. A touch
+  `tap({ position })` waits for the element and every containing frame to stop
+  moving, and refuses frames that turn hidden or mirrored. `click({ position })`
+  and `tap({ position })` without a touchscreen wait only for the element to
+  stop moving inside its own frame, then tap at the frame's current place so
+  they follow a moving frame like a plain `click()`. `screen.tapAt()` and
+  `screen.doubleTapAt()` don't wait for movement to stop or check for covering
+  elements.
 - Touch taps and `click({ position })` both wait for a navigation they start.
 - For a touch `swipe()` or `screen.swipe({ direction })`, each drag covers at
   most `0.65` of the element (or of the scroll container under the screen's

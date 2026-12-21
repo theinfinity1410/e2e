@@ -331,6 +331,7 @@ which member. Two gaps are found as the handle opens:
 | `observe` | - | The judgment tier, prompt snapshots, trace replay, the viewport swipe's root. |
 | `perform` + `actions` | `observe` | Node actions of the declared kinds, with platform actionability checks. |
 | `actions.modifiers: true` | `perform` | `modifiers` on `tap`, `doubleTap`, `multiTap`, and `secondaryTap`. |
+| `actions.position: true` | `perform` | `position` on `tap`, waiting for the node to stop moving before tapping. |
 | `locate` | `observe` | `screen`, `Locator`, `expect(locator)`. |
 | `measureViewportIntersection` | `locate` | `expect(locator).toBeInViewport()`. |
 | `performAt` + `pointerActions` | `observe` | One pointer action at a viewport point, with no node behind it. |
@@ -435,7 +436,8 @@ reaches the engine.
 | `screen` and `Locator` actions | `perform`, each only for a kind listed in `actions.kinds` |
 | `screen.swipe()` | `perform` with `swipe` on the observation root |
 | `modifiers` on a tap (`row.click({ modifiers: ['Shift'] })`) | `actions.modifiers: true`; the keys are held for the click |
-| `screen.tapAt`, `tap({ position })` | `performAt` with the `tap` pointer kind |
+| `tap({ position })` | `actions.position: true`, else `performAt` with the `tap` pointer kind |
+| `screen.tapAt` | `performAt` with the `tap` pointer kind |
 | `screen.doubleTapAt` | `performAt` with the `doubleTap` pointer kind |
 | `screen.swipe({ from, to })` | `performAt` with the `swipeTo` pointer kind |
 | `locator.pressSequentially` | the `focus` action and `keyboard`; the harness composes `focus` then `keyboard.type` |
@@ -1145,6 +1147,7 @@ honors in `actions.kinds` and `pointerActions.kinds`.
 export interface EngineActions {
   readonly kinds: readonly LocatorActionKind[];
   readonly modifiers?: boolean;
+  readonly position?: boolean;
 }
 
 export interface EnginePointerActions {
@@ -1154,11 +1157,17 @@ export interface EnginePointerActions {
 
 `actions.modifiers` says the tap kinds (`tap`, `doubleTap`, `multiTap`,
 `secondaryTap`) honor `modifiers`. The harness refuses `modifiers` before
-dispatch on a handle without it.
+dispatch on a handle without it. `actions.position` says `tap` honors
+`position`. The handle waits for the node to stop moving, then taps at
+`SemanticNode.origin`, or the top-left corner of `rect`, plus the offset,
+without enabled or covering checks. The harness never sends `position` to a
+handle that hasn't declared it, and never sends `position` with `modifiers`.
+Without `actions.position`, the harness reads the box once and sends a bare
+point to `performAt` with no wait, which needs the `tap` pointer action.
 
 | Kind | Fields | `actions.kinds` | `pointerActions.kinds` |
 | --- | --- | --- | --- |
-| `tap` | `modifiers?` on a node, `pointer?: 'mouse'` from `click()` | yes | yes |
+| `tap` | `modifiers?` on a node, `pointer?: 'mouse'` from `click()`, `position?` on a node | yes | yes |
 | `doubleTap` | `modifiers?` on a node, `pointer?: 'mouse'` on a node from `dblclick()` or `click({ count: 2 })` | yes | yes |
 | `multiTap` | `count` (3 or more), `modifiers?`, `pointer?: 'mouse'` from `click({ count })` | yes | - |
 | `secondaryTap` | `modifiers?` on a node | yes | yes |
@@ -1232,7 +1241,13 @@ async perform(ref, action, call) {
 ```ts
 export type LocatorAction =
   | {
-      readonly kind: 'tap' | 'doubleTap';
+      readonly kind: 'tap';
+      readonly modifiers?: readonly KeyModifier[];
+      readonly pointer?: 'mouse';
+      readonly position?: ViewportPoint;
+    }
+  | {
+      readonly kind: 'doubleTap';
       readonly modifiers?: readonly KeyModifier[];
       readonly pointer?: 'mouse';
     }
@@ -1338,10 +1353,10 @@ export const LOCATOR_ACTION_KINDS = [
 Pointer actions use viewport coordinates when no semantic node is available.
 
 - `dragTo` ends at another point.
-- `click({ position })` sends `pointer: 'mouse'` on `tap`, while
-  `tap({ position })` and `screen.tapAt()` omit it. An engine that emulates a
-  touchscreen sends a mouse click for it; any other engine can ignore the
-  field.
+- On a handle without `actions.position`, `click({ position })` falls back to
+  `performAt` with `pointer: 'mouse'` on `tap`, while `tap({ position })` and
+  `screen.tapAt()` omit `pointer`. An engine that emulates a touchscreen sends
+  a mouse click for it, and any other engine can ignore the field.
 - `swipe` starts a scroll gesture at the given point.
 - `swipeTo` is the one kind with no node form: the finger's path from the
   point to `target`, a touch swipe on a device and a pointer drag on a

@@ -33,7 +33,7 @@ import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './laun
 import { launchArgumentList, type DesktopApp } from './app.ts';
 import type { WindowsRead } from './launch-report.ts';
 import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
-import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
+import { ancestors, bounded, holds, pressable, sameNode, sameRect, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type ProjectOptions, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { describeCapture, windowPng } from './png.ts';
@@ -53,6 +53,8 @@ const STATUS_ITEMS = 'status-items';
 const NO_WINDOW_CODES = new Set(['APP_NOT_FOUND', 'WINDOW_NOT_FOUND']);
 
 const QUIT_CEILING_MS = 30_000;
+
+const STEADY_MS = 50;
 
 interface OpenHandle {
   readonly traced: boolean;
@@ -807,6 +809,7 @@ export class DesktopSurface {
     const owner = this.handle;
     const listed = operation.screenId === undefined ? undefined : await this.ownWindows(operation, 'appMustRun');
     const where: CallWindow = listed === undefined ? { kind: 'active' } : this.named(operation, listed);
+    if (action.kind === 'tap' && action.position !== undefined) return await this.tapWithin(this.binding(ref, where), action.position, where, operation);
     if (ref.id === ROOT_ID) {
       if (action.kind === 'scrollIntoView') {
         const shown = await this.capture(operation);
@@ -953,16 +956,7 @@ export class DesktopSurface {
     const what = kind === 'hover' ? 'hover' : 'double-click';
     if (binding.windowId === undefined) throw notActionable(`node ${binding.id} (${binding.role ?? 'unknown'}) has no box on screen to ${what}`);
     if (binding.states?.hidden === true) throw notActionable(`node ${binding.id} is not on screen; scroll it into view first`);
-    const now = await this.capture(operation, binding.windowId, false, !binding.interactive, binding.offscreenItems);
-    if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`);
-    if (kind === 'doubleTap' && now?.truncated === true) {
-      throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${binding.id} cannot be told`, { retryable: true });
-    }
-    const fresh = [...(now?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, binding));
-    if (fresh === undefined) throw new EngineError('NODE_STALE', `node ${binding.id} (${binding.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
-    if (fresh.states?.hidden === true) throw notActionable(`node ${binding.id} is not on screen; scroll it into view first`);
-    const rect = fresh.rect;
-    if (rect === undefined || rect.width <= 0 || rect.height <= 0) throw notActionable(`node ${binding.id} (${binding.role ?? 'unknown'}) has no box on screen to ${what}`);
+    const { now, fresh, rect } = await this.onScreen(binding, binding.windowId, what, kind === 'doubleTap', operation);
     const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     if (kind === 'doubleTap') {
       const around = new Set(now === undefined ? [] : ancestors(now.root, fresh.id));
@@ -979,6 +973,46 @@ export class DesktopSurface {
     }
     this.points.taken(where, { id: binding.windowId, sheet: now?.sheet });
     await this.pointerAt(center, { kind }, operation, kind === 'doubleTap');
+  }
+
+  private async onScreen(binding: NodeBinding, windowId: string, what: string, whole: boolean, operation: EngineCall): Promise<{ readonly now: ProjectedScreen | undefined; readonly fresh: NodeBinding; readonly rect: Rect }> {
+    const now = await this.capture(operation, windowId, false, !binding.interactive, binding.offscreenItems);
+    if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`);
+    if (whole && now?.truncated === true) {
+      throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${binding.id} cannot be told`, { retryable: true });
+    }
+    const fresh = [...(now?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, binding));
+    if (fresh === undefined) throw new EngineError('NODE_STALE', `node ${binding.id} (${binding.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
+    if (fresh.states?.hidden === true) throw notActionable(`node ${binding.id} is not on screen; scroll it into view first`);
+    const rect = fresh.rect;
+    if (rect === undefined || rect.width <= 0 || rect.height <= 0) throw notActionable(`node ${binding.id} (${binding.role ?? 'unknown'}) has no box on screen to ${what}`);
+    return { now, fresh, rect };
+  }
+
+  private async tapWithin(binding: NodeBinding, offset: ViewportPoint, where: CallWindow, operation: EngineCall): Promise<void> {
+    const { windowId } = binding;
+    if (windowId === undefined) throw notActionable(`node ${binding.id} (${binding.role ?? 'unknown'}) has no box on screen to tap within`);
+    await this.shown(binding, 'tap', operation);
+    let before = await this.onScreen(binding, windowId, 'tap within', false, operation);
+    let moved = false;
+    const stillMoving = (): EngineError => notActionable(`node ${binding.id} cannot take the tap: it is still moving`);
+    for (;;) {
+      const left = operation.timeoutMs;
+      if (left <= STEADY_MS && moved) throw stillMoving();
+      if (left <= STEADY_MS) throw new EngineError('OPERATION_TIMEOUT', `the tap ran out of time before node ${binding.id} could be read again to see that it held still`, { retryable: false });
+      await sleep(STEADY_MS, operation.signal);
+      const after = await this.onScreen(binding, windowId, 'tap within', false, operation).catch((cause: unknown) => {
+        if (!moved || !(cause instanceof EngineError)) throw cause;
+        const outOfTime = cause.code === 'OPERATION_TIMEOUT' || (cause.cause === UNREADABLE && operation.timeoutMs <= 0);
+        throw outOfTime ? stillMoving() : cause;
+      });
+      const steady = sameRect(before.rect, after.rect);
+      before = after;
+      if (steady) break;
+      moved = true;
+    }
+    this.points.taken(where, { id: windowId, sheet: before.now?.sheet });
+    await this.pointerAt({ x: before.rect.x + offset.x, y: before.rect.y + offset.y }, { kind: 'tap' }, operation, false);
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, context: EngineCall): Promise<void> {

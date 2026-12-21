@@ -296,7 +296,7 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | Contract member | On a desktop target |
 | --- | --- |
 | `observe` | A window's accessibility tree, with sheets and open context or pop-up menus: the first window for `screen`, the active one for the agent. See [Reading a window](#reading-a-window). |
-| `perform` | `tap`, `secondaryTap`, `fill`, `clear`, `check`, `uncheck`, `focus`, `scrollIntoView`, `selectOption`, `swipe`, and `press`. With [`physicalInput`](#physicalinput), also `doubleTap` and `hover`. `blur`, `longPress`, `dragTo`, `setInputFiles`, and tap `modifiers` are not declared. |
+| `perform` | `tap`, `secondaryTap`, `fill`, `clear`, `check`, `uncheck`, `focus`, `scrollIntoView`, `selectOption`, `swipe`, and `press`. With [`physicalInput`](#physicalinput), also `doubleTap`, `hover`, and `position` on `tap`. `blur`, `longPress`, `dragTo`, `setInputFiles`, and tap `modifiers` are not declared. |
 | `performAt` | With `physicalInput` only: `tap`, `doubleTap`, `secondaryTap`, and `hover` at a point. |
 | `keyboard` | `type` and `press` into whatever has focus. [`screen.keyboard`](/reference/screen#keyboard) makes that screen's window the app's key window first. See [Keys](#keys). |
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. Desktop has no `newScreen` and runs one app per test. To [launch another client](/reference/context#launch), specify a different target. |
@@ -512,6 +512,9 @@ real pointer. Keys and typing then use the real keyboard.
   pointer, before the move or after it.
 - A tap at a point, or a hover, is refused when another window is on top
   there.
+- `tap({ position })` and `click({ position })` wait until the element's box
+  stays the same for 50 ms before clicking, and fail with `ACTION_FAILED` if it
+  keeps moving until the timeout.
 - Once a double-click's first click goes, the second follows at once,
   whatever the first opened.
 - Two desktop targets run at the same time. With `physicalInput: true` they

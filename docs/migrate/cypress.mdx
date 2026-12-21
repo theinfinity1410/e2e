@@ -159,7 +159,7 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 | Cucumber `.feature` files, `file:preprocessor` | Rewrite features as tests. TypeScript needs no preprocessor |
 | Component testing | Keep it in Cypress. e2e tests a running app |
 | `.parent()`, `.closest()`, `.siblings()`, `.next()` | Locate the ancestor and narrow it: `card.filter({ has: child })` |
-| `{ force: true }` | Act on the visible label, or `tap({ position })`, which skips the actionability checks |
+| `{ force: true }` | Act on the visible label, or use `tap({ position })`. It skips enabled and covering checks, though it still waits for the element to stop moving |
 
 ## What differs on purpose
 

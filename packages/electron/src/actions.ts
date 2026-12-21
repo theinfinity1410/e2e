@@ -14,7 +14,7 @@ import {
   type SwipeAction,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
-import { actionablePoint, checkStable, contentBox, waitReady, whole, type Box, type WaitTarget } from './actionability.ts';
+import { actionablePoint, checkStable, contentBox, positionedPoint, waitReady, whole, type Box, type WaitTarget } from './actionability.ts';
 import { answerWithin, type Budget } from './budget.ts';
 import { hasKey, type MouseButton } from './cdp/input.ts';
 import type { DevTools } from './devtools.ts';
@@ -183,6 +183,11 @@ async function tap(step: Step, action: ActionOf<'tap' | 'doubleTap' | 'secondary
   const taps = action.kind === 'multiTap' ? action.count : 1;
   const count = action.kind === 'doubleTap' ? 2 : taps;
   const modifiers = action.modifiers ?? [];
+  if (action.kind === 'tap' && action.position !== undefined) {
+    const { position } = action;
+    if (step.context.touchscreen && action.pointer !== 'mouse') return touchTap(step.budget, step.window, () => positionedPoint(step, position), 1, []);
+    return click(step.budget, step.window, await positionedPoint(step, position), {});
+  }
   if (step.context.touchscreen && action.kind !== 'secondaryTap' && action.pointer !== 'mouse') {
     await touchTap(step.budget, step.window, () => actionablePoint(step, true, { stable: true }), count, modifiers);
     return;

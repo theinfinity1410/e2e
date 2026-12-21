@@ -1,5 +1,5 @@
 import type { SemanticNode } from '@e2e-dev/core/engine';
-import type { FrameChild, RawNodeData } from '@e2e-dev/dom';
+import { locatedNode, type FrameChild, type LocatedFrame, type RawNodeData } from '@e2e-dev/dom';
 
 export interface FrameScale {
   readonly x: number;
@@ -94,6 +94,44 @@ export function readFrame(frame: Element): FrameRead {
   return { width, height, box, inset, scale: flat ? { x: ratio(rect.width, width), y: ratio(rect.height, height) } : null };
 }
 
+type FrameBox = NonNullable<LocatedFrame>['ancestors'][number];
+
+export function placeFrames(frames: readonly FrameRead[]): { readonly box: LocatedFrame; readonly scale?: FrameScale } {
+  let scale: FrameScale = { x: 1, y: 1 };
+  let origin = { x: 0, y: 0 };
+  const boxes: FrameBox[] = [];
+  for (const frame of frames) {
+    if (frame.box === null || frame.scale === null) return { box: null };
+    const border = {
+      x: origin.x + frame.box.x * scale.x,
+      y: origin.y + frame.box.y * scale.y,
+      width: frame.box.width * scale.x,
+      height: frame.box.height * scale.y,
+    };
+    scale = { x: scale.x * frame.scale.x, y: scale.y * frame.scale.y };
+    const inset = scaleRect(frame.inset, scale);
+    origin = { x: border.x + inset.x, y: border.y + inset.y };
+    boxes.push({ border, inset });
+  }
+  const innermost = boxes.at(-1);
+  if (innermost === undefined) return { box: undefined };
+  return { box: { ...innermost, ancestors: boxes.slice(0, -1) }, scale };
+}
+
+export type Placed = { readonly rect: Rect; readonly corner: { readonly x: number; readonly y: number } };
+
+export function placedCorner(raw: RawNodeData, frames: readonly FrameRead[]): Placed | undefined {
+  const { box, scale } = placeFrames(frames);
+  const node = locatedNode({ id: '', revision: '' }, scaledNode(raw, scale), box);
+  if (node.states?.hidden === true || node.rect === undefined) return undefined;
+  const corner = node.origin ?? node.rect;
+  return { rect: node.rect, corner: { x: corner.x, y: corner.y } };
+}
+
+export function samePlace(a: Placed, b: Placed): boolean {
+  return a.rect.x === b.rect.x && a.rect.y === b.rect.y && a.rect.width === b.rect.width && a.rect.height === b.rect.height && a.corner.x === b.corner.x && a.corner.y === b.corner.y;
+}
+
 export function drawnRatio(drawn: number, laid: number): number {
   return laid > 0 && Math.abs(drawn - laid) >= 0.01 ? drawn / laid : 1;
 }
@@ -104,8 +142,13 @@ export function withFrameBox<Node extends RawNodeData>(raw: Node, box: Rect | nu
   return { ...raw, rect: box, origin };
 }
 
-export function scaleRect(rect: Rect, scale: FrameScale): Rect {
+function scaleRect(rect: Rect, scale: FrameScale): Rect {
   return { x: rect.x * scale.x, y: rect.y * scale.y, width: rect.width * scale.x, height: rect.height * scale.y };
+}
+
+export function scaledNode<Node extends RawNodeData>(raw: Node, scale: FrameScale | undefined): Node {
+  if (scale === undefined) return raw;
+  return { ...raw, rect: raw.rect === null ? null : scaleRect(raw.rect, scale), origin: raw.origin === null ? null : { x: raw.origin.x * scale.x, y: raw.origin.y * scale.y } };
 }
 
 export function scaledChild(child: FrameChild, scale: FrameScale): FrameChild {

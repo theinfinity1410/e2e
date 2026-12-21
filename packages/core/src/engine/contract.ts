@@ -365,7 +365,7 @@ export interface ObservationPixels {
  */
 export type LocatorAction =
   | {
-      readonly kind: 'tap' | 'doubleTap';
+      readonly kind: 'tap';
       /**
        * Keys held for the click, as a Shift-click extends a selection. Only
        * an engine that declares `actions.modifiers` receives it; the harness
@@ -378,6 +378,21 @@ export type LocatorAction =
        * sends a mouse click for it instead of a touch. Any other engine reads
        * it as a tap.
        */
+      readonly pointer?: 'mouse';
+      /**
+       * Offset from `SemanticNode.origin`, or the top-left corner of `rect`,
+       * from `tap({ position })` or `click({ position })`. Only engines that
+       * declare `actions.position` receive it, and never with `modifiers`.
+       * Wait for the node to stop moving, then tap that point without enabled
+       * or covering checks.
+       */
+      readonly position?: ViewportPoint;
+    }
+  | {
+      readonly kind: 'doubleTap';
+      /** As on `tap`. */
+      readonly modifiers?: readonly KeyModifier[];
+      /** As on `tap`. */
       readonly pointer?: 'mouse';
     }
   | {

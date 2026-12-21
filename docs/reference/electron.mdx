@@ -211,8 +211,10 @@ script.
 - Touch actions on an element wait for it to stop moving, like an animated
   drawer or carousel settling, and check that it's uncovered. Taps, checks,
   long presses, and a drag's source also require the element to be enabled.
-  Mouse input and coordinate actions, including `tap({ position })` and
-  `screen` touch actions, don't wait for movement to stop.
+  `tap({ position })` and `click({ position })` also wait for the element to
+  stop moving with both touch and mouse, while skipping enabled and covering
+  checks. Plain mouse clicks and `screen` point actions like `screen.tapAt()`
+  still don't wait for movement to stop.
 - For a touch `swipe()` or `screen.swipe({ direction })`, each drag covers at
   most `0.65` of the target element (or of the scroll container under the
   screen's center, or the window if none is there), so larger `distance` values

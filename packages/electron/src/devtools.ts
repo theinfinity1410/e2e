@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { EngineError } from '@e2e-dev/core/engine';
-import { decodeJsonTransfer, encodeJsonTransfer, READER_INIT_SCRIPTS, readSemanticsFunction, REGISTRY_KEY, type JsonTransfer, type RawObservedNode, type SemanticMode } from '@e2e-dev/dom';
+import { EngineError, type ViewportPoint } from '@e2e-dev/core/engine';
+import { decodeJsonTransfer, encodeJsonTransfer, READER_INIT_SCRIPTS, readSemanticsFunction, REGISTRY_KEY, SECURE_FIELD_SELECTOR, type JsonTransfer, type RawObservedNode, type SemanticMode } from '@e2e-dev/dom';
 import type { Connection, Session } from './cdp/connection.ts';
 import { closedWindow, stale } from './errors.ts';
 import { inView } from './in-page/in-view.ts';
@@ -15,6 +15,12 @@ const CALL = 'function (...args) { return this(...args); }';
 const NODE_OP = nodeOp.toString();
 const IN_VIEW = inView.toString();
 const ACTIVE_UNDER = activeUnder.toString();
+
+const RESTING_CORNER = `(node, options) => {
+  if (!node.isConnected) throw new Error('Node is detached: it is no longer in the document');
+  const { states, rect, origin } = (${readSemanticsFunction.toString()})(node, options);
+  return states.hidden || rect === null ? null : origin ?? { x: rect.x, y: rect.y };
+}`;
 
 export interface PageReadOptions {
   readonly testIdAttribute: string;
@@ -240,6 +246,10 @@ export class DevTools {
 
   callOn<K extends keyof NodeOps>(page: PageTarget, backendNodeId: number, name: K, ...args: Parameters<NodeOps[K]>): Promise<ReturnType<NodeOps[K]>> {
     return this.callScript(page, backendNodeId, NODE_OP, [name, args]);
+  }
+
+  restingCorner(page: PageTarget, backendNodeId: number): Promise<ViewportPoint | null> {
+    return this.callScript(page, backendNodeId, RESTING_CORNER, [{ testIdAttribute: '', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' } }]);
   }
 
   async viewportIntersection(page: PageTarget, backendNodeId: number, chromiumMajor: number | undefined): Promise<{ readonly intersects: boolean; readonly ratio: number }> {

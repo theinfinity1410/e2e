@@ -68,7 +68,7 @@ function withinViewport(point: Point, viewport: { width: number; height: number 
 
 export type ActionTarget =
   | { readonly kind: 'locator'; readonly locator: PwLocator }
-  | { readonly kind: 'element'; readonly element: ElementHandle<Element> };
+  | { readonly kind: 'element'; readonly element: ElementHandle<Element>; readonly rematch?: (frameHidden: boolean) => Promise<boolean> };
 
 interface Rect {
   x: number;
@@ -427,7 +427,7 @@ async function wheelRendered(page: Page, deltaX: number, deltaY: number): Promis
   await page.evaluate(nextRenderedFrame);
 }
 
-function nextRenderedFrame(): Promise<void> {
+export function nextRenderedFrame(): Promise<void> {
   if (document.visibilityState === 'hidden') return Promise.resolve();
   // oxlint-disable-next-line no-underscore-dangle -- Playwright's name for its page clock, which keeps the native timers
   const native = (window as ClockHost).__pwClock?.builtins ?? window;

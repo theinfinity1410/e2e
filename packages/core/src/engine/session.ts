@@ -588,6 +588,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     get tapModifiers() {
       return handle?.actions?.modifiers === true;
     },
+    get tapPosition() {
+      return handle?.actions?.position === true;
+    },
     get domClasses() {
       return handle?.domClasses === true;
     },
@@ -714,6 +717,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         if (action.modifiers.length > 0) unsupported(`modifiers on the "${action.kind}" action`);
         const { modifiers: _none, ...rest } = action;
         sent = rest;
+      }
+      if (action.kind === 'tap' && action.position !== undefined) {
+        if (!session.tapPosition) unsupported('a position on the "tap" action');
+        if (action.modifiers !== undefined && action.modifiers.length > 0) throw new TestError('INVALID_ARGUMENT', 'a tap takes modifiers or a position, not both');
       }
       if (action.kind === 'press') requireKey(action.key);
       rejectSupersededLocate(ref, operation);

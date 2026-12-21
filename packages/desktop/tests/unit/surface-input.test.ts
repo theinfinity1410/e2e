@@ -1,9 +1,12 @@
 import { type EngineCall, type SemanticNode } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alive, failure, snapshotAnswer, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
-import { cleanUp, last, launched, operation, signal, gone, ok, windows, renamed, screen, testId, inputs } from '../helpers/surface.ts';
+import { cleanUp, last, launched, onFakeClock, operation, signal, gone, ok, useFakeClock, windows, renamed, screen, testId, inputs } from '../helpers/surface.ts';
 
-afterEach(cleanUp);
+afterEach(async () => {
+  vi.useRealTimers();
+  await cleanUp();
+});
 
 describe('DesktopSurface: acting', () => {
   it('fills a field with the value as a call argument, never through another process', async () => {
@@ -62,6 +65,47 @@ describe('DesktopSurface: acting', () => {
     const [stable] = (await moved.surface.observe(operation(), undefined)).root.children!;
     await moved.surface.perform(stable!.ref, { kind: 'doubleTap' }, operation());
     expect(moved.fake.of('pointer').at(-1)?.args).toEqual([125, 20, 'doubleTap']);
+  });
+
+  it('taps a position on a control once two reads at least 50 ms apart find its box in one place, and refuses one that keeps moving or runs out of time first', async () => {
+    const at = (x: number) =>
+      screen('w-mine', {
+        name: 'Form',
+        bounds: { x: 0, y: 0, width: 300, height: 200 },
+        children: [{ role: 'button', name: 'Go', ref_id: '@s:e1', native_id: { kind: 'ax_identifier', value: 'go' }, available_actions: ['Click'], bounds: { x, y: 10, width: 50, height: 20 } }],
+      });
+    const placed = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 0, y: 0, width: 300, height: 200 } }]);
+    const tap = { kind: 'tap', position: { x: 5, y: 6 } } as const;
+    const starts: number[] = [];
+    const read = (x: number): Scripted => () => {
+      starts.push(Date.now());
+      return { ...at(x), sleepMs: 30 };
+    };
+    const sliding = await launched({ snapshot: [at(10), at(10), read(40), read(70), read(100), read(100)], listWindows: [placed] }, { options: { physicalInput: true } });
+    let x = 10;
+    const endless = await launched({ snapshot: [at(10), at(10), () => at((x += 10))], listWindows: [placed] }, { options: { physicalInput: true } });
+    const late = await launched({ snapshot: [at(10), at(10), read(10)], listWindows: [placed] }, { options: { physicalInput: true } });
+    useFakeClock();
+    await onFakeClock(() => sliding.surface.perform(sliding.byTestId('go'), tap, operation()));
+    expect(sliding.fake.of('pointer').map((call) => call.args.slice(0, 3))).toEqual([[105, 16, 'tap']]);
+    expect(sliding.fake.acted()).toEqual([]);
+    expect(starts.slice(1).map((start, index) => start - (starts[index] ?? start) - 30)).toEqual([50, 50, 50]);
+
+    await expect(onFakeClock(() => endless.surface.perform(endless.byTestId('go'), tap, { ...operation(), timeoutMs: 300 }))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/still moving/) });
+    expect(inputs(endless.fake)).toEqual([]);
+
+    await expect(onFakeClock(() => late.surface.perform(late.byTestId('go'), tap, { ...operation(), timeoutMs: 60 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(inputs(late.fake)).toEqual([]);
+  });
+
+  it('taps a position on a window root once two reads find it in one place', async () => {
+    const form = screen('w-mine', { name: 'Login', bounds: { x: 100, y: 40, width: 300, height: 200 }, children: [{ role: 'statictext', value: 'Hello', bounds: { x: 110, y: 50, width: 50, height: 20 } }] });
+    const placed = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 100, y: 40, width: 300, height: 200 } }]);
+    const { surface, fake } = await launched({ snapshot: [form], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const { root } = await surface.observe(operation(), undefined);
+    useFakeClock();
+    await onFakeClock(() => surface.perform(root.ref, { kind: 'tap', position: { x: 25, y: 50 } }, operation()));
+    expect(fake.of('pointer').map((call) => call.args.slice(0, 3))).toEqual([[125, 90, 'tap']]);
   });
 
   it('refuses a tap on a control the read found off screen, and scrolls one into view first when it can', async () => {

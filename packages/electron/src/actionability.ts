@@ -113,6 +113,40 @@ export async function actionablePoint(
   return point;
 }
 
+export async function positionedPoint(target: WaitTarget, offset: ViewportPoint): Promise<ViewportPoint> {
+  const { devtools, window, backendNodeId } = target;
+  let reason: string | undefined;
+  let point: ViewportPoint | undefined;
+  await pollCondition({
+    deadline: target.deadline,
+    signal: target.operation.signal,
+    negated: false,
+    evaluate: async () => {
+      await window.page.session.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => devtools.callOn(window.page, backendNodeId, 'scrollIntoView'));
+      const before = await devtools.restingCorner(window.page, backendNodeId);
+      const still = await checkStable(target, reason);
+      if (!still.ok) {
+        reason = still.reason;
+        return false;
+      }
+      const corner = await devtools.restingCorner(window.page, backendNodeId);
+      if (corner === null) {
+        reason = 'it is hidden, or has no box on screen';
+        return false;
+      }
+      if (before?.x !== corner.x || before.y !== corner.y) {
+        reason = 'it is not stable (it is still moving)';
+        return false;
+      }
+      point = whole({ x: corner.x + offset.x, y: corner.y + offset.y });
+      return true;
+    },
+    onTimeout: () => notActionable(`the element cannot take the action: ${reason ?? 'it never held still'}`),
+  });
+  if (point === undefined) throw notActionable(`the element cannot take the action: ${reason ?? 'it never held still'}`);
+  return point;
+}
+
 export async function contentBox(target: Pick<WaitTarget, 'devtools' | 'window' | 'backendNodeId'>): Promise<Box | undefined> {
   const { session } = target.window.page;
   const { quads } = await session.send('DOM.getContentQuads', { backendNodeId: target.backendNodeId }).catch((cause: unknown) => {

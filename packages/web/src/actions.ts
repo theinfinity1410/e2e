@@ -1,5 +1,5 @@
-import type { ElementHandle, JSHandle, Page } from 'playwright-core';
-import { Deadline, EngineError, pollCondition, TestError, type KeyModifier, type LocatorAction, type NodeRef, type PointerAction, type SelectOption, type ViewportPoint } from '@e2e-dev/core/engine';
+import type { ElementHandle, JSHandle, Locator, Page } from 'playwright-core';
+import { Deadline, EngineError, pollCondition, TestError, withTimeout, type KeyModifier, type LocatorAction, type NodeRef, type PointerAction, type SelectOption, type ViewportPoint } from '@e2e-dev/core/engine';
 import {
   asActionable,
   describe,
@@ -16,12 +16,15 @@ import {
   performPointerDrag,
   performPointSwipe,
   POST_DISPATCH_PATTERN,
+  nextRenderedFrame,
   statPath,
   translatePwError,
   targetPage,
   type ActionTarget,
 } from './support.ts';
+import { readSemanticsFunction, SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import type { ConnectionBudget } from './operation-budget.ts';
+import { placedCorner, readFrame, samePlace, type Placed } from './frame-transform.ts';
 import { scrollToEdge } from './scroll-to.ts';
 
 const DEFAULT_LONG_PRESS_MS = 500;
@@ -424,6 +427,129 @@ async function clickControl(
   }
 }
 
+const FRAME_GONE_PATTERN = /failed to find frame|frame has been detached/i;
+
+function scrollNearest(element: Element): void {
+  element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+}
+
+function goneBeforeTap(cause?: unknown): EngineError {
+  return new EngineError('NODE_STALE', 'the element or the frame it is in left the page before the tap', { retryable: true, cause });
+}
+
+async function onlyMatch(locator: Locator): Promise<ElementHandle<Element>> {
+  const handles = await locator.elementHandles();
+  const [only] = handles;
+  if (handles.length !== 1 || only === undefined) {
+    for (const handle of handles) void handle.dispose().catch(() => undefined);
+    throw goneBeforeTap();
+  }
+  try {
+    const element = (await only.evaluateHandle((node) => (node instanceof Element ? node : null))).asElement();
+    if (element === null) throw goneBeforeTap();
+    return element;
+  } finally {
+    void only.dispose().catch(() => undefined);
+  }
+}
+
+async function placedInPage(element: ElementHandle<Element>): Promise<{ readonly own: Placed; readonly framesHidden: boolean; readonly page: Placed | undefined } | 'hidden'> {
+  const owners: ElementHandle<Element>[] = [];
+  try {
+    let frame = await element.ownerFrame();
+    if (frame === null) throw goneBeforeTap();
+    for (let parent = frame.parentFrame(); parent !== null; parent = parent.parentFrame()) {
+      const fetched = await frame.frameElement();
+      frame = parent;
+      try {
+        const owner = (await fetched.evaluateHandle((node) => (node instanceof Element ? node : null))).asElement();
+        if (owner === null) throw goneBeforeTap();
+        owners.unshift(owner);
+      } finally {
+        void fetched.dispose().catch(() => undefined);
+      }
+    }
+    const read = { testIdAttribute: '', secureFieldSelector: SECURE_FIELD_SELECTOR };
+    if (!(await element.evaluate((node) => node.isConnected))) throw goneBeforeTap();
+    const raw = await element.evaluate(readSemanticsFunction<{ kind: 'node' }>, { ...read, mode: { kind: 'node' as const } });
+    if (raw.states.hidden || raw.rect === null) return 'hidden';
+    const own = placedCorner(raw, []);
+    if (own === undefined) return 'hidden';
+    const hidden = await Promise.all(owners.map((owner) => owner.evaluate(readSemanticsFunction<{ kind: 'hidden' }>, { ...read, mode: { kind: 'hidden' as const } })));
+    const frames = await Promise.all(owners.map((owner) => owner.evaluate(readFrame)));
+    const framesHidden = hidden.some(Boolean);
+    return { own, framesHidden, page: framesHidden ? undefined : placedCorner(raw, frames) };
+  } finally {
+    for (const owner of owners) void owner.dispose().catch(() => undefined);
+  }
+}
+
+async function tapWithin(target: ActionTarget, offset: ViewportPoint, operation: ConnectionBudget): Promise<void> {
+  const deadline = new Deadline(operation.timeoutMs);
+  const page = await targetPage(target);
+  let reason = 'it never held still';
+  let point: ViewportPoint | undefined;
+  const sample = async (element: ElementHandle<Element>): Promise<boolean> => {
+    await element.evaluate(scrollNearest);
+    const before = await placedInPage(element);
+    await page.evaluate(nextRenderedFrame);
+    if (target.kind === 'element' && target.rematch !== undefined && !(await target.rematch(before !== 'hidden' && before.framesHidden))) throw goneBeforeTap();
+    const after = await placedInPage(element);
+    if (before === 'hidden' || after === 'hidden') {
+      reason = 'it is not visible';
+      return false;
+    }
+    if (after.page === undefined) {
+      reason = 'the frame it is in is hidden, or drawn turned or mirrored';
+      return false;
+    }
+    if (!samePlace(before.own, after.own)) {
+      reason = 'it is still moving';
+      return false;
+    }
+    point = { x: after.page.corner.x + offset.x, y: after.page.corner.y + offset.y };
+    return true;
+  };
+  const sampleTarget = async (): Promise<boolean> => {
+    if (target.kind === 'element') return sample(target.element);
+    const element = await onlyMatch(target.locator);
+    try {
+      return await sample(element);
+    } finally {
+      void element.dispose().catch(() => undefined);
+    }
+  };
+  const cut = new Error('the sample outlasted the tap budget');
+  await pollCondition({
+    deadline,
+    signal: operation.signal,
+    negated: false,
+    evaluate: async () => {
+      try {
+        return await withTimeout(sampleTarget(), Math.max(1, deadline.remaining()), () => cut);
+      } catch (cause) {
+        if (cause === cut) return false;
+        if (isClassified(cause)) throw cause;
+        const text = message(cause);
+        if (DETACHED_PATTERN.test(text) || FRAME_GONE_PATTERN.test(text) || isNavigationRace(cause)) throw goneBeforeTap(cause);
+        throw cause;
+      }
+    },
+    onTimeout: () => new EngineError('NOT_ACTIONABLE', `the element cannot take the action: ${reason}`, { retryable: false }),
+  });
+  if (point === undefined || deadline.expired()) throw new EngineError('NOT_ACTIONABLE', `the element cannot take the action: ${reason}`, { retryable: false });
+  operation.signal.throwIfAborted();
+  const at = nearestPixel(point);
+  const sent = !page.isClosed();
+  try {
+    await page.mouse.click(at.x, at.y);
+  } catch (cause) {
+    if (!sent || isClassified(cause) || operation.signal.aborted) throw cause;
+    if (await closedUnder(page, cause, Math.max(1, deadline.remaining()), operation.signal)) return;
+    throw cause;
+  }
+}
+
 async function uploadFiles(target: ActionTarget, files: Parameters<ElementHandle['setInputFiles']>[0], operation: ConnectionBudget): Promise<void> {
   const deadline = new Deadline(operation.timeoutMs);
   const remaining = (): number => Math.max(1, deadline.remaining());
@@ -471,6 +597,10 @@ export async function dispatchLocatorAction(
   const locator = asActionable(target);
   switch (action.kind) {
     case 'tap':
+      if (action.position !== undefined) {
+        await tapWithin(target, action.position, operation);
+        return;
+      }
       await clickControl(target, 'tap', { timeout, signal: operation.signal, ...heldKeys(action) });
       return;
     case 'doubleTap':

@@ -482,11 +482,12 @@ export interface ClickOptions extends ActionOptions {
 /** `tap` and `click` options. */
 export interface TapOptions extends ClickOptions {
   /**
-   * Where to tap, relative to the node's top-left corner, inside its border
-   * on a document platform. Without it the platform picks a point of the
-   * node, usually its center, behind its own actionability checks; with it
-   * the pointer is dispatched at that point once the node is in view and has
-   * a box, which needs the engine's `tap` pointer action.
+   * Offset from the node's top-left corner, inside its border on a document
+   * platform. Without it, the engine picks a point, usually the center, and
+   * runs its full actionability checks. With it, the engine scrolls the node
+   * into view, waits for it to stop moving, and taps that point without
+   * enabled or covering checks. Needs `actions.position` or the `tap`
+   * pointer action.
    */
   position?: Point;
   /**
@@ -748,7 +749,7 @@ export interface ScreenMatcher {
 }
 
 export interface Locator extends ScreenQueries {
-  /** Taps exactly one matching actionable node, `count` times in a row; with `position`, taps that point of its box once it is in view, with no other actionability check. */
+  /** Taps exactly one matching actionable node, `count` times in a row. With `position`, waits for the node to stop moving and taps that point without enabled or covering checks. */
   tap(options?: TapOptions): Promise<void>;
   /** Clicks exactly one matching actionable node: sends a mouse click even on a touchscreen target; otherwise the same as `tap`. */
   click(options?: TapOptions): Promise<void>;
