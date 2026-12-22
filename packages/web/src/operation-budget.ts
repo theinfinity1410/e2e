@@ -5,7 +5,7 @@ export interface ConnectionBudget {
   readonly signal: AbortSignal;
 }
 
-const PLAYWRIGHT_TIMEOUT_LEAD_MS = 250;
+const TIMEOUT_LEAD_MS = 250;
 
 export type OperationBound = 'deadline' | 'full' | 'test-code' | 'mutation';
 
@@ -34,7 +34,7 @@ export function withOperationDeadline<T>(
   return withConnectionBudget(budget, label, (remaining) =>
     work(() => {
       const current = remaining();
-      const lead = Math.min(PLAYWRIGHT_TIMEOUT_LEAD_MS, current.timeoutMs / 2);
+      const lead = Math.min(TIMEOUT_LEAD_MS, current.timeoutMs / 2);
       return { signal: current.signal, timeoutMs: Math.ceil(current.timeoutMs - lead) };
     }),
   );

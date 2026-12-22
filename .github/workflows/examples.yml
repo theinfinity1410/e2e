@@ -130,11 +130,9 @@ jobs:
         with:
           working-directory: ${{ matrix.tests }}
           agent-device-version: ${{ inputs.agent-device-version }}
-      # The runner downloads its own Chromium on first use; the system
-      # libraries it links against need root.
-      - name: Chromium system dependencies
+      - name: Install Chromium
         working-directory: ${{ matrix.tests }}
-        run: npx playwright-core install-deps chromium
+        run: npx e2e-web install chromium --with-deps --only-shell
       - name: Run the tests
         id: test
         working-directory: ${{ matrix.tests }}
@@ -209,14 +207,14 @@ jobs:
         with:
           working-directory: ${{ matrix.tests }}
           agent-device-version: ${{ inputs.agent-device-version }}
-      # Electron needs the system libraries Chromium links against, and
-      # Playwright's list includes Xvfb. The example has no playwright-core of
-      # its own, so this runs the one the web engine pins.
       - name: Chromium system dependencies
+        uses: ./.github/actions/chromium
+        with:
+          deps-only: 'true'
+      - name: Install Xvfb
         run: |
-          set -euo pipefail
-          PLAYWRIGHT="$(node -p "require('./packages/web/package.json').dependencies['playwright-core']")"
-          npx --yes "playwright-core@$PLAYWRIGHT" install-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth
       # Downloaded here, before the model key is in the environment, so the
       # engine never runs Electron's installer during the tests.
       - name: Download the Electron binary

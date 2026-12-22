@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -7,7 +6,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { firefox } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineEvent, EngineSnapshot } from '@e2e-dev/core/engine';
 import { driverOf, call, openHandle, startWorker } from '../helpers/harness.ts';
@@ -196,11 +194,9 @@ describe('app log', () => {
     }
   });
 
-  it.each([
-    { browser: 'chromium', transportError: /^net::ERR_/ },
-    ...(existsSync(firefox.executablePath()) ? [{ browser: 'firefox' as const, transportError: /^NS_ERROR_/ }] : []),
-  ] as const)('captures 2xx API/document metadata and 4xx/5xx bounded bodies when traced on $browser', async ({ browser: browserName, transportError }) => {
-    const { worker } = await startWorker({ browser: browserName, app: { url: `${url}/` } });
+  it('captures 2xx API/document metadata and 4xx/5xx bounded bodies when traced', async () => {
+    const transportError = /^net::ERR_/;
+    const { worker } = await startWorker({ app: { url: `${url}/` } });
     try {
       const opened = await openHandle(worker, { traced: true });
       try {

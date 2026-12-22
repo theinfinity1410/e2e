@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { EngineCall, LocatorExpression, SemanticNode, VideoFile, VideoSegment } from '@e2e-dev/core/engine';
 import { web, type WebEngine } from '../../src/index.ts';
-import { selectorNode } from '../../src/locators.ts';
+import { selectorNode } from '../helpers/locators.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { chromiumOf, testPage, type TestPage, call, openHandle, startWorker, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 import { blobBytes, decodePng } from '../helpers/png.ts';

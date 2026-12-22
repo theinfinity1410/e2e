@@ -1,6 +1,5 @@
 import { ConfigurationError, rejectUnknownOptions, TestError, type ViewportSize } from '@e2e-dev/core/engine';
-import type { BrowserName } from './browser-connection.ts';
-import type { CdpEndpointResolver } from './cdp-recovery.ts';
+import type { BrowserName, CdpEndpointResolver } from './browser-connection.ts';
 import type { WebInitScript } from './init-scripts.ts';
 import type { WebMedia } from './media.ts';
 import { obj } from './objects.ts';
@@ -14,7 +13,6 @@ import type { WebSettings } from './worker.ts';
  * `cdpEndpoint` when a worker starts, and again when a handle opens after a
  * disconnect.
  * Supplying `reconnectEndpoint` opts into a persistent context instead.
- * CDP attach is chromium-only.
  */
 export interface WebConnectOptions {
   /**
@@ -44,7 +42,7 @@ export interface WebConnectOptions {
 export interface WebScreencastOptions {
   /** Frame size in pixels; default the viewport's, or the window's under `viewport: null`. A smaller size makes a smaller file. */
   readonly size?: ViewportSize;
-  /** JPEG quality of each captured frame, 0 through 100; 90 on Chromium, Playwright's default on Firefox and WebKit. */
+  /** JPEG quality of each captured frame, 0 through 100; default 90. */
   readonly quality?: number;
 }
 
@@ -64,8 +62,8 @@ export interface WebAppBaseOptions {
    * `credentialOrigins`: a preview-protection bypass token, a tunnel's
    * interstitial skip. A request that starts at any other origin (another
    * port on the same host, a sibling subdomain, a CDN) goes without them.
-   * Playwright keeps a request's headers through its redirects, so a
-   * redirect from the app to an identity provider carries them there.
+   * A request keeps its headers through its redirects, so a redirect from
+   * the app to an identity provider carries them there.
    * Names are case-insensitive; a header the page already
    * sends under the same name is replaced. Applies to every path onto the
    * page, deterministic and agent-driven alike. Injecting headers routes
@@ -95,15 +93,18 @@ export interface WebOptions<ServiceName extends string = string> {
   /** Give each context its own local browser process. By default contexts share the worker's browser. */
   readonly dedicatedProcess?: boolean | undefined;
   /**
-   * Browser to launch, `chromium` by default. A `BrowserProvider` leases
-   * hosted browsers instead: one per worker slot at `provision`, or one per
-   * attempt, each attached to over CDP and released when its scope ends. A
-   * provider implies chromium and excludes `connect`.
+   * Browser to launch: `chromium` (the default), `firefox`, or `webkit`.
+   * Firefox and WebKit run headless only, on macOS arm64 and Linux x64. A
+   * `BrowserProvider` leases hosted browsers instead: one per worker slot at
+   * `provision`, or one per attempt, each attached to over CDP and released
+   * when its scope ends. A provider, `firefox`, and `webkit` each exclude
+   * `connect`.
    */
   readonly browser?: BrowserName | BrowserProvider | undefined;
   /**
    * Whether a locally launched Chromium runs with its OS sandbox on; default
-   * `true` on macOS and Windows, `false` on Linux.
+   * `true` on macOS and Windows, `false` on Linux. Firefox and WebKit ignore
+   * it.
    */
   readonly chromiumSandbox?: boolean | undefined;
   /**
@@ -134,8 +135,8 @@ export interface WebOptions<ServiceName extends string = string> {
    */
   readonly screencast?: WebScreencastOptions | undefined;
   /**
-   * Attach to a remote browser over CDP instead of launching locally. Requires
-   * the chromium browser (the default). Wired by a hosted-browser engine.
+   * Attach to a remote browser over CDP instead of launching locally. Wired
+   * by a hosted-browser engine.
    */
   readonly connect?: WebConnectOptions | undefined;
   /**
@@ -161,8 +162,7 @@ export interface WebOptions<ServiceName extends string = string> {
   readonly touchscreen?: boolean | undefined;
   /**
    * The `User-Agent` every attempt's context sends and `navigator.userAgent`
-   * reports, as Playwright's own `userAgent` context option sets it: for an
-   * app that switches into a test mode on a marker in the agent string.
+   * reports: for an app that switches into a test mode on a marker in the agent string.
    * Defaults to the browser's own. A `user-agent` entry in `app.headers` beside
    * it is `INVALID_CONFIG`, and so is a persistent context
    * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`).
@@ -170,8 +170,7 @@ export interface WebOptions<ServiceName extends string = string> {
   readonly userAgent?: string | undefined;
   /**
    * The locale every attempt's context runs in, a BCP 47 tag such as
-   * `de-DE`, as Playwright's own `locale` context option sets it: what
-   * `navigator.language`, `Intl` formatting, and the `Accept-Language` header
+   * `de-DE`: what `navigator.language`, `Intl` formatting, and the `Accept-Language` header
    * report. Defaults to the browser's own. An `accept-language` entry in
    * `app.headers` beside it is `INVALID_CONFIG`, and so is a persistent context
    * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`).
@@ -179,23 +178,20 @@ export interface WebOptions<ServiceName extends string = string> {
   readonly locale?: string | undefined;
   /**
    * The IANA time zone every attempt's context runs in, such as
-   * `Europe/Berlin`, as Playwright's own `timezoneId` context option sets it:
-   * what `Date` and `Intl` resolve local time against. Defaults to the
+   * `Europe/Berlin`: what `Date` and `Intl` resolve local time against. Defaults to the
    * machine's. A persistent context (`connect.reconnectEndpoint`, or a
    * provider with `scope: 'attempt'`) is `INVALID_CONFIG`.
    */
   readonly timezoneId?: string | undefined;
   /**
    * The `prefers-color-scheme` every page reports from its first paint, to
-   * its `@media` rules and to `matchMedia`, as Playwright's own
-   * `colorScheme` context option sets it. Defaults to the browser's own.
+   * its `@media` rules and to `matchMedia`. Defaults to the browser's own.
    * `context.emulateMedia` changes it for the rest of one attempt.
    */
   readonly colorScheme?: WebMedia['colorScheme'] | undefined;
   /**
-   * The `prefers-reduced-motion` every page reports from its first paint, as
-   * Playwright's own `reducedMotion` context option sets it: `'reduce'`
-   * lets an app's own rule turn its animations off, so none races an
+   * The `prefers-reduced-motion` every page reports from its first paint:
+   * `'reduce'` lets an app's own rule turn its animations off, so none races an
    * assertion. Defaults to the browser's own. `context.emulateMedia`
    * changes it for the rest of one attempt.
    */
@@ -208,10 +204,9 @@ export interface WebOptions<ServiceName extends string = string> {
   readonly initScripts?: readonly WebInitScript[] | undefined;
   /**
    * Launches the browser with WebMCP, the experimental browser API a page
-   * registers tools through (`document.modelContext`, `navigator.modelContext`
-   * on Firefox), so `screen.webMcp` can list and call them. Off by default:
-   * with it the page sees an API most browsers do not have yet. Chromium and
-   * Firefox, and only for a browser the engine launches; one reached through
+   * registers tools through (`document.modelContext`), so `screen.webMcp` can list and
+   * call them. Off by default: with it the page sees an API most browsers do
+   * not have yet. Only for a Chromium the engine launches; one reached through
    * `connect` or a provider has to be started with `--enable-features=WebMCP`
    * itself.
    */

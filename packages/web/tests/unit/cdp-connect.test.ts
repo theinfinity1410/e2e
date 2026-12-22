@@ -38,20 +38,12 @@ describe('web({ connect })', () => {
     expect(() => web({ app: { url: 'https://app.example', headers: { 'x-preview': 'synthetic' } }, connect })).toThrow(/persistent context/);
     expect(() => web({ app: { url: 'https://app.test', basicAuth: { username: 'user', password: 'synthetic' } }, connect }))
       .toThrow(/persistent context; app.basicAuth requires/);
-    expect(() => web({ app: { url: 'https://app.example' }, connect, userAgent: 'synthetic playwright' })).toThrow(/persistent context/);
+    expect(() => web({ app: { url: 'https://app.example' }, connect, userAgent: 'synthetic agent' })).toThrow(/persistent context/);
     expect(() => web({ app: { url: 'https://app.example' }, connect, locale: 'de-DE' })).toThrow(/persistent context; locale requires/);
     expect(() => web({ app: { url: 'https://app.example' }, connect, timezoneId: 'Europe/Berlin' })).toThrow(/persistent context; timezoneId requires/);
     expect(() => web({ app: { url: 'https://app.example' }, connect, deviceScaleFactor: 2 })).toThrow(/persistent context; deviceScaleFactor requires/);
     expect(() => web({ app: { url: 'https://app.example' }, connect, touchscreen: true })).toThrow(/persistent context; touchscreen requires/);
     expect(() => web({ app: { url: 'https://app.example' }, connect, touchscreen: false })).not.toThrow();
-  });
-
-  it('rejects connect with a non-chromium browser as INVALID_CONFIG', () => {
-    for (const browser of ['firefox', 'webkit'] as const) {
-      expect(() => web({ app: { url: 'https://app.example' }, browser, connect: { cdpEndpoint: () => 'ws://x' } })).toThrowError(
-        /chromium-only/,
-      );
-    }
   });
 
   it('rejects connect without a cdpEndpoint resolver as INVALID_CONFIG at config load, never echoing an endpoint', () => {

@@ -1,58 +1,23 @@
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { SemanticNode } from '@e2e-dev/core/engine';
-import { readSemanticsFunction, SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
-import { captureDocument } from '../../src/observation.ts';
-import { Published } from '../helpers/published.ts';
+import { flatten, openDomPage, testIdSelector, type DomPage } from '../helpers/dom-page.ts';
 
-let browser: Browser;
-let page: Page;
+let page: DomPage;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
-  page = await browser.newPage();
+  page = await openDomPage();
 });
 
 afterAll(async () => {
-  await browser.close();
+  await page?.close();
 });
 
-async function capture() {
-  let nextId = 1;
-  const published = new Published();
-  const captured = await captureDocument(
-    {
-      testIdAttribute: 'data-testid', base64Transfer: true,
-      site: undefined,
-      reserveIds: (count) => { const first = nextId; nextId += count; return first; },
-      commit: published.commit,
-    },
-    page,
-    { framePath: [], budget: 200, deadline: Date.now() + 10_000, signal: new AbortController().signal },
-  );
-  published.dispose();
-  return captured;
-}
-
-function flatten(node: SemanticNode, out: SemanticNode[] = []): SemanticNode[] {
-  out.push(node);
-  for (const child of node.children ?? []) flatten(child, out);
-  return out;
-}
-
 async function disabledByTestId(): Promise<Map<string, boolean>> {
-  const { tree } = await capture();
+  const { root } = await page.observe();
   return new Map(
-    flatten(tree)
+    flatten(root)
       .filter((node) => node.testId !== undefined)
       .map((node) => [node.testId!, node.states?.disabled === true]),
   );
-}
-
-async function expectAgreesWithPlaywright(states: Map<string, boolean>): Promise<void> {
-  for (const [testId, disabled] of states) {
-    expect(await page.getByTestId(testId).isDisabled(), testId).toBe(disabled);
-  }
 }
 
 describe('disabled state', () => {
@@ -85,7 +50,6 @@ describe('disabled state', () => {
       'own-disabled': true,
       'own-enabled': false,
     });
-    await expectAgreesWithPlaywright(states);
   });
 
   it('follows nested fieldsets: an inner legend frees nothing from an outer disabled fieldset', async () => {
@@ -113,7 +77,6 @@ describe('disabled state', () => {
       'closed-button': true,
     });
     states.delete('inner-fieldset');
-    await expectAgreesWithPlaywright(states);
   });
 
   it('leaves a disabled fieldset itself and the options of a disabled select enabled', async () => {
@@ -138,7 +101,6 @@ describe('disabled state', () => {
       'in-disabled-optgroup': true,
       'own-option': true,
     });
-    await expectAgreesWithPlaywright(states);
   });
 
   it('inherits aria-disabled from an ancestor, across a shadow root, until an aria-disabled="false" cuts the chain', async () => {
@@ -175,7 +137,6 @@ describe('disabled state', () => {
       outside: false,
     });
     states.delete('host');
-    await expectAgreesWithPlaywright(states);
   });
 
   it('inherits aria-disabled by the ARIA role of the descendant, so an editor stays enabled and an image-map link and a datalist do not', async () => {
@@ -187,13 +148,11 @@ describe('disabled state', () => {
         <input list="cities"><datalist id="cities" data-testid="datalist"><option>London</option></datalist>
       </section>
     `);
-    const options = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' as const } };
     const states = new Map<string, boolean>();
     for (const testId of ['editor', 'area', 'datalist']) {
-      states.set(testId, (await page.getByTestId(testId).evaluate(readSemanticsFunction<typeof options.mode>, options)).states.disabled);
+      states.set(testId, (await page.readNode(testIdSelector(testId))).states.disabled);
     }
     expect(Object.fromEntries(states)).toEqual({ editor: false, area: true, datalist: true });
-    await expectAgreesWithPlaywright(states);
   });
 
   it('reads aria-disabled without case sensitivity, on the element and above it, only for roles that take it', async () => {
@@ -207,6 +166,5 @@ describe('disabled state', () => {
     `);
     const states = await disabledByTestId();
     expect(Object.fromEntries(states)).toMatchObject({ own: true, inherited: true, cut: false, plain: false, hrefless: false, editor: false });
-    await expectAgreesWithPlaywright(states);
   });
 });

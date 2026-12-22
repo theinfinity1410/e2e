@@ -183,7 +183,7 @@ describe('web({ browser: provider })', () => {
     expect(() => web({ app: { url: 'https://app.example', basicAuth: { username: 'user', password: 'synthetic' } }, browser: cloud })).toThrow(
       /persistent context; app.basicAuth requires/,
     );
-    expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, userAgent: 'synthetic playwright' })).toThrow(/persistent context/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, userAgent: 'synthetic agent' })).toThrow(/persistent context/);
     expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, locale: 'de-DE' })).toThrow(/persistent context; locale requires/);
     expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, timezoneId: 'Europe/Berlin' })).toThrow(/persistent context; timezoneId requires/);
     expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, deviceScaleFactor: 2 })).toThrow(/persistent context; deviceScaleFactor requires/);

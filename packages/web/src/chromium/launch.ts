@@ -1,29 +1,35 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
-import { EngineError, raceAbort, withTimeout } from '@e2e-dev/core/engine';
-import type { BrowserLaunchOptions, CdpTarget } from '../browser-connection.ts';
-import { installedExecutable } from '../install.ts';
+import { ConfigurationError, EngineError, raceAbort, withTimeout } from '@e2e-dev/core/engine';
+import { BROWSER_TITLES, type BrowserLaunchOptions, type BrowserName, type CdpTarget } from '../browser-connection.ts';
+import { launchSupportProblem, runnableExecutable } from '../install.ts';
 import { Connection, pipeTransport } from './cdp/connection.ts';
 import { connectionFailure, openCdpSocket, type ConnectOptions } from './cdp/socket.ts';
 import { killGroup, startWatchdog, type Watchdog } from './watchdog.ts';
 
 export interface LaunchedChromium {
   readonly connection: Connection;
+  readonly browser: BrowserName;
   readonly version: string;
+  readonly downloadRoot?: string | undefined;
   isConnected(): boolean;
   onDisconnect(handler: () => void): () => void;
   close(): Promise<void>;
 }
 
 interface LaunchOptions extends ConnectOptions {
+  readonly browserName?: BrowserName | undefined;
   readonly headed: boolean;
   readonly chromiumSandbox: boolean;
   readonly launch?: BrowserLaunchOptions | undefined;
 }
+
+const CLOSE_TIMEOUT_MS = 3_000;
+const TERMINATE_TIMEOUT_MS = 1_500;
 
 const CHROMIUM_ARGS = [
   '--disable-field-trial-config',
@@ -103,10 +109,17 @@ function connectSignal({ timeoutMs, signal }: ConnectOptions): AbortSignal {
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 }
 
-function browserHandle(connection: Connection, product: string, close: () => Promise<void>): LaunchedChromium {
+function browserOf(product: string): BrowserName {
+  if (/^firefox\//i.test(product)) return 'firefox';
+  return /^webkit\//i.test(product) ? 'webkit' : 'chromium';
+}
+
+function browserHandle(connection: Connection, product: string, close: () => Promise<void>, downloadRoot?: string): LaunchedChromium {
   return {
     connection,
+    browser: browserOf(product),
     version: product.slice(product.indexOf('/') + 1),
+    downloadRoot,
     isConnected: () => !connection.isClosed(),
     onDisconnect: (handler) => connection.onClose(handler),
     close,
@@ -118,7 +131,7 @@ export async function connectChromium(target: CdpTarget, options: ConnectOptions
   const socket = await openCdpSocket(target, { timeoutMs: options.timeoutMs, signal });
   const { connection } = socket;
   try {
-    const { product } = await raceAbort(() => connection.root.send('Browser.getVersion'), signal, 'Chromium connection');
+    const { product } = await raceAbort(() => connection.root.send('Browser.getVersion'), signal, 'browser connection');
     return browserHandle(connection, product, async () => socket.close());
   } catch (cause) {
     socket.close();
@@ -126,7 +139,7 @@ export async function connectChromium(target: CdpTarget, options: ConnectOptions
   }
 }
 
-function launchFailure(child: ChildProcess, sandbox: boolean): Promise<never> {
+function launchFailure(child: ChildProcess, title: string, sandbox: boolean): Promise<never> {
   return new Promise((_, reject) => {
     let tail = '';
     const lines = createInterface({ input: child.stderr! });
@@ -140,36 +153,73 @@ function launchFailure(child: ChildProcess, sandbox: boolean): Promise<never> {
         ));
       }
     });
-    child.once('error', (cause) => reject(new EngineError('ENGINE_FAILURE', `Chromium could not start: ${cause.message}`, { retryable: false, cause })));
-    child.once('close', (code, signal) => reject(new EngineError('ENGINE_FAILURE', `Chromium exited before it answered (${signal ?? String(code)})\n${tail.trim()}`, { retryable: false })));
+    child.once('error', (cause) => reject(new EngineError('ENGINE_FAILURE', `${title} could not start: ${cause.message}`, { retryable: false, cause })));
+    child.once('close', (code, signal) => reject(new EngineError('ENGINE_FAILURE', `${title} exited before it answered (${signal ?? String(code)})\n${tail.trim()}`, { retryable: false })));
   });
+}
+
+interface LaunchCommand {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly env?: NodeJS.ProcessEnv;
+  readonly directory?: string;
+  readonly downloadRoot?: string;
+}
+
+async function chromiumCommand(options: LaunchOptions, signal: AbortSignal): Promise<LaunchCommand> {
+  const runnable = await raceAbort(() => runnableExecutable('chromium', process.env, options.headed), signal, 'Chromium launch');
+  if (runnable === undefined) throw new EngineError('ENGINE_FAILURE', 'Chromium is not installed. Run "npx @e2e-dev/web install chromium".', { retryable: false });
+  signal.throwIfAborted();
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'e2e-chromium-'));
+  return { executable: runnable.executable, args: chromiumArgs(profile, options, runnable.fullBuild), directory: profile };
+}
+
+async function standaloneCommand(browserName: Exclude<BrowserName, 'chromium'>, options: LaunchOptions, signal: AbortSignal): Promise<LaunchCommand> {
+  const runnable = await raceAbort(() => runnableExecutable(browserName, process.env, false), signal, `${BROWSER_TITLES[browserName]} launch`);
+  if (runnable === undefined) throw new EngineError('ENGINE_FAILURE', `${browserName} is not installed. Run "npx @e2e-dev/web install ${browserName}".`, { retryable: false });
+  signal.throwIfAborted();
+  const env = { ...process.env };
+  delete env['E2E_CDP_DOWNLOAD_DIR'];
+  if (process.platform === 'linux') delete env['DBUS_SESSION_BUS_ADDRESS'];
+  const command = { executable: runnable.executable, args: ['--remote-debugging-pipe'], env };
+  if (browserName !== 'webkit' || process.platform !== 'linux') return command;
+  const files = await mkdtemp('/tmp/e2e-wpe-');
+  await chmod(files, 0o700);
+  return { ...command, env: { ...env, E2E_WPE_FILES_DIR: files }, directory: files, downloadRoot: files };
 }
 
 export async function launchChromium(options: LaunchOptions): Promise<LaunchedChromium> {
   const signal = connectSignal(options);
-  const installed = (headed: boolean) => raceAbort(() => installedExecutable('chromium', process.env, headed), signal, 'Chromium launch');
-  const preferred = await installed(options.headed);
-  const executable = preferred || (!options.headed && await installed(true));
-  if (!executable) throw new EngineError('ENGINE_FAILURE', 'Chromium is not installed. Run "npx @e2e-dev/web install chromium".', { retryable: false });
-  signal.throwIfAborted();
-  const profile = await mkdtemp(path.join(os.tmpdir(), 'e2e-chromium-'));
+  const { browserName = 'chromium' } = options;
+  const title = BROWSER_TITLES[browserName];
+  const problem = launchSupportProblem(browserName, options.headed);
+  if (problem !== undefined) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', problem);
+  const command = browserName === 'chromium' ? await chromiumCommand(options, signal) : await standaloneCommand(browserName, options, signal);
   let child: ChildProcess | undefined;
   let watchdog: Watchdog | undefined;
   let exited: Promise<void> | undefined;
   let connection: Connection | undefined;
   let closing: Promise<void> | undefined;
+  const running = (): boolean => child?.pid !== undefined && child.exitCode === null && child.signalCode === null;
   const cleanup = async (): Promise<void> => {
     if (connection !== undefined && !connection.isClosed()) {
-      await withTimeout(connection.root.send('Browser.close').then(() => exited), 3000, () => new Error('Chromium did not exit')).catch(() => undefined);
+      const { root } = connection;
+      const asked = root.send('Browser.close').catch((cause: unknown) => {
+        if (connection?.isClosed() !== true) throw cause;
+      });
+      await withTimeout(asked.then(() => exited), CLOSE_TIMEOUT_MS, () => new Error(`${title} did not exit`)).catch(() => undefined);
     }
     connection?.close();
-    if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+    if (child?.pid !== undefined && running() && process.platform !== 'win32' && killGroup(child.pid, 'SIGTERM')) {
+      await withTimeout(Promise.resolve(exited), TERMINATE_TIMEOUT_MS, () => new Error(`${title} did not exit after SIGTERM`)).catch(() => undefined);
+    }
+    if (child?.pid !== undefined && running()) {
       const killed = killGroup(child.pid);
       if (!killed && process.platform === 'win32') child.kill('SIGKILL');
     }
-    if (exited) await withTimeout(exited, 5_000, () => new Error('Chromium did not exit after SIGKILL')).catch(() => undefined);
+    if (exited) await withTimeout(exited, 5_000, () => new Error(`${title} did not exit after SIGKILL`)).catch(() => undefined);
     try {
-      await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      if (command.directory !== undefined) await rm(command.directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     } finally {
       watchdog?.release();
     }
@@ -177,12 +227,12 @@ export async function launchChromium(options: LaunchOptions): Promise<LaunchedCh
   const close = (): Promise<void> => closing ??= Promise.resolve().then(cleanup);
   try {
     signal.throwIfAborted();
-    child = spawn(executable, chromiumArgs(profile, options, !preferred), {
-      detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true,
+    child = spawn(command.executable, command.args, {
+      env: command.env, detached: process.platform !== 'win32', stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true,
     });
     const pid = child.pid;
     if (pid !== undefined) {
-      watchdog = startWatchdog(pid, profile);
+      watchdog = startWatchdog(pid, command.directory);
       exited = new Promise((resolve) => {
         child!.once('exit', () => {
           if (process.platform !== 'win32') killGroup(pid);
@@ -191,15 +241,17 @@ export async function launchChromium(options: LaunchOptions): Promise<LaunchedCh
         });
       });
     }
-    const failure = launchFailure(child, options.chromiumSandbox);
+    const failure = launchFailure(child, title, browserName === 'chromium' && options.chromiumSandbox);
     connection = new Connection(pipeTransport(child.stdio[4] as Readable, child.stdio[3] as Writable));
     const version = connection.root.send('Browser.getVersion').catch((cause: unknown) => {
       if (connection?.isClosed()) return failure;
       throw cause;
     });
-    const { product } = await raceAbort(Promise.race([version, failure]), signal, 'Chromium launch');
+    const { product } = await raceAbort(Promise.race([version, failure]), signal, `${title} launch`);
+    const answered = browserOf(product);
+    if (answered !== browserName) throw new EngineError('ENGINE_FAILURE', `the ${title} launch started ${BROWSER_TITLES[answered]} (${product}) instead`, { retryable: false });
     connection.onClose(() => void close().catch(() => undefined));
-    return browserHandle(connection, product, close);
+    return browserHandle(connection, product, close, command.downloadRoot);
   } catch (cause) {
     connection?.close();
     await close();

@@ -1,7 +1,7 @@
 import { types } from 'node:util';
-import type { Clock } from 'playwright-core';
 import { TestError } from '@e2e-dev/core/engine';
-import { describe, isClassified, isPwTimeout, message, translatePwError } from './support.ts';
+import { PageScriptError, translateCdpError } from './chromium/errors.ts';
+import { describe } from './support.ts';
 
 /** A point in time: epoch milliseconds, a string `Date` parses, or a `Date`. */
 export type ClockTime = number | string | Date;
@@ -10,8 +10,7 @@ export type ClockTime = number | string | Date;
 export type ClockTicks = number | string;
 
 /**
- * Controls time in the pages of the attempt, as Playwright's `page.clock`
- * does: `Date`, `performance`, timers, `requestAnimationFrame`, and
+ * Controls time in the pages of the attempt: `Date`, `performance`, timers, `requestAnimationFrame`, and
  * `requestIdleCallback` in every tab and frame, the ones the app opens
  * included, from the call on. A navigation keeps the clock; nothing outside
  * the page (the test's own timeouts, the harness's waits) follows it.
@@ -21,7 +20,7 @@ export interface BrowserClock {
    * Replaces the page's time functions with fake ones that start at `time`
    * (default: now) and run on in real time until `pauseAt` or
    * `setFixedTime`. Every other method installs the clock first if needed,
-   * starting at the Unix epoch, as Playwright's does.
+   * starting at the Unix epoch.
    */
   install(options?: { time?: ClockTime }): Promise<void>;
   /** Jumps the clock ahead by `ticks`, firing each due timer at most once, as when a laptop wakes. */
@@ -47,11 +46,6 @@ export interface ClockHost {
     readonly builtins: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame' | 'setTimeout' | 'clearTimeout'>;
     readonly controller: { now(): number };
   };
-}
-
-export function readClockNow(): number | undefined {
-  // oxlint-disable-next-line no-underscore-dangle -- Playwright's name for its page clock
-  return (globalThis as ClockHost).__pwClock?.controller.now();
 }
 
 export function pausedInThePast(label: string, cause?: unknown): TestError {
@@ -107,26 +101,11 @@ export function clockInstallLabel(options: unknown): string {
   return clockTimeLabel(Reflect.get(options, 'time'));
 }
 
-export function applyClockCall(clock: Clock, call: ClockCall): Promise<void> {
-  switch (call.method) {
-    case 'resume':
-      return clock.resume();
-    case 'install':
-      return clock.install({ time: call.ms });
-    default:
-      return clock[call.method](call.ms);
-  }
-}
-
-const CLOSED_PATTERN = /^(?:Target page, context or browser has been closed|Target (?:closed|crashed)|Page crashed|Session closed|Connection closed|Browser closed|Browser has been disconnected|browser has disconnected|Protocol error \()/i;
-
 const RUNS_TIMERS: ReadonlySet<ClockCall['method']> = new Set(['runFor', 'fastForward', 'pauseAt']);
 
 export function translateClockError(cause: unknown, label: string, method: ClockCall['method']): Error {
-  const first = message(cause).split('\n', 1)[0]!.replace(/^clock\.\w+: /, '');
-  if (isClassified(cause) || isPwTimeout(cause) || CLOSED_PATTERN.test(first) || !RUNS_TIMERS.has(method)) {
-    return translatePwError(cause, label);
-  }
+  if (!(cause instanceof PageScriptError) || !RUNS_TIMERS.has(method)) return translateCdpError(cause, label);
+  const first = cause.message.split('\n', 1)[0]!;
   if (method === 'pauseAt' && first === 'Error: Cannot fast-forward to the past') return pausedInThePast(label, cause);
   return new TestError('EVALUATE_FAILED', `${label}: a page timer threw: ${first}`, { cause });
 }

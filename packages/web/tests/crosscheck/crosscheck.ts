@@ -1,11 +1,9 @@
-import type { Browser, Page } from 'playwright-core';
 import type { SemanticNode } from '@e2e-dev/core/engine';
-import { installReaderScripts } from '../../src/document-scripts.ts';
-import { captureDocument } from '../../src/observation.ts';
-import { Published } from '../helpers/published.ts';
+import { REGISTRY_KEY } from '@e2e-dev/dom';
+import { openDomPage, type DomPage } from '../helpers/dom-page.ts';
 
 export interface Disagreement {
-  readonly oracle: 'chrome' | 'playwright' | 'axe';
+  readonly oracle: 'chrome' | 'axe';
   readonly field: string;
   readonly ours: string;
   readonly theirs: string;
@@ -18,8 +16,6 @@ export interface CrossCheckResult {
 }
 
 const STRUCTURAL_ROLES = new Set(['document', 'text', 'generic', 'none', 'presentation']);
-
-const ARIA_ROLE: Readonly<Record<string, string>> = { image: 'img' };
 
 const ENGINE_NAMED_ROLES = new Set(['listitem', 'status', 'alert']);
 
@@ -39,8 +35,6 @@ function isUnnamedSvg(node: SemanticNode, facts: ElementFacts): boolean {
   return facts.svgRoot && node.role === 'image' && (node.name ?? '') === '';
 }
 
-const NON_ARIA_ROLES = new Set(['box', 'iframe']);
-
 const INTERACTIVE_CHROME_ROLES = new Set([
   'button', 'link', 'textbox', 'searchbox', 'checkbox', 'radio', 'switch', 'combobox', 'listbox', 'option',
   'slider', 'spinbutton', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'treeitem',
@@ -48,20 +42,9 @@ const INTERACTIVE_CHROME_ROLES = new Set([
 
 const ICON_GLYPHS = /\p{Co}/gu;
 
-function glyphTolerant(name: string): RegExp {
-  const words = normalize(name).split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
-  return new RegExp(`^[\\s\\p{Co}]*${words.join('[\\s\\p{Co}]+')}[\\s\\p{Co}]*$`, 'u');
-}
-
 const STATES = ['checked', 'disabled', 'expanded', 'selected', 'pressed'] as const;
 
 export const MARKER = 'data-e2e-crosscheck';
-
-function flatten(node: SemanticNode, out: SemanticNode[] = []): SemanticNode[] {
-  out.push(node);
-  for (const child of node.children ?? []) flatten(child, out);
-  return out;
-}
 
 function normalize(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -71,58 +54,36 @@ function describe(role: string, name: string): string {
   return `${role} ${JSON.stringify(name)}`;
 }
 
-export async function openCheckPage(browser: Browser): Promise<Page> {
-  const context = await browser.newContext();
-  await installReaderScripts(context);
-  const start = Date.now();
-  await context.clock.install({ time: start });
-  await context.clock.pauseAt(start);
-  return context.newPage();
-}
-
-export async function captureTagged(page: Page): Promise<{
-  nodes: SemanticNode[];
-  published: Published;
-  facts: Map<string, ElementFacts>;
-}> {
-  let nextId = 1;
-  const published = new Published();
-  const { tree } = await captureDocument(
-    {
-      testIdAttribute: 'data-testid', base64Transfer: true,
-      site: undefined,
-      reserveIds: (count) => {
-        const first = nextId;
-        nextId += count;
-        return first;
-      },
-      commit: published.commit,
-    },
-    page,
-    { framePath: [], budget: 5000, deadline: Date.now() + 30_000, signal: new AbortController().signal },
-  );
-  const facts = new Map<string, ElementFacts>();
-  for (const id of published.ids()) {
-    facts.set(id, await (await published.element(id)).evaluate((el, [attribute, value]) => {
-      el.setAttribute(attribute!, value!);
-      const root = el.getRootNode();
-      const view = el.ownerDocument.defaultView;
-      return {
-        inChildFrame: view !== null && view !== view.top,
-        inClosedShadow: root instanceof ShadowRoot && root.mode === 'closed',
-        editingHost: el instanceof HTMLElement && el.isContentEditable,
-        svgRoot: el instanceof SVGSVGElement,
-      };
-    }, [MARKER, id]));
-  }
-  return { nodes: flatten(tree), published, facts };
+export async function openCheckPage(): Promise<DomPage> {
+  const page = await openDomPage();
+  const now = Date.now();
+  await page.handle.clock({ method: 'install', ms: now });
+  await page.handle.clock({ method: 'pauseAt', ms: now + 60_000 });
+  return page;
 }
 
 interface ElementFacts {
   readonly inChildFrame: boolean;
-  readonly inClosedShadow: boolean;
   readonly editingHost: boolean;
   readonly svgRoot: boolean;
+}
+
+function tagListed({ ids, marker, registryKey }: { ids: readonly string[]; marker: string; registryKey: string }): [string, ElementFacts][] {
+  const registry = (globalThis as unknown as Record<symbol, Map<string, WeakRef<Element>> | undefined>)[Symbol.for(registryKey)];
+  return ids.flatMap((id): [string, ElementFacts][] => {
+    const el = registry?.get(id)?.deref();
+    if (el === undefined) return [];
+    el.setAttribute(marker, id);
+    return [[id, { inChildFrame: window !== window.top, editingHost: el instanceof HTMLElement && el.isContentEditable, svgRoot: el instanceof SVGSVGElement }]];
+  });
+}
+
+export async function captureTagged(page: DomPage): Promise<{ nodes: SemanticNode[]; facts: Map<string, ElementFacts> }> {
+  const nodes = await page.nodes();
+  const listed = { ids: nodes.map((node) => node.ref.id), marker: MARKER, registryKey: REGISTRY_KEY };
+  const cdp = page.handle.target(undefined).page;
+  const tagged = await Promise.all(cdp.frames().map(({ frameId }) => cdp.evaluateMainWorld<[string, ElementFacts][]>(frameId, tagListed, [listed])));
+  return { nodes, facts: new Map(tagged.flat()) };
 }
 
 interface AXNode {
@@ -133,19 +94,20 @@ interface AXNode {
   readonly backendDOMNodeId?: number;
 }
 
-async function chromeTree(page: Page): Promise<{ byId: Map<string, AXNode>; untagged: AXNode[] }> {
-  const cdp = await page.context().newCDPSession(page);
+async function chromeTree(page: DomPage): Promise<{ byId: Map<string, AXNode>; untagged: AXNode[] }> {
+  const { session } = page.handle.target(undefined).page;
+  const objectGroup = 'crosscheck';
   try {
-    await cdp.send('DOM.enable');
-    await cdp.send('Accessibility.enable');
-    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    await session.send('DOM.enable');
+    await session.send('Accessibility.enable');
+    const { nodes } = await session.send('Accessibility.getFullAXTree');
     const byId = new Map<string, AXNode>();
     const untagged: AXNode[] = [];
     for (const node of nodes as readonly AXNode[]) {
       if (node.backendDOMNodeId === undefined) continue;
-      const { object } = await cdp.send('DOM.resolveNode', { backendNodeId: node.backendDOMNodeId });
+      const { object } = await session.send('DOM.resolveNode', { backendNodeId: node.backendDOMNodeId, objectGroup });
       if (object.objectId === undefined) continue;
-      const { result } = await cdp.send('Runtime.callFunctionOn', {
+      const { result } = await session.send('Runtime.callFunctionOn', {
         objectId: object.objectId,
         functionDeclaration: `function () {
           let node = this;
@@ -160,7 +122,9 @@ async function chromeTree(page: Page): Promise<{ byId: Map<string, AXNode>; unta
     }
     return { byId, untagged };
   } finally {
-    await cdp.detach();
+    await session.send('Runtime.releaseObjectGroup', { objectGroup });
+    await session.send('Accessibility.disable');
+    await session.send('DOM.disable');
   }
 }
 
@@ -200,45 +164,24 @@ function compareWithChrome(node: SemanticNode, ax: AXNode, facts: ElementFacts, 
   }
 }
 
-async function compareWithPlaywright(page: Page, node: SemanticNode, into: Disagreement[]): Promise<void> {
-  const name = node.name ?? '';
-  const role = ARIA_ROLE[node.role!] ?? node.role!;
-  const label = describe(node.role!, name);
-  try {
-    const found = await page
-      .getByRole(role as Parameters<Page['getByRole']>[0], { name: glyphTolerant(name), includeHidden: node.states?.hidden === true })
-      .evaluateAll((elements, [attribute, id]) => elements.some((element) => element.getAttribute(attribute!) === id), [MARKER, node.ref.id]);
-    if (!found) into.push({ oracle: 'playwright', field: 'getByRole', ours: 'match', theirs: 'no match', node: label });
-  } catch (error) {
-    into.push({ oracle: 'playwright', field: 'getByRole', ours: 'match', theirs: `error: ${(error as Error).message.split('\n')[0]}`, node: label });
+export async function crossCheck(page: DomPage): Promise<CrossCheckResult> {
+  const { nodes, facts } = await captureTagged(page);
+  const chrome = await chromeTree(page);
+  const disagreements: Disagreement[] = [];
+  let compared = 0;
+  for (const node of nodes) {
+    const fact = facts.get(node.ref.id);
+    if (node.role === undefined || STRUCTURAL_ROLES.has(node.role) || fact === undefined || fact.inChildFrame) continue;
+    if (isUnnamedSvg(node, fact)) continue;
+    compared += 1;
+    const ax = chrome.byId.get(node.ref.id);
+    if (ax === undefined) disagreements.push({ oracle: 'chrome', field: 'unknown', ours: node.role, theirs: 'no AX node', node: describe(node.role, node.name ?? '') });
+    else compareWithChrome(node, ax, fact, disagreements);
   }
-}
-
-export async function crossCheck(page: Page): Promise<CrossCheckResult> {
-  const { nodes, published, facts } = await captureTagged(page);
-  try {
-    const chrome = await chromeTree(page);
-    const disagreements: Disagreement[] = [];
-    let compared = 0;
-    for (const node of nodes) {
-      const fact = facts.get(node.ref.id);
-      if (node.role === undefined || STRUCTURAL_ROLES.has(node.role) || fact === undefined || fact.inChildFrame) continue;
-      if (isUnnamedSvg(node, fact)) continue;
-      compared += 1;
-      const ax = chrome.byId.get(node.ref.id);
-      if (ax === undefined) disagreements.push({ oracle: 'chrome', field: 'unknown', ours: node.role, theirs: 'no AX node', node: describe(node.role, node.name ?? '') });
-      else compareWithChrome(node, ax, fact, disagreements);
-      const playwrightReads = !fact.inClosedShadow && !ENGINE_NAMED_ROLES.has(node.role) && !NON_ARIA_ROLES.has(node.role) &&
-        !(node.role === 'textbox' && fact.editingHost);
-      if (node.name !== undefined && node.name !== '' && playwrightReads) await compareWithPlaywright(page, node, disagreements);
-    }
-    for (const ax of chrome.untagged) {
-      const role = String(ax.role?.value ?? '');
-      if (ax.ignored || !INTERACTIVE_CHROME_ROLES.has(role)) continue;
-      disagreements.push({ oracle: 'chrome', field: 'missing', ours: 'no node', theirs: role, node: describe(role, normalize(String(ax.name?.value ?? ''))) });
-    }
-    return { compared, disagreements };
-  } finally {
-    published.dispose();
+  for (const ax of chrome.untagged) {
+    const role = String(ax.role?.value ?? '');
+    if (ax.ignored || !INTERACTIVE_CHROME_ROLES.has(role)) continue;
+    disagreements.push({ oracle: 'chrome', field: 'missing', ours: 'no node', theirs: role, node: describe(role, normalize(String(ax.name?.value ?? ''))) });
   }
+  return { compared, disagreements };
 }

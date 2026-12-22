@@ -1,28 +1,19 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { firefox, webkit } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { BrowserName } from '../../src/index.ts';
 import { testPage, driverOf, openHandle, startWorker, type OpenedHandle, type Driver, type AnyWorker } from '../helpers/harness.ts';
 
 const BASE = 'https://app.example/';
 
-const browsers: readonly { name: BrowserName; installed: boolean }[] = [
-  { name: 'chromium', installed: true },
-  { name: 'firefox', installed: existsSync(firefox.executablePath()) },
-  { name: 'webkit', installed: existsSync(webkit.executablePath()) },
-];
-
-describe.each(browsers)('context.cookies(urls) in $name', ({ name, installed }) => {
+describe('context.cookies(urls)', () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-cookies-url-'));
   let worker: AnyWorker;
   let opened: OpenedHandle;
   let browser: Driver;
 
   beforeAll(async () => {
-    if (!installed) return;
-    ({ worker } = await startWorker({ app: { url: BASE }, browser: name }, { projectRoot }));
+    ({ worker } = await startWorker({ app: { url: BASE } }, { projectRoot }));
     opened = await openHandle(worker);
     await testPage(opened.handle);
     browser = driverOf(opened.handle);
@@ -38,14 +29,12 @@ describe.each(browsers)('context.cookies(urls) in $name', ({ name, installed }) 
   });
 
   afterAll(async () => {
-    if (installed) {
-      await opened.close();
-      await worker.dispose({ signal: AbortSignal.timeout(5_000) });
-    }
+    await opened.close();
+    await worker.dispose({ signal: AbortSignal.timeout(5_000) });
     rmSync(projectRoot, { recursive: true, force: true });
   });
 
-  it.skipIf(!installed).each<[string, string | readonly string[] | undefined, string[]]>([
+  it.each<[string, string | readonly string[] | undefined, string[]]>([
     ['every cookie without a URL', undefined, ['admin', 'api', 'host', 'local', 'other', 'secure', 'site']],
     ['a relative URL resolves against the base URL', '/', ['host', 'secure', 'site']],
     ['a path cookie under its path', '/admin/users?page=2', ['admin', 'host', 'secure', 'site']],
@@ -61,7 +50,7 @@ describe.each(browsers)('context.cookies(urls) in $name', ({ name, installed }) 
     expect((await browser.cookies(urls)).map((cookie) => cookie.name).toSorted()).toEqual(expected);
   });
 
-  it.skipIf(!installed)('refuses a value that is not a URL and a URL that holds no cookies', async () => {
+  it('refuses a value that is not a URL and a URL that holds no cookies', async () => {
     const invalid = expect.objectContaining({ code: 'INVALID_ARGUMENT' });
     await expect(browser.cookies(1 as unknown as string)).rejects.toEqual(invalid);
     await expect(browser.cookies(['/', null] as unknown as string[])).rejects.toEqual(invalid);

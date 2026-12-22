@@ -41,7 +41,7 @@ function decodeBody(bytes: Uint8Array, charset: string | undefined): string {
   }
 }
 
-export function isTextLikeMediaType(mediaType: string | undefined): boolean {
+function isTextLikeMediaType(mediaType: string | undefined): boolean {
   return (
     mediaType === 'application/json' ||
     mediaType?.endsWith('+json') === true ||

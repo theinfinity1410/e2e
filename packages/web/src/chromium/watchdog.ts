@@ -12,8 +12,8 @@ export interface Watchdog {
   release(): void;
 }
 
-export function startWatchdog(pid: number, profile: string): Watchdog {
-  const child: ChildProcess = spawn(process.execPath, [ENTRY, String(pid), profile], { stdio: ['pipe', 'ignore', 'ignore'], detached: process.platform !== 'win32', windowsHide: true });
+export function startWatchdog(pid: number, directory: string | undefined): Watchdog {
+  const child: ChildProcess = spawn(process.execPath, [ENTRY, String(pid), ...(directory === undefined ? [] : [directory])], { stdio: ['pipe', 'ignore', 'ignore'], detached: process.platform !== 'win32', windowsHide: true });
   child.on('error', () => undefined);
   child.stdin?.on('error', () => undefined);
   const say = (word: string): void => {
@@ -51,18 +51,18 @@ function startedAt(pid: number): ProcessStart {
   return { state: 'unknown' };
 }
 
-export function killGroup(pid: number): boolean {
+export function killGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL' = 'SIGKILL'): boolean {
   if (process.platform === 'win32') {
     return spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5_000 }).status === 0;
   }
   try {
-    return process.kill(-pid, 'SIGKILL');
+    return process.kill(-pid, signal);
   } catch {
     return false;
   }
 }
 
-function watch(pid: number, profile: string): void {
+function watch(pid: number, directory: string | undefined): void {
   const initial = startedAt(pid);
   const browserStarted = initial.state === 'running' ? initial.started : undefined;
   let released = false;
@@ -89,7 +89,7 @@ function watch(pid: number, profile: string): void {
         const goneLeaderHelpers = process.platform !== 'win32' && now.state === 'gone';
         if (sameProcess || goneLeaderHelpers) killGroup(pid);
       }
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      if (directory !== undefined) rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
     process.exit(0);
   };
@@ -100,7 +100,7 @@ function watch(pid: number, profile: string): void {
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const pid = Number(process.argv[2]);
-  const profile = process.argv[3];
-  if (!Number.isInteger(pid) || pid <= 0 || profile === undefined || profile === '') process.exit(2);
-  watch(pid, profile);
+  const directory = process.argv[3];
+  if (!Number.isInteger(pid) || pid <= 0 || directory === '') process.exit(2);
+  watch(pid, directory);
 }

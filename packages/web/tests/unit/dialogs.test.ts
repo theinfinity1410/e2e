@@ -1,8 +1,9 @@
-import type { Dialog as PwDialog } from 'playwright-core';
 import { TestError } from '@e2e-dev/core/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { DialogRouter } from '../../src/dialogs.ts';
 import { BackgroundHandlers } from '../../src/support.ts';
+
+type NativeDialog = Parameters<DialogRouter['dispatch']>[0];
 
 function reporting(): { readonly router: DialogRouter; readonly reported: unknown[] } {
   const reported: unknown[] = [];
@@ -12,7 +13,7 @@ function reporting(): { readonly router: DialogRouter; readonly reported: unknow
 function fakeDialog(text = 'are you sure?') {
   const accept = vi.fn(async (_text?: string) => undefined);
   const dismiss = vi.fn(async () => undefined);
-  const dialog = { type: () => 'confirm', message: () => text, accept, dismiss } as unknown as PwDialog;
+  const dialog = { type: () => 'confirm', message: () => text, accept, dismiss } satisfies NativeDialog as NativeDialog;
   return { dialog, accept, dismiss };
 }
 

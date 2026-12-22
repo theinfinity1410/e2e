@@ -25,7 +25,7 @@ export function getEnginePresets() {
     {
       id: 'web',
       label: 'Web',
-      hint: 'Chrome, Firefox, WebKit',
+      hint: 'Chromium, Firefox, WebKit',
       dependencies: siblingDependency('@e2e-dev/web'),
       imports: ["import { web } from '@e2e-dev/web';"],
       target: `{

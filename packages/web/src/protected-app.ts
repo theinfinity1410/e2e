@@ -1,12 +1,3 @@
-import type { BrowserContext } from 'playwright-core';
-import type { BrowserName } from './browser-connection.ts';
-
-export interface PlaywrightHttpCredential {
-  readonly username: string;
-  readonly password: string;
-  readonly origin?: string;
-}
-
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 // oxlint-disable-next-line no-control-regex -- the control characters are the point
@@ -39,35 +30,6 @@ export function configuredHeadersFor(
   if (headers === undefined) return undefined;
   const origin = originOf(url);
   return origin !== undefined && origins.has(origin) ? headers : undefined;
-}
-
-export async function installConfiguredHeaders(
-  context: BrowserContext,
-  origins: ReadonlySet<string>,
-  headers: Readonly<Record<string, string>> | undefined,
-): Promise<void> {
-  if (headers === undefined || origins.size === 0) return;
-  await context.route(
-    (url) => configuredHeadersFor(url, origins, headers) !== undefined,
-    async (route) => {
-      await route.fallback({ headers: { ...route.request().headers(), ...headers } }).catch(() => undefined);
-    },
-  );
-}
-
-export function httpCredentials(
-  basicAuth: { readonly username: string; readonly password: string },
-  origins: ReadonlySet<string>,
-  browser: BrowserName,
-): PlaywrightHttpCredential[] {
-  const { username, password } = basicAuth;
-  if (browser === 'webkit' && [...origins].some(webkitCannotScope)) return [{ username, password }];
-  return [...origins].map((origin) => ({ username, password, origin }));
-}
-
-function webkitCannotScope(origin: string): boolean {
-  const url = new URL(origin);
-  return url.port === '' || url.hostname.startsWith('[');
 }
 
 export function credentialOrigins(appOrigin: string | undefined, extras: readonly string[] | undefined): ReadonlySet<string> {

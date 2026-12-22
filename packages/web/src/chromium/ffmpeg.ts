@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { EngineError, InfrastructureError, raceAbort } from '@e2e-dev/core/engine';
+import { browserCacheDirectory } from '../install.ts';
 
 const BUILD = 'b6.1.1';
 const SHA256: Readonly<Record<string, string>> = {
@@ -17,62 +17,8 @@ const SHA256: Readonly<Record<string, string>> = {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-function cacheDirectory(env: Env): string {
-  const configured = env['E2E_BROWSERS_PATH'];
-  if (configured !== undefined && configured !== '') return path.resolve(configured);
-  if (process.platform === 'win32') return path.join(env['LOCALAPPDATA'] ?? path.join(os.homedir(), 'AppData', 'Local'), 'e2e', 'browsers');
-  if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Caches', 'e2e', 'browsers');
-  return path.join(env['XDG_CACHE_HOME'] ?? path.join(os.homedir(), '.cache'), 'e2e', 'browsers');
-}
-
 function cachedFfmpeg(env: Env): string {
-  return path.join(cacheDirectory(env), `ffmpeg-${BUILD}`, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-}
-
-const PLAYWRIGHT_BINARIES: Partial<Record<NodeJS.Platform, string>> = { darwin: 'ffmpeg-mac', win32: 'ffmpeg-win64.exe' };
-
-async function playwrightFfmpeg(env: Env, signal: AbortSignal): Promise<string | undefined> {
-  const binary = PLAYWRIGHT_BINARIES[process.platform] ?? 'ffmpeg-linux';
-  const revOf = (name: string): number => Number(name.slice('ffmpeg-'.length));
-  const findIn = async (root: string): Promise<string | undefined> => {
-    if (!existsSync(root)) return undefined;
-    let dirs: string[];
-    try {
-      dirs = readdirSync(root)
-        .filter((name) => name.startsWith('ffmpeg-'))
-        .toSorted((a, b) => (Number.isFinite(revOf(b)) && Number.isFinite(revOf(a)) ? revOf(b) - revOf(a) : b.localeCompare(a)));
-    } catch {
-      return undefined;
-    }
-    for (const name of dirs) {
-      signal.throwIfAborted();
-      const candidate = path.join(root, name, binary);
-      if (existsSync(candidate) && await encodesVp9(signal, candidate)) return candidate;
-    }
-    return undefined;
-  };
-  const roots: string[] = [];
-  const configured = env['PLAYWRIGHT_BROWSERS_PATH'];
-  if (configured !== undefined && configured !== '' && configured !== '0') roots.push(path.resolve(configured));
-  if (process.platform === 'darwin') roots.push(path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright'));
-  else if (process.platform === 'win32') roots.push(path.join(env['LOCALAPPDATA'] ?? path.join(os.homedir(), 'AppData', 'Local'), 'ms-playwright'));
-  else roots.push(path.join(env['XDG_CACHE_HOME'] ?? path.join(os.homedir(), '.cache'), 'ms-playwright'));
-  for (const root of new Set(roots)) {
-    const found = await findIn(root);
-    if (found !== undefined) return found;
-  }
-  try {
-    const { chromium } = await import('playwright-core');
-    let dir = path.dirname(chromium.executablePath());
-    for (let depth = 0; depth < 6; depth += 1) {
-      if (path.basename(dir).startsWith('chromium')) return await findIn(path.dirname(dir));
-      const parent = path.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  } catch {
-  }
-  return undefined;
+  return path.join(browserCacheDirectory(env), `ffmpeg-${BUILD}`, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
 }
 
 interface Probe {
@@ -83,9 +29,9 @@ interface Probe {
 
 let probe: Probe | undefined;
 
-function encodesVp9(signal: AbortSignal, binary = 'ffmpeg'): Promise<boolean> {
+function encodesVp9(signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn(binary, ['-hide_banner', '-encoders'], {
+    const child = spawn('ffmpeg', ['-hide_banner', '-encoders'], {
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), killSignal: 'SIGKILL',
       stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
     });
@@ -142,9 +88,6 @@ export class Ffmpeg {
     const available = await systemFfmpeg(active);
     active.throwIfAborted();
     if (available) return 'ffmpeg';
-    const bundled = await playwrightFfmpeg(env, active);
-    active.throwIfAborted();
-    if (bundled !== undefined) return bundled;
     const platform = process.platform === 'win32' ? 'win32-x64' : `${process.platform}-${process.arch}`;
     const sha256 = SHA256[platform];
     if (sha256 === undefined) {

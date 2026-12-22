@@ -1,13 +1,8 @@
 # @e2e-dev/web
 
-The browser engine for [`e2e`](https://www.npmjs.com/package/e2e): Chromium
-directly over CDP, and Firefox and WebKit through
-[Playwright](https://playwright.dev).
-
-`e2e` ships no engine of its own: every target names the engine that drives
-it, and this package is the one for browsers. It implements the public
-`@e2e-dev/core/engine` contract (`e2e/engine` to the runner), so a device or
-desktop engine plugs into the same seam with no privilege either way.
+The browser engine for [`e2e`](https://www.npmjs.com/package/e2e) drives
+Chromium, Firefox, and WebKit directly over the Chrome DevTools Protocol
+(CDP) without Playwright.
 
 ## Install
 
@@ -22,11 +17,6 @@ import `web` from `@e2e-dev/web/engine`:
 ```bash
 npm install @e2e-dev/core @e2e-dev/web
 ```
-
-This package depends on `playwright-core` pinned to an exact version, so the
-engine always runs the Playwright it was tested against. An app that depends
-on Playwright itself keeps its own copy; the two share a browser cache only
-when their versions match.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -45,8 +35,8 @@ origin and redacted from output); and `permissions`. The target takes
 `environment` (`test`, `staging`, `production`; default `test`), `appIdentity`
 (names the app, so recordings and sessions survive a changing origin), and `needs`
 (other services a run on it starts). Browser options:
-`browser` (`chromium`, `firefox`, `webkit`; default `chromium`; or a
-`BrowserProvider` that leases hosted browsers, see below), `viewport`
+`browser` (`chromium` by default, `firefox`, `webkit`, or a `BrowserProvider` that
+leases hosted CDP browsers), `viewport`
 (`{ width, height }`; default 1280x720), `testIdAttribute` (the attribute
 `getByTestId` and a node's `testId` read; default `data-testid`), `userAgent`
 (the `User-Agent` every attempt sends and `navigator.userAgent` reports),
@@ -54,10 +44,8 @@ origin and redacted from output); and `permissions`. The target takes
 such as `de-DE` and `Europe/Berlin`), `colorScheme` and `reducedMotion` (the
 `prefers-color-scheme` and `prefers-reduced-motion` every page reports, from
 first paint; `context.emulateMedia` changes them in a test), `initScripts` (scripts every document
-runs before the page's own), `webMcp` (`true` launches Chromium or Firefox with
-WebMCP on, for `screen.webMcp`), and
-`connect` — attach to a remote browser over CDP instead of launching a local
-one.
+runs before the page's own), `webMcp` (`true` enables WebMCP for
+`screen.webMcp` on Chromium), and `connect` (attaches to a remote CDP browser).
 
 Local contexts share one browser process by default. Set
 `web({ dedicatedProcess: true })` to give each context its own process, or
@@ -67,15 +55,11 @@ its browser. The option requires a local browser.
 
 ### Attaching to a remote browser (`connect`)
 
-Set `connect.cdpEndpoint` to attach over the Chrome DevTools Protocol rather
-than launch. The resolver is async and called at worker init, and again at the
-start of any attempt that finds the session dropped, so a hosted browser whose
-endpoint is provisioned per run — a cloud session URL that is not known at
-config load — resolves each time it is needed. The resolver receives an
-`AbortSignal` that fires when the init or attempt is cancelled or exceeds its
-budget; a browser that connects after that is detached, never used. CDP attach
-is chromium-only, and disposing the engine detaches the session without
-killing the remote process the host owns.
+Set `connect.cdpEndpoint` to attach to a remote browser over CDP. The engine
+calls the async resolver at worker startup and whenever an attempt starts
+with a dropped session. The resolver's `AbortSignal` fires if startup or the
+attempt is cancelled or times out. Disposing the engine detaches the session.
+The remote host owns the browser process.
 
 ```ts
 engine: web({
@@ -94,7 +78,7 @@ the attempt. The host owns deleting the remote browser after cleanup.
 This mode does not support `app.headers`, `app.basicAuth`, `userAgent`, `locale`, `timezoneId`, `deviceScaleFactor`, context reset, or session
 state capture and restore. Recording resumes after reconnect, but a segment
 lost during the disconnect remains unavailable. See the
-[Playwright reference](../../docs/reference/web.mdx#recovering-a-cdp-transport)
+[web engine reference](../../docs/reference/web.mdx#recovering-a-cdp-transport)
 for the lifecycle and ownership contract.
 
 ### Leasing hosted browsers (`browser`)
@@ -107,8 +91,8 @@ worker slot before the workers start and releases them after the last one
 ends; a worker whose browser drops leases a replacement itself.
 `scope: 'attempt'` leases a fresh browser for each attempt and releases it
 when the attempt ends, reattaching through the lease's `reconnectEndpoint`
-after a transport drop, with the limits of `connect.reconnectEndpoint`. A provider implies chromium and excludes
-`connect`; no vendor ships in the package. See
+after a transport drop, with the limits of `connect.reconnectEndpoint`.
+Configure either a provider or `connect`. See
 [Hosted browsers](../../docs/reference/web.mdx#hosted-browsers) for the contract
 and an example against a generic session API.
 
@@ -146,25 +130,43 @@ test('signs in', async ({ screen, context }) => {
 });
 ```
 
-## Browsers
+### Direct CDP access
 
-A missing browser is downloaded once per run, in the runner process, after the
-tests are collected and before the app starts: the progress prints in the run
-log, the run's clock starts only once the download is done, and no launch or
-test timeout ever includes it. Workers launch the browser the runner installed.
+Import `surfaceOf` from `@e2e-dev/web` or `@e2e-dev/web/engine` and call
+`surfaceOf(context)` to get a `CdpLiveSurface` on Chromium, Firefox, or
+WebKit. Call `page()` after navigation for the current tab's session,
+`browser()` for browser-wide commands, and `contextId()` and `targetId()`
+for the current context and tab IDs. All accessors throw after the context
+closes, and direct CDP calls bypass runner recording.
 
-In CI, install browsers as their own step instead, so the cost is visible and
-cacheable:
+## Install browsers
+
+When the configured browser is missing, the runner downloads its pinned
+build before starting the app or the test clock.
+
+- Chromium comes from Chrome for Testing and runs headless or headed on
+  macOS (arm64, x64), Linux (x64, arm64), and Windows (x64, arm64, ia32).
+- Firefox and WebKit use standalone `e2e-browser` builds from
+  `downloads.e2e.com`, verified with SHA-256. Both run headless on macOS
+  arm64 and Linux x64; other hosts, `--headed`, and `touchscreen: true` fail
+  with `UNSUPPORTED_CAPABILITY`.
+
+In CI, install the browsers in a separate step so you can cache them.
 
 ```bash
 npx @e2e-dev/web install chromium --with-deps
 ```
 
-It downloads the browsers for the Playwright version this package pins, the
-ones the engine launches. Under pnpm, run the bin by name:
-`pnpm exec e2e-web install chromium --with-deps`.
+With pnpm, run `pnpm exec e2e-web install chromium --with-deps`.
 
-`--with-deps` also installs the system libraries a slim container image lacks.
+```text
+e2e-web install [chromium|firefox|webkit ...] [--with-deps] [--only-shell]
+```
+
+Pass one or more browser names, or omit them to install Chromium. For
+Chromium, `--only-shell` downloads only the headless shell. On Linux,
+`--with-deps` also installs system libraries. Set `E2E_BROWSERS_PATH` to
+use a custom cache directory for installs and runs.
 
 ## Documentation
 

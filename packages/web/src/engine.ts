@@ -1,37 +1,69 @@
-import type { BrowserContext, Page } from 'playwright-core';
 import { ConfigurationError, rejectUnknownKeys, type Engine, type EngineService } from '@e2e-dev/core/engine';
+import type { Session } from './chromium/cdp/connection.ts';
+import { ChromiumSurface, WEB_SURFACE } from './chromium/surface.ts';
 import { defineWebEngine } from './definition.ts';
 import type { WebExtension } from './fixtures.ts';
 import { isPlainObject, validateContextOptions, validatePixelSize, type WebAppBaseOptions, type WebAppOptions, type WebLaunchOptions, type WebOptions } from './options.ts';
 import { asBrowserProvider, type BrowserProvider, type WebResource } from './provider.ts';
-import { PLAYWRIGHT_SURFACE, PlaywrightSurface } from './surface.ts';
 import { validateInitScripts } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaProblem } from './media.ts';
 import { FIELD_VALUE_CONTROL, headerProblem, originProblem } from './protected-app.ts';
 import { BROWSER_NAMES, isBrowserName } from './browser-connection.ts';
+import { invalidState } from './support.ts';
 import { webSettings, type WebSettings } from './worker.ts';
 
 /**
- * The live browser objects behind a `web()` context, for code that drives
- * the page with its own Playwright tooling. Both accessors read the context
- * when they are called: the page exists from the first `screen.navigate()` or
- * `app.open()`. Either throws `INVALID_STATE` when the context has closed.
- * The harness remains the notary for what it witnesses; a caller here acts
- * out of band.
+ * One Chrome DevTools Protocol session: commands and events of a tab or of
+ * the browser. It is the session the engine itself uses, so disabling a
+ * domain or changing emulation through it also affects the engine. It ends
+ * with the context it was read from: its listeners stop, and every later call
+ * fails with `INVALID_STATE`.
  */
-export interface PlaywrightLiveSurface {
-  readonly page: () => Page;
-  readonly context: () => BrowserContext;
+export interface CdpSession {
+  readonly sessionId: string;
+  /** Sends one command, such as `Performance.getMetrics`, and resolves with its result. */
+  send<T = Record<string, unknown>>(method: string, params?: object): Promise<T>;
+  /** Listens to one event and returns the function that stops listening. An event whose domain is not enabled never arrives. */
+  // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- T lets a caller type the event in its handler
+  on<T = Record<string, unknown>>(event: string, handler: (params: T) => void): () => void;
+  /** Resolves with the next event the predicate accepts, and rejects when the session or the context ends first. */
+  once<T = Record<string, unknown>>(event: string, predicate?: (params: T) => boolean): Promise<T>;
 }
 
 /**
- * The live Playwright surface bound to a `web()` context or an open web
- * handle. Passing the engine itself is an error. Other unbound values
- * return `undefined`.
+ * The live browser behind a `web()` context, for code that drives it over
+ * the Chrome DevTools Protocol. Each accessor reads the context when it is
+ * called, so read `page` and `targetId` again after the shown tab changes:
+ * both exist from the first `screen.navigate()` or `app.open()`. Each throws
+ * `INVALID_STATE` when the context has closed. A caller here acts out of
+ * band: the runner records none of it.
  */
-export function surfaceOf(context: unknown): PlaywrightLiveSurface | undefined {
+export interface CdpLiveSurface {
+  /** The session of the shown tab. */
+  readonly page: () => CdpSession;
+  /** The session of the browser itself, for browser-wide domains such as `Target`. */
+  readonly browser: () => CdpSession;
+  /** The browser context's id. */
+  readonly contextId: () => string;
+  /** The shown tab's target id. */
+  readonly targetId: () => string;
+}
+
+/**
+ * The live CDP surface bound to a `web()` context or an open web handle.
+ * Passing the engine itself is an error. Other unbound values return
+ * `undefined`.
+ */
+export function surfaceOf(context: unknown): CdpLiveSurface | undefined {
   const surface = boundSurface(context);
-  if (surface) return { page: () => surface.requirePage(), context: () => surface.requireContext() };
+  if (surface) {
+    return {
+      page: () => liveSession(surface.requirePageSession(), surface.closed),
+      browser: () => liveSession(surface.requireBrowserSession(), surface.closed),
+      contextId: () => surface.requireContextId(),
+      targetId: () => surface.requireTargetId(),
+    };
+  }
   if (!isPlainObject(context) || !('name' in context) || context.name !== 'web') return undefined;
   if ('platform' in context && context.platform === 'web' && 'start' in context && typeof context.start === 'function') {
     throw new ConfigurationError('INVALID_CONFIG', 'Use surfaceOf(context) instead of surfaceOf(engine). One web() engine can serve multiple contexts.');
@@ -39,11 +71,44 @@ export function surfaceOf(context: unknown): PlaywrightLiveSurface | undefined {
   return undefined;
 }
 
-function boundSurface(value: unknown): PlaywrightSurface | undefined {
-  if (value instanceof PlaywrightSurface) return value;
-  if (typeof value !== 'object' || value === null || !Object.hasOwn(value, PLAYWRIGHT_SURFACE)) return undefined;
-  const surface = (value as { readonly [PLAYWRIGHT_SURFACE]?: unknown })[PLAYWRIGHT_SURFACE];
-  return surface instanceof PlaywrightSurface ? surface : undefined;
+interface UntypedSession extends CdpSession {
+  once<T>(event: string, predicate?: (params: T) => boolean, signal?: AbortSignal): Promise<T>;
+}
+
+function liveSession(session: Session, closed: AbortSignal): CdpSession {
+  const untyped = session as UntypedSession;
+  const ended = () => invalidState('the context this CDP session belongs to has closed');
+  return Object.freeze<CdpSession>({
+    sessionId: session.sessionId,
+    send: (method, params) => closed.aborted ? Promise.reject(ended()) : untyped.send(method, params),
+    on: (event, handler) => {
+      if (closed.aborted) throw ended();
+      const off = untyped.on<Parameters<typeof handler>[0]>(event, (params) => {
+        if (!closed.aborted) handler(params);
+      });
+      const stop = (): void => {
+        closed.removeEventListener('abort', stop);
+        off();
+      };
+      closed.addEventListener('abort', stop, { once: true });
+      return stop;
+    },
+    once: async (event, predicate) => {
+      if (closed.aborted) throw ended();
+      try {
+        return await untyped.once(event, predicate, closed);
+      } catch (cause) {
+        throw closed.aborted ? ended() : cause;
+      }
+    },
+  });
+}
+
+function boundSurface(value: unknown): ChromiumSurface | undefined {
+  if (value instanceof ChromiumSurface) return value;
+  if (typeof value !== 'object' || value === null || !Object.hasOwn(value, WEB_SURFACE)) return undefined;
+  const surface = (value as { readonly [WEB_SURFACE]?: unknown })[WEB_SURFACE];
+  return surface instanceof ChromiumSurface ? surface : undefined;
 }
 
 /**
@@ -78,9 +143,8 @@ type WebEngineOfApp<App> = App extends { readonly service: infer Name extends st
   : WebEngine & { readonly service?: undefined };
 
 /**
- * Creates a browser engine with a fresh browser context per launch:
- * Chromium driven over the DevTools protocol, Firefox and WebKit through
- * Playwright.
+ * Creates a browser engine with a fresh browser context per launch, driving
+ * Chromium, Firefox, or WebKit over the Chrome DevTools Protocol.
  */
 export function web<const App extends WebAppOptions>(options: Omit<WebOptions, 'app'> & { readonly app: App & ExactApp<App> }): WebEngineFor<App>;
 export function web(options: WebOptions): WebEngine {
@@ -120,22 +184,23 @@ function resolveWebSettings(options: WebOptions): WebSettings {
     );
   }
   if (options.connect !== undefined) validateConnect(options.connect);
-  if (options.connect !== undefined && typeof options.browser === 'string' && options.browser !== 'chromium') {
+  const launched = typeof options.browser === 'string' ? options.browser : 'chromium';
+  if (options.connect !== undefined && launched !== 'chromium') {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `web({ connect }) requires the chromium browser; CDP attach is chromium-only, got "${options.browser}"`,
-    );
-  }
-  if (options.touchscreen === true && typeof options.browser === 'string' && options.browser !== 'chromium') {
-    throw new ConfigurationError(
-      'UNSUPPORTED_CAPABILITY',
-      `web({ touchscreen: true }) is only supported on Chromium, got "${options.browser}". Use browser: 'chromium'`,
+      `web({ browser, connect }) names two browser sources; connect drives whichever browser answers at cdpEndpoint, so remove browser: "${launched}"`,
     );
   }
   if (options.testIdAttribute !== undefined) validateTestIdAttribute(options.testIdAttribute);
   if (options.chromiumSandbox !== undefined) validateChromiumSandbox(options.chromiumSandbox);
   if (options.touchscreen !== undefined && typeof options.touchscreen !== 'boolean') {
     throw new ConfigurationError('INVALID_CONFIG', `web({ touchscreen }) must be a boolean, got ${kindOf(options.touchscreen)}`);
+  }
+  if (options.touchscreen === true && launched !== 'chromium') {
+    throw new ConfigurationError(
+      'UNSUPPORTED_CAPABILITY',
+      `web({ touchscreen: true }) is only supported on Chromium, got "${launched}". Use browser: 'chromium'`,
+    );
   }
   validateMedia(options);
   if (options.initScripts !== undefined) validateInitScripts(options.initScripts);
@@ -249,8 +314,8 @@ function validateWebMcp(options: WebOptions, provider: BrowserProvider | undefin
       `web({ webMcp }) is a launch setting, and with ${elsewhere} the engine does not launch the browser; start that browser with --enable-features=WebMCP and remove webMcp`,
     );
   }
-  if (options.browser === 'webkit') {
-    throw new ConfigurationError('INVALID_CONFIG', 'web({ webMcp }) requires the chromium or firefox browser; WebKit does not implement WebMCP');
+  if (typeof options.browser === 'string' && options.browser !== 'chromium') {
+    throw new ConfigurationError('INVALID_CONFIG', `web({ webMcp }) launches Chromium with a flag of its own, got browser "${options.browser}". Use browser: 'chromium'`);
   }
 }
 

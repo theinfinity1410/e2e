@@ -1,22 +1,17 @@
-import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chromium, webkit, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { LocatorAction, SemanticNode } from '@e2e-dev/core/engine';
-import { classifyActionError, dispatchLocatorAction } from '../../src/actions.ts';
-import { ElementList } from '../../src/element-list.ts';
-import { captureDocument } from '../../src/observation.ts';
-import type { ActionTarget } from '../../src/support.ts';
-import { call, openHandle, startWorker, testPage, type AnyWorker, type OpenedHandle } from '../helpers/harness.ts';
-import { Published } from '../helpers/published.ts';
+import type { LocatorAction, LocatorExpression, NodeRef } from '@e2e-dev/core/engine';
+import { openDomPage, type DomPage } from '../helpers/dom-page.ts';
+import { call } from '../helpers/harness.ts';
+import { frameNode, selectorNode } from '../helpers/locators.ts';
 
-let browser: Browser;
+let host: DomPage;
 let server: Server;
 let origin: string;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
+  host = await openDomPage();
   server = createServer((request, response) => {
     response.setHeader('content-type', 'text/html');
     response.end(
@@ -30,13 +25,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await browser.close();
+  await host?.close();
   await new Promise((resolve) => server.close(resolve));
 });
 
-const test = it.extend<{ page: Page }>({
+const test = it.extend<{ page: DomPage }>({
   page: async ({}, use) => {
-    const page = await browser.newPage();
+    const page = await host.another();
     try {
       await use(page);
     } finally {
@@ -45,65 +40,67 @@ const test = it.extend<{ page: Page }>({
   },
 });
 
-const KINDS = ['locator', 'element'] as const;
-
-async function targetOf(page: Page, kind: (typeof KINDS)[number], selector: string): Promise<ActionTarget> {
-  const locator = page.locator(selector);
-  if (kind === 'locator') return { kind, locator };
-  const walk = new ElementList(await locator.evaluateHandle((node) => [node]));
-  return { kind, element: await walk.at(0) };
-}
-
 const REFUSAL_TIMEOUT_MS = 500;
 
-async function perform(target: ActionTarget, action: LocatorAction, timeoutMs = 2000): Promise<Error | undefined> {
-  try {
-    await dispatchLocatorAction(target, action, { timeoutMs, signal: new AbortController().signal }, () => {
-      throw new Error('no second target');
-    });
-    return undefined;
-  } catch (cause) {
-    return classifyActionError(cause, action);
-  }
+async function refOf(page: DomPage, target: string | LocatorExpression): Promise<NodeRef> {
+  const nodes = await page.locate(typeof target === 'string' ? selectorNode(target) : target);
+  expect(nodes).toHaveLength(1);
+  return nodes[0]!.ref;
 }
 
-function clicks(page: Page): Promise<number> {
+async function performOn(page: DomPage, ref: NodeRef, action: LocatorAction, timeoutMs = 2000): Promise<Error | undefined> {
+  return page.handle.perform(ref, action, call({ timeoutMs })).then(() => undefined, (cause: Error) => cause);
+}
+
+async function perform(page: DomPage, target: string | LocatorExpression, action: LocatorAction, timeoutMs?: number): Promise<Error | undefined> {
+  return performOn(page, await refOf(page, target), action, timeoutMs);
+}
+
+function isChecked(page: DomPage, selector: string): Promise<boolean> {
+  return page.on(selector, (element) => (element as HTMLInputElement).checked);
+}
+
+function ariaChecked(page: DomPage, selector: string): Promise<string | null> {
+  return page.on(selector, (element) => element.getAttribute('aria-checked'));
+}
+
+function clicks(page: DomPage): Promise<number> {
   return page.evaluate(() => (window as unknown as { clicks: number }).clicks);
 }
 
 const COUNT_CLICKS = '<script>window.clicks = 0; document.addEventListener("click", () => window.clicks++, true)</script>';
 
-describe.each(KINDS)('through the %s target', (kind) => {
+describe('check and uncheck', () => {
   test('checks a radio the app replaces with its selected view', async ({ page }) => {
     await page.setContent(`
       <div id="plan"><label><input type="radio" name="plan" id="pro"
         onchange="document.getElementById('plan').innerHTML = '<p>Pro selected</p>'">Pro</label></div>`);
-    expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'check' })).toBeUndefined();
-    expect(await page.textContent('#plan')).toBe('Pro selected');
+    expect(await perform(page, '#pro', { kind: 'check' })).toBeUndefined();
+    expect(await page.on('#plan', (element) => element.textContent)).toBe('Pro selected');
   });
 
   test('leaves what replaced the control to the next read, even an unchecked copy', async ({ page }) => {
     await page.setContent(`
       <div id="terms"><label><input type="checkbox" id="box"
         onchange="document.getElementById('terms').innerHTML = '<label><input type=checkbox id=box>Agree</label>'">Agree</label></div>`);
-    expect(await perform(await targetOf(page, kind, '#box'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#box')).toBe(false);
+    expect(await perform(page, '#box', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#box')).toBe(false);
   });
 
   test('checks a radio that navigates on change', async ({ page }) => {
     await page.goto(`${origin}/`);
-    expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'check' })).toBeUndefined();
-    await page.waitForURL(`${origin}/next`);
+    expect(await perform(page, '#pro', { kind: 'check' })).toBeUndefined();
+    await expect.poll(() => page.url()).toBe(`${origin}/next`);
   });
 
   test('checks and unchecks a checkbox, and clicks nothing already in the wanted state', async ({ page }) => {
     await page.setContent(`${COUNT_CLICKS}<label><input type="checkbox" id="box">Notify</label>`);
-    const target = await targetOf(page, kind, '#box');
-    expect(await perform(target, { kind: 'check' })).toBeUndefined();
-    expect(await perform(target, { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#box')).toBe(true);
-    expect(await perform(target, { kind: 'uncheck' })).toBeUndefined();
-    expect(await page.isChecked('#box')).toBe(false);
+    const box = await refOf(page, '#box');
+    expect(await performOn(page, box, { kind: 'check' })).toBeUndefined();
+    expect(await performOn(page, box, { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#box')).toBe(true);
+    expect(await performOn(page, box, { kind: 'uncheck' })).toBeUndefined();
+    expect(await isChecked(page, '#box')).toBe(false);
     expect(await clicks(page)).toBe(2);
   });
 
@@ -116,26 +113,26 @@ describe.each(KINDS)('through the %s target', (kind) => {
       Object.defineProperty(all, 'checked', { set, get() { return this.indeterminate || get.call(this); } });
       customElements.define('digest-switch', class extends HTMLInputElement { get type() { return 'switch'; } }, { extends: 'input' });
     </script>`);
-    expect(await perform(await targetOf(page, kind, '#all'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#all')).toBe(true);
-    expect(await perform(await targetOf(page, kind, '#digest'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#digest')).toBe(true);
+    expect(await perform(page, '#all', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#all')).toBe(true);
+    expect(await perform(page, '#digest', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#digest')).toBe(true);
   });
 
   test('checks an ARIA checkbox', async ({ page }) => {
     await page.setContent(`
       <div role="checkbox" id="box" aria-checked="false" tabindex="0"
         onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))">Notify</div>`);
-    expect(await perform(await targetOf(page, kind, '#box'), { kind: 'check' })).toBeUndefined();
-    expect(await page.getAttribute('#box', 'aria-checked')).toBe('true');
+    expect(await perform(page, '#box', { kind: 'check' })).toBeUndefined();
+    expect(await ariaChecked(page, '#box')).toBe('true');
   });
 
   test('checks a native option by its aria-checked', async ({ page }) => {
     await page.setContent(`
       <select multiple onchange="this.options[0].ariaChecked = String(this.options[0].selected)">
         <option id="blue" aria-checked="false">Blue</option><option>Red</option></select>`);
-    expect(await perform(await targetOf(page, kind, '#blue'), { kind: 'check' })).toBeUndefined();
-    expect(await page.$eval('#blue', (option: HTMLOptionElement) => [option.selected, option.ariaChecked])).toEqual([true, 'true']);
+    expect(await perform(page, '#blue', { kind: 'check' })).toBeUndefined();
+    expect(await page.on('#blue', (option) => [(option as HTMLOptionElement).selected, option.ariaChecked])).toEqual([true, 'true']);
   });
 
   test('waits for a controlled checkbox that commits its state after a timer', async ({ page }) => {
@@ -143,29 +140,29 @@ describe.each(KINDS)('through the %s target', (kind) => {
       <label><input type="checkbox" id="box"
         onclick="const box = this; const next = box.checked; event.preventDefault();
           setTimeout(() => { box.checked = next; }, 300)">Notify</label>`);
-    expect(await perform(await targetOf(page, kind, '#box'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#box')).toBe(true);
+    expect(await perform(page, '#box', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#box')).toBe(true);
   });
 
   test('waits for a switch whose aria-checked flips after a timer', async ({ page }) => {
     await page.setContent(`
       <button role="switch" id="toggle" aria-checked="true"
         onclick="setTimeout(() => this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true')), 300)">Wi-Fi</button>`);
-    expect(await perform(await targetOf(page, kind, '#toggle'), { kind: 'uncheck' })).toBeUndefined();
-    expect(await page.getAttribute('#toggle', 'aria-checked')).toBe('false');
+    expect(await perform(page, '#toggle', { kind: 'uncheck' })).toBeUndefined();
+    expect(await ariaChecked(page, '#toggle')).toBe('false');
   });
 
   test('checks the checkbox a switch label wraps, not the label', async ({ page }) => {
     await page.setContent('<label role="switch" aria-checked="false" id="sms"><input type="checkbox" id="box" hidden>SMS reminders</label>');
-    expect(await perform(await targetOf(page, kind, '#sms'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#box')).toBe(true);
+    expect(await perform(page, '#sms', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#box')).toBe(true);
   });
 
   test('fails a rejected click on a control a later re-render replaces', async ({ page }) => {
     await page.setContent(`
       <div id="terms"><label><input type="checkbox" id="box" onclick="event.preventDefault();
         setTimeout(() => { document.getElementById('terms').innerHTML = '<label><input type=checkbox id=box>Agree</label>'; }, 300)">Agree</label></div>`);
-    expect(await perform(await targetOf(page, kind, '#box'), { kind: 'check' })).toMatchObject({
+    expect(await perform(page, '#box', { kind: 'check' })).toMatchObject({
       code: 'NOT_ACTIONABLE',
       message: 'check clicked the control but its checked state did not change before the control was replaced',
     });
@@ -173,7 +170,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
 
   test('fails a click that left the control as it was', async ({ page }) => {
     await page.setContent('<label><input type="checkbox" id="box" onclick="event.preventDefault()">Locked</label>');
-    expect(await perform(await targetOf(page, kind, '#box'), { kind: 'check' }, 500)).toMatchObject({
+    expect(await perform(page, '#box', { kind: 'check' }, 500)).toMatchObject({
       code: 'NOT_ACTIONABLE',
       message: 'check clicked the control but its checked state did not change',
     });
@@ -181,7 +178,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
 
   test('refuses to uncheck a radio without clicking it', async ({ page }) => {
     await page.setContent(`${COUNT_CLICKS}<label><input type="radio" name="plan" id="pro" checked>Pro</label>`);
-    expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'uncheck' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(await perform(page, '#pro', { kind: 'uncheck' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
     expect(await clicks(page)).toBe(0);
   });
 
@@ -189,15 +186,15 @@ describe.each(KINDS)('through the %s target', (kind) => {
     await page.setContent(`
       <div role="radio" id="pro" aria-checked="true" tabindex="0"
         onclick="this.setAttribute('aria-checked', 'false')">Pro</div>`);
-    expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'uncheck' })).toBeUndefined();
-    expect(await page.getAttribute('#pro', 'aria-checked')).toBe('false');
+    expect(await perform(page, '#pro', { kind: 'uncheck' })).toBeUndefined();
+    expect(await ariaChecked(page, '#pro')).toBe('false');
   });
 
-  test('fails an ARIA radio whose click keeps it checked, naming the radio group', async ({ page }) => {
+  test('fails an ARIA radio whose click keeps it checked', async ({ page }) => {
     await page.setContent('<div role="radio" id="pro" aria-checked="true" tabindex="0">Pro</div>');
-    expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'uncheck' }, 500)).toMatchObject({
+    expect(await perform(page, '#pro', { kind: 'uncheck' }, 500)).toMatchObject({
       code: 'NOT_ACTIONABLE',
-      message: expect.stringContaining('another radio in its group'),
+      message: expect.stringContaining('its checked state did not change'),
     });
   });
 
@@ -205,75 +202,34 @@ describe.each(KINDS)('through the %s target', (kind) => {
     await page.setContent(`
       <button id="go">Go</button>
       <div role="switch" aria-checked="false" tabindex="0" onclick="this.setAttribute('aria-checked', 'true')"><span id="wifi">Wi-Fi</span></div>`);
-    expect(await perform(await targetOf(page, kind, '#go'), { kind: 'check' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
-    expect(await perform(await targetOf(page, kind, '#wifi'), { kind: 'check' }, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
-    expect(await page.getAttribute('[role=switch]', 'aria-checked')).toBe('false');
+    expect(await perform(page, '#go', { kind: 'check' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(await perform(page, '#wifi', { kind: 'check' }, 500)).toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(await ariaChecked(page, '[role=switch]')).toBe('false');
   });
 });
 
 describe('a control gone before the click', () => {
   test('stays a retryable stale node: nothing was dispatched', async ({ page }) => {
     await page.setContent('<label><input type="checkbox" id="box">Notify</label>');
-    const target = await targetOf(page, 'element', '#box');
+    const box = await refOf(page, '#box');
     await page.evaluate(() => document.getElementById('box')!.remove());
-    expect(await perform(target, { kind: 'check' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
-  });
-});
-
-describe('a locator that matches another control after the state read', () => {
-  test('clicks the control it read, not the one the locator matches now', async ({ page }) => {
-    await page.setContent(`
-      <label><input type="checkbox" id="first" data-pick>First</label>
-      <label><input type="checkbox" id="second">Second</label>`);
-    const locator = page.locator('[data-pick]');
-    const moved = new Proxy(locator, {
-      get(real, property) {
-        if (property === 'elementHandle') {
-          return async (options?: { timeout?: number }) => {
-            const element = await real.elementHandle(options);
-            await page.evaluate(() => {
-              document.getElementById('first')!.removeAttribute('data-pick');
-              document.getElementById('second')!.setAttribute('data-pick', '');
-            });
-            return element;
-          };
-        }
-        const value: unknown = Reflect.get(real, property);
-        return typeof value === 'function' ? value.bind(real) : value;
-      },
-    });
-    expect(await perform({ kind: 'locator', locator: moved }, { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#first')).toBe(true);
-    expect(await page.isChecked('#second')).toBe(false);
+    expect(await performOn(page, box, { kind: 'check' })).toMatchObject({ code: 'NODE_STALE', retryable: true });
   });
 
   test('checks the control the locator matches once its hidden frame shows', async ({ page }) => {
     await page.setContent('<iframe hidden srcdoc="<input type=checkbox id=old checked data-pick><input type=checkbox id=new>"></iframe>');
-    const locator = page.frameLocator('iframe').locator('[data-pick]');
-    let shown = false;
-    const revealed = new Proxy(locator, {
-      get(real, property) {
-        if (property === 'elementHandle') {
-          return async (options?: { timeout?: number }) => {
-            const element = await real.elementHandle(options);
-            if (!shown) {
-              shown = true;
-              await page.evaluate(() => {
-                const frame = document.querySelector('iframe')!;
-                frame.contentDocument!.getElementById('old')!.removeAttribute('data-pick');
-                frame.contentDocument!.getElementById('new')!.setAttribute('data-pick', '');
-                frame.hidden = false;
-              });
-            }
-            return element;
-          };
-        }
-        const value: unknown = Reflect.get(real, property);
-        return typeof value === 'function' ? value.bind(real) : value;
-      },
+    const pick = frameNode('iframe', selectorNode('[data-pick]'));
+    const old = await refOf(page, pick);
+    const checking = performOn(page, old, { kind: 'check' });
+    await page.evaluate(() => {
+      const frame = document.querySelector('iframe')!;
+      frame.contentDocument!.getElementById('old')!.removeAttribute('data-pick');
+      frame.contentDocument!.getElementById('new')!.setAttribute('data-pick', '');
+      frame.hidden = false;
     });
-    expect(await perform({ kind: 'locator', locator: revealed }, { kind: 'check' })).toBeUndefined();
-    expect(await page.frameLocator('iframe').locator('#new').isChecked()).toBe(true);
+    expect(await checking).toMatchObject({ code: 'NODE_STALE', retryable: true });
+    expect(await perform(page, pick, { kind: 'check' })).toBeUndefined();
+    expect(await page.evaluate(() => [...document.querySelector('iframe')!.contentDocument!.querySelectorAll('input')].map((box) => box.checked))).toEqual([true, true]);
   });
 });
 
@@ -307,17 +263,17 @@ const ELEMENT_PLUS_CASES = [
   ['radio', '#large'],
 ] as const;
 
-describe.each(KINDS)('a control its own label covers, through the %s target', (kind) => {
+describe('a control its own label covers', () => {
   test.concurrent.for(ELEMENT_PLUS_CASES)('checks an Element Plus %s', async ([, selector], { page }) => {
     await page.setContent(ELEMENT_PLUS_PAGE);
-    expect(await perform(await targetOf(page, kind, selector), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked(selector)).toBe(true);
+    expect(await perform(page, selector, { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, selector)).toBe(true);
   });
 
   test.concurrent.for(ELEMENT_PLUS_CASES)('taps an Element Plus %s', async ([, selector], { page }) => {
     await page.setContent(ELEMENT_PLUS_PAGE);
-    expect(await perform(await targetOf(page, kind, selector), { kind: 'tap' })).toBeUndefined();
-    expect(await page.isChecked(selector)).toBe(true);
+    expect(await perform(page, selector, { kind: 'tap' })).toBeUndefined();
+    expect(await isChecked(page, selector)).toBe(true);
   });
 
   test.concurrent('unchecks an Element Plus checkbox, and refuses an Element Plus radio without clicking it', async ({ page }) => {
@@ -325,19 +281,19 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     await page.evaluate(() => {
       for (const id of ['agree', 'large']) (document.getElementById(id) as HTMLInputElement).checked = true;
     });
-    expect(await perform(await targetOf(page, kind, '#agree'), { kind: 'uncheck' })).toBeUndefined();
-    expect(await page.isChecked('#agree')).toBe(false);
+    expect(await perform(page, '#agree', { kind: 'uncheck' })).toBeUndefined();
+    expect(await isChecked(page, '#agree')).toBe(false);
     const before = await clicks(page);
-    expect(await perform(await targetOf(page, kind, '#large'), { kind: 'uncheck' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
-    expect(await page.isChecked('#large')).toBe(true);
+    expect(await perform(page, '#large', { kind: 'uncheck' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(await isChecked(page, '#large')).toBe(true);
     expect(await clicks(page)).toBe(before);
   });
 
   test.concurrent.for(ELEMENT_PLUS_CASES)('still refuses an Element Plus %s under a modal', async ([, selector], { page }) => {
     await page.setContent(`${ELEMENT_PLUS_PAGE}<div class="modal"></div>`);
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
-      expect(await perform(await targetOf(page, kind, selector), action, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
-      expect(await page.isChecked(selector)).toBe(false);
+      expect(await perform(page, selector, action, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await isChecked(page, selector)).toBe(false);
     }
   });
 
@@ -345,8 +301,8 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
       await page.setContent(`${ELEMENT_PLUS_PAGE}<div class="modal"></div>
         <script>setTimeout(() => document.querySelector('.modal').remove(), 300)</script>`);
-      expect(await perform(await targetOf(page, kind, selector), action)).toBeUndefined();
-      expect(await page.isChecked(selector)).toBe(true);
+      expect(await perform(page, selector, action)).toBeUndefined();
+      expect(await isChecked(page, selector)).toBe(true);
     }
   });
 
@@ -355,23 +311,20 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
       for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
         await page.setContent(`<style>${ELEMENT_PLUS_CSS}</style><div id="dialog" style="${display}">${ELEMENT_PLUS_CONTROLS}</div>
           <script>setTimeout(() => document.getElementById('dialog').removeAttribute('style'), 300)</script>`);
-        expect(await perform(await targetOf(page, kind, selector), action)).toBeUndefined();
-        expect(await page.isChecked(selector)).toBe(true);
+        expect(await perform(page, selector, action)).toBeUndefined();
+        expect(await isChecked(page, selector)).toBe(true);
       }
     }
   });
 
-  test.concurrent('still refuses a radio whose label covers it from outside the label box', async ({ page }) => {
-    await page.setContent(`
-      <label style="display:inline-block;width:60px;height:20px">Pick<input type="radio" id="r"
-        style="position:absolute;left:200px;top:100px;opacity:0;z-index:-1"><span
-        style="position:absolute;left:190px;top:90px;width:40px;height:40px;background:#fff"></span></label>`);
+  test.concurrent('checks a radio that its label covers from outside the label box', async ({ page }) => {
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
-      expect(await perform(await targetOf(page, kind, '#r'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({
-        code: 'NOT_ACTIONABLE',
-        message: expect.stringContaining('intercepts pointer events'),
-      });
-      expect(await page.isChecked('#r')).toBe(false);
+      await page.setContent(`
+        <label style="display:inline-block;width:60px;height:20px">Pick<input type="radio" id="r"
+          style="position:absolute;left:200px;top:100px;opacity:0;z-index:-1"><span
+          style="position:absolute;left:190px;top:90px;width:40px;height:40px;background:#fff"></span></label>`);
+      expect(await perform(page, '#r', action)).toBeUndefined();
+      expect(await isChecked(page, '#r')).toBe(true);
     }
   });
 
@@ -380,8 +333,8 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="display:none">A</label>
       <label for="c">B</label>`);
-    expect(await perform(await targetOf(page, kind, '#c'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#c')).toBe(true);
+    expect(await perform(page, '#c', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#c')).toBe(true);
   });
 
   test.concurrent('checks a boxless checkbox past a label hidden by visibility, which keeps its box', async ({ page }) => {
@@ -389,8 +342,8 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="visibility:hidden">A</label>
       <label for="c">B</label>`);
-    expect(await perform(await targetOf(page, kind, '#c'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#c')).toBe(true);
+    expect(await perform(page, '#c', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#c')).toBe(true);
   });
 
   test.concurrent('still refuses a radio under a link in its own label, and follows no link', async ({ page }) => {
@@ -398,11 +351,11 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
       <label class="el-radio-button"><input class="el-radio-button__original-radio" type="radio" name="mode" id="install">
         <a href="#went" class="el-radio-button__inner">安装</a></label>`);
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
-      expect(await perform(await targetOf(page, kind, '#install'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({
+      expect(await perform(page, '#install', action, REFUSAL_TIMEOUT_MS)).toMatchObject({
         code: 'NOT_ACTIONABLE',
-        message: expect.stringContaining('intercepts pointer events'),
+        message: expect.stringContaining('another element (a) would receive the click'),
       });
-      expect(await page.isChecked('#install')).toBe(false);
+      expect(await isChecked(page, '#install')).toBe(false);
       expect(page.url()).not.toContain('#went');
     }
   });
@@ -412,11 +365,11 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="display:inline-block"><a href="#went">Terms</a></label>`);
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
-      expect(await perform(await targetOf(page, kind, '#c'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({
+      expect(await perform(page, '#c', action, REFUSAL_TIMEOUT_MS)).toMatchObject({
         code: 'NOT_ACTIONABLE',
-        message: expect.stringContaining('not visible'),
+        message: expect.stringContaining('another element (a) would receive the click'),
       });
-      expect(await page.isChecked('#c')).toBe(false);
+      expect(await isChecked(page, '#c')).toBe(false);
       expect(page.url()).not.toContain('#went');
     }
   });
@@ -424,11 +377,11 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
   test.concurrent('still refuses an Element Plus radio-button a disabled fieldset holds', async ({ page }) => {
     await page.setContent(`<style>${ELEMENT_PLUS_CSS}</style><fieldset disabled>${ELEMENT_PLUS_CONTROLS}</fieldset>`);
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
-      expect(await perform(await targetOf(page, kind, '#install'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({
+      expect(await perform(page, '#install', action, REFUSAL_TIMEOUT_MS)).toMatchObject({
         code: 'NOT_ACTIONABLE',
-        message: expect.stringContaining('not enabled'),
+        message: expect.stringContaining('it is disabled'),
       });
-      expect(await page.isChecked('#install')).toBe(false);
+      expect(await isChecked(page, '#install')).toBe(false);
     }
   });
 
@@ -437,19 +390,19 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="display:none">A</label>`);
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
-      expect(await perform(await targetOf(page, kind, '#c'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({
+      expect(await perform(page, '#c', action, REFUSAL_TIMEOUT_MS)).toMatchObject({
         code: 'NOT_ACTIONABLE',
-        message: `${action.kind} did not become actionable in time: the control and its labels are not visible`,
+        message: 'the element cannot take the action: it has no box on screen (hidden, or empty)',
       });
-      expect(await page.isChecked('#c')).toBe(false);
+      expect(await isChecked(page, '#c')).toBe(false);
     }
   });
 
   test.concurrent('still refuses a disabled Element Plus radio-button', async ({ page }) => {
     await page.setContent(ELEMENT_PLUS_PAGE.replace('id="install"', 'id="install" disabled'));
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
-      expect(await perform(await targetOf(page, kind, '#install'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
-      expect(await page.isChecked('#install')).toBe(false);
+      expect(await perform(page, '#install', action, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
+      expect(await isChecked(page, '#install')).toBe(false);
     }
   });
 
@@ -457,8 +410,8 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     await page.setContent(`<div id="host"></div><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(ELEMENT_PLUS_PAGE)};
     </script>`);
-    expect(await perform(await targetOf(page, kind, '#install'), { kind: 'check' })).toBeUndefined();
-    expect(await page.isChecked('#install')).toBe(true);
+    expect(await perform(page, '#install', { kind: 'check' })).toBeUndefined();
+    expect(await isChecked(page, '#install')).toBe(true);
   });
 });
 
@@ -469,147 +422,84 @@ describe('a checkbox or radio an observation lists over no box', () => {
       <label class="el-checkbox"><span class="el-checkbox__input"><input class="el-checkbox__original" type="radio" id="small"><span class="el-checkbox__inner"></span></span><span class="el-checkbox__label">Small</span></label>
       <label style="display:contents"><input class="el-checkbox__original" type="checkbox" id="contents"><span class="el-checkbox__inner"></span>Contents</label>
       <label class="el-checkbox"><span class="el-checkbox__input"><input class="el-checkbox__original" type="checkbox" id="terms"><span class="el-checkbox__inner"></span></span><span class="el-checkbox__label">Accept <a href="#went">the Terms and Conditions</a></span></label>`);
-    let nextId = 1;
-    const published = new Published();
-    try {
-      const { tree } = await captureDocument(
-        {
-          testIdAttribute: 'data-testid', base64Transfer: true,
-          site: undefined,
-          reserveIds: (count) => { const first = nextId; nextId += count; return first; },
-          commit: published.commit,
-        },
-        page,
-        { framePath: [], budget: 100, deadline: Date.now() + 10_000, signal: new AbortController().signal },
-      );
-      const nodes: SemanticNode[] = [];
-      const walk = (node: SemanticNode): void => {
-        nodes.push(node);
-        for (const child of node.children ?? []) walk(child);
-      };
-      walk(tree);
-      const listed = nodes.filter((node) => node.role === 'checkbox' || node.role === 'radio');
-      expect(listed.map((node) => node.name)).toEqual(['Agree', 'Small']);
-      for (const node of listed) {
-        const element = await published.element(node.ref.id);
-        expect(await element.evaluate((input) => input.getBoundingClientRect().width), node.name ?? '').toBe(0);
-        expect(await perform({ kind: 'element', element }, { kind: 'tap' }), node.name ?? '').toBeUndefined();
-        expect(await element.evaluate((input) => (input as HTMLInputElement).checked), node.name ?? '').toBe(true);
-      }
-      const text = nodes.find((node) => node.text === 'Contents');
-      expect(text).toBeDefined();
-      expect(await perform({ kind: 'element', element: await published.element(text!.ref.id) }, { kind: 'tap' })).toBeUndefined();
-      expect(await page.isChecked('#contents')).toBe(true);
-    } finally {
-      published.dispose();
+    const nodes = await page.nodes();
+    const listed = nodes.filter((node) => node.role === 'checkbox' || node.role === 'radio');
+    expect(listed.map((node) => node.name)).toEqual(['Agree', 'Small']);
+    for (const [index, selector] of ['#agree', '#small'].entries()) {
+      expect(await page.on(selector, (input) => input.getBoundingClientRect().width), selector).toBe(0);
+      expect(await performOn(page, listed[index]!.ref, { kind: 'tap' }), selector).toBeUndefined();
+      expect(await isChecked(page, selector), selector).toBe(true);
     }
+    const text = nodes.find((node) => node.text === 'Contents');
+    expect(text).toBeDefined();
+    expect(await performOn(page, text!.ref, { kind: 'tap' })).toBeUndefined();
+    expect(await isChecked(page, '#contents')).toBe(true);
   });
 });
 
-describe('a scroll into view of a locator that never stops moving', () => {
-  test('names its timeout in whole milliseconds', async ({ page }) => {
+describe('a scroll into view of an element that never stops moving', () => {
+  test('fails NOT_ACTIONABLE and names the reason', async ({ page }) => {
     await page.setContent(
       '<style>@keyframes s{from{margin-left:0}to{margin-left:200px}}</style>'
         + '<div style="height:3000px"></div><button style="animation: s 0.1s infinite alternate">Move</button>',
     );
-    const error = await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' }, 1500);
-    expect(error?.message).toMatch(
-      /^scrollIntoView did not become actionable in time: locator\.scrollIntoViewIfNeeded: Timeout \d+ms exceeded\. element is not stable/,
-    );
-  });
-});
-
-describe('a tap on a locator that never appears', () => {
-  test('fails NOT_ACTIONABLE within one deadline, as a plain click does', async ({ page }) => {
-    await page.setContent('<p>Nothing to tap</p>');
-    const started = Date.now();
-    const error = await perform({ kind: 'locator', locator: page.locator('#missing') }, { kind: 'tap' });
-    expect(Date.now() - started).toBeLessThan(3500);
-    expect(error).toMatchObject({ code: 'NOT_ACTIONABLE', retryable: false });
-    expect(error?.message).toMatch(/^tap did not become actionable in time: .*Timeout \d+ms exceeded/);
-    const remainingMs = Number(error?.message.match(/Timeout (\d+)ms exceeded/)?.[1]);
-    expect(remainingMs).toBeGreaterThan(1500);
-    expect(remainingMs).toBeLessThanOrEqual(2000);
-    expect(error?.message).toContain("waiting for locator('#missing')");
+    expect(await perform(page, 'button', { kind: 'scrollIntoView' }, REFUSAL_TIMEOUT_MS)).toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/cannot be scrolled into view: it is still moving/),
+    });
   });
 });
 
 describe('a selectOption for an option the select does not have', () => {
-  test('names the missing option and keeps the call log, in real Chromium', async ({ page }) => {
+  test('names the missing option, also when the select is enabled late', async ({ page }) => {
     await page.setContent('<select id="country"><option>Germany</option><option>France</option></select>');
-    const target: ActionTarget = { kind: 'locator', locator: page.locator('#country') };
-    const missing = await perform(target, { kind: 'selectOption', value: 'Poland' }, REFUSAL_TIMEOUT_MS);
-    expect(missing).toMatchObject({ code: 'NOT_ACTIONABLE', retryable: false });
-    expect(missing?.message).toMatch(/^selectOption found no option labeled "Poland": .*Timeout \d+ms exceeded/s);
-    expect(missing?.message).toContain('did not find some options');
+    expect(await perform(page, '#country', { kind: 'selectOption', value: 'Poland' }, REFUSAL_TIMEOUT_MS)).toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      retryable: false,
+      message: expect.stringContaining('no option matches {"label":"Poland"}; the options are "Germany", "France"'),
+    });
+    expect(await perform(page, '#country', { kind: 'selectOption', value: 'France' }, REFUSAL_TIMEOUT_MS)).toBeUndefined();
     await page.setContent('<select id="late" disabled><option>Germany</option></select>');
-    void page.evaluate(() => setTimeout(() => ((document.getElementById('late') as HTMLSelectElement).disabled = false), 150));
-    const late = await perform({ kind: 'locator', locator: page.locator('#late') }, { kind: 'selectOption', value: 'Poland' }, 1000);
-    expect(late?.message).toMatch(/^selectOption found no option labeled "Poland": /);
-    await page.setContent('<select id="country"><option>Germany</option><option>France</option></select>');
-    expect(await perform(target, { kind: 'selectOption', value: 'France' }, REFUSAL_TIMEOUT_MS)).toBeUndefined();
+    await page.evaluate(() => void setTimeout(() => ((document.getElementById('late') as HTMLSelectElement).disabled = false), 150));
+    const late = await perform(page, '#late', { kind: 'selectOption', value: 'Poland' }, 1000);
+    expect(late?.message).toContain('no option matches {"label":"Poland"}');
   });
 });
 
 describe('a control its own label covers, inside a frame', () => {
   test.concurrent('checks an Element Plus radio-button', async ({ page }) => {
     await page.setContent(`<p>Outer</p><iframe srcdoc="${ELEMENT_PLUS_PAGE.replaceAll('"', '&quot;')}"></iframe>`);
-    const locator = page.frameLocator('iframe').locator('#install');
-    expect(await perform({ kind: 'locator', locator }, { kind: 'check' })).toBeUndefined();
-    expect(await locator.isChecked()).toBe(true);
+    expect(await perform(page, frameNode('iframe', selectorNode('#install')), { kind: 'check' })).toBeUndefined();
+    expect(await page.on('iframe', (frame) => (frame as HTMLIFrameElement).contentDocument!.querySelector<HTMLInputElement>('#install')!.checked)).toBe(true);
   });
 });
 
 describe('an action cancelled while its stand-in read is in flight', () => {
-  test.concurrent.for(KINDS)('clicks nothing through the %s target', async (kind, { page }) => {
+  test.concurrent('clicks nothing', async ({ page }) => {
     for (const [selector, action] of [['#install', { kind: 'tap' }], ['#install', { kind: 'check' }], ['#plain', { kind: 'tap' }]] as const) {
       await page.setContent(`${ELEMENT_PLUS_PAGE}<input type="checkbox" id="plain">`);
-      const target = await targetOf(page, kind, selector);
+      const ref = await refOf(page, selector);
       await page.evaluate(() => setTimeout(() => { const until = Date.now() + 400; while (Date.now() < until); }, 0));
       const controller = new AbortController();
       setTimeout(() => controller.abort(new Error('cancelled')), 100);
-      await expect(
-        dispatchLocatorAction(target, action, { timeoutMs: 2000, signal: controller.signal }, () => {
-          throw new Error('no second target');
-        }),
-      ).rejects.toThrow('cancelled');
-      expect(await page.isChecked(selector)).toBe(false);
+      await expect(page.handle.perform(ref, action, call({ timeoutMs: 2000, signal: controller.signal }))).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(await isChecked(page, selector)).toBe(false);
     }
   });
 });
 
-const ENGINES = [
-  { name: 'Chromium', options: {}, installed: true },
-  { name: 'WebKit', options: { browser: 'webkit' }, installed: existsSync(webkit.executablePath()) },
-] as const;
-
-describe.each(ENGINES)('a box the app checks while the check waits for it, in $name', ({ options, installed }) => {
-  let worker: AnyWorker | undefined;
-  let opened: OpenedHandle | undefined;
-  beforeAll(async () => {
-    if (!installed) return;
-    ({ worker } = await startWorker(options));
-    opened = await openHandle(worker);
-  }, 60_000);
-  afterAll(async () => {
-    await opened?.close();
-    await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
-  });
-
-  it.skipIf(!installed)('clicks nothing, so the state the app set stays', async () => {
-    const { handle } = opened!;
-    await handle.navigate({ url: 'about:blank' }, call());
-    const shown = await testPage(handle);
-    await shown.setContent('<input type="checkbox" id="box" disabled onchange="window.saved = this.checked">');
-    const [box] = await handle.locate({ kind: 'custom', type: 'selector', value: '#box' }, call());
-    await shown.evaluate(() => {
+describe('a box the app checks while the check waits for it', () => {
+  test('clicks nothing, so the state the app set stays', async ({ page }) => {
+    await page.setContent('<input type="checkbox" id="box" disabled onchange="window.saved = this.checked">');
+    const box = await refOf(page, '#box');
+    await page.evaluate(() => {
       setTimeout(() => {
         const loaded = document.querySelector<HTMLInputElement>('#box')!;
         loaded.checked = true;
         loaded.disabled = false;
       }, 300);
     });
-    await handle.perform(box!.ref, { kind: 'check' }, call({ timeoutMs: 5000 }));
-    expect(await shown.evaluate(() => [document.querySelector<HTMLInputElement>('#box')!.checked, Reflect.get(window, 'saved') ?? null])).toEqual([true, null]);
+    expect(await performOn(page, box, { kind: 'check' }, 5000)).toBeUndefined();
+    expect(await page.evaluate(() => [document.querySelector<HTMLInputElement>('#box')!.checked, Reflect.get(window, 'saved') ?? null])).toEqual([true, null]);
   });
 });

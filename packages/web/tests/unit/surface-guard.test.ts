@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineCall, EngineLaunchOptions } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { webSettings, type WebWorker } from '../../src/worker.ts';
+import { ChromiumSurface } from '../../src/chromium/surface.ts';
+import type { ChromiumWorker } from '../../src/chromium/worker.ts';
+import { webSettings } from '../../src/worker.ts';
 import { call } from '../helpers/harness.ts';
 
 function operation(signal = new AbortController().signal): EngineCall {
   return call({ signal, timeoutMs: 1_000 });
 }
 
-function unopened(): PlaywrightSurface {
+function unopened(): ChromiumSurface {
   const worker = { settings: webSettings({}, {}, undefined), app: { base: { href: 'https://shop.test/' } }, configuredInitScripts: () => [] };
-  const construct = PlaywrightSurface as unknown as new (worker: WebWorker, options: EngineLaunchOptions, dir: string) => PlaywrightSurface;
-  return new construct(worker as unknown as WebWorker, { signal: new AbortController().signal }, '/nonexistent');
+  const construct = ChromiumSurface as unknown as new (worker: ChromiumWorker, options: EngineLaunchOptions, dir: string) => ChromiumSurface;
+  return new construct(worker as unknown as ChromiumWorker, { signal: new AbortController().signal }, '/nonexistent');
 }
 
-describe('PlaywrightSurface.guard', () => {
+describe('ChromiumSurface.guard', () => {
   it('refuses an already-cancelled operation as CANCELLED', async () => {
     const surface = unopened();
     const controller = new AbortController();

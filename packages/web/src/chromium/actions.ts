@@ -1,10 +1,10 @@
 import { statSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { CLOSED_SHADOW_ROOTS_KEY } from '../closed-shadow.ts';
 import { scrollTimeout } from '../scroll-to.ts';
 import { scrollDelta, scrollExtent } from '../support.ts';
 import { mimeTypeForPath, uploadMimeTypeForName } from './mime.ts';
+import { CLOSED_SHADOW_ROOTS_KEY } from '@e2e-dev/dom';
 import {
   CallBudget,
   EngineError,
@@ -63,12 +63,15 @@ type SwipePath = { readonly from: ViewportPoint; readonly to: ViewportPoint };
 
 type Touch = (at: ViewportPoint, held?: (move: (to: ViewportPoint, at?: number) => Promise<void>) => Promise<void>, startAt?: number) => Promise<void>;
 
+type StageUpload = (paths: readonly string[]) => Promise<readonly string[]>;
+
 interface Step extends NodeTarget {
   readonly registry: CdpRefRegistry;
   readonly home: RefHome;
   readonly budget: CallBudget;
   readonly remote: boolean;
   readonly touchscreen: boolean;
+  readonly stageUpload: StageUpload | undefined;
 }
 
 function gesture(budget: CallBudget): { readonly signal: AbortSignal; readonly check: () => void } {
@@ -125,13 +128,13 @@ async function verifyUnique(page: CdpPage, registry: CdpRefRegistry, home: RefHo
   if (match.frameId !== home.frameId || match.registryId !== home.registryId) throw stale('the located element changed before the action ran');
 }
 
-export function performOnNode(page: CdpPage, registry: CdpRefRegistry, ref: NodeRef, action: LocatorAction, call: EngineCall, options?: { readonly remote?: boolean; readonly touchscreen?: boolean }): Promise<void> {
+export function performOnNode(page: CdpPage, registry: CdpRefRegistry, ref: NodeRef, action: LocatorAction, call: EngineCall, options?: { readonly remote?: boolean; readonly touchscreen?: boolean; readonly stageUpload?: StageUpload }): Promise<void> {
   const budget = new TabBudget(page, call, action.kind, (cause, _label, committed) => classifyCdpActionError(cause, action, committed));
   const touchscreen = options?.touchscreen === true;
   return budget.run(async () => {
     if (action.kind === 'swipe' && ref.id === ROOT_NODE_ID) return touchscreen ? touchSwipePage(page, budget, action) : swipeViewport(page, budget, action);
     const home = registry.lookup(ref);
-    const step: Step = { page, frameId: home.frameId, registryId: home.registryId, call: budget.call, deadline: budget.waits, registry, home, budget, remote: options?.remote === true, touchscreen };
+    const step: Step = { page, frameId: home.frameId, registryId: home.registryId, call: budget.call, deadline: budget.waits, registry, home, budget, remote: options?.remote === true, touchscreen, stageUpload: options?.stageUpload };
     if (action.kind === 'scrollTo' && ref.id === ROOT_NODE_ID) return scrollTo(step, action, true);
     if (FRAME_SHOWN_ACTIONS.has(action.kind) && home.frameId !== page.mainFrame) {
       await waitFrameShown(step, () => verifyUnique(page, registry, home, budget.waits, budget.call.signal));
@@ -205,7 +208,7 @@ function act(step: Step, action: LocatorAction): Promise<void> {
     case 'selectOption':
       return selectOption(step, action);
     case 'setInputFiles':
-      return step.remote ? readForRemote(resolvePaths(action.paths)).then((upload) => setInputFiles(step, upload)) : setInputFiles(step, resolvePaths(action.paths));
+      return carryPaths(step, resolvePaths(action.paths)).then((upload) => setInputFiles(step, upload));
     case 'setInputFilePayloads':
       return setInputFiles(step, { kind: 'payloads', files: action.files.map((file) => ({ name: file.name, mimeType: file.mimeType || (uploadMimeTypeForName(file.name) ?? 'application/octet-stream'), base64: Buffer.from(file.buffer).toString('base64') })) });
     case 'dragTo':
@@ -662,6 +665,16 @@ async function readForRemote(upload: Upload & { readonly kind: 'paths' }): Promi
     });
   }
   return { ...upload, carried };
+}
+
+async function carryPaths(step: Step, upload: Upload & { readonly kind: 'paths' }): Promise<Upload> {
+  if (step.remote) return readForRemote(upload);
+  if (step.stageUpload === undefined || upload.paths.length === 0) return upload;
+  try {
+    return { ...upload, paths: await step.stageUpload(upload.paths) };
+  } catch (cause) {
+    throw new TestError('INVALID_ARGUMENT', `setInputFiles could not copy the files for the browser: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
 }
 
 async function setInputFiles(step: Step, upload: Upload): Promise<void> {

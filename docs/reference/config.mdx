@@ -519,7 +519,8 @@ targets: [
 ],
 ```
 
-- `{ engine: web({ app: { url } }) }` is a complete target.
+- `{ engine: web({ app: { url } }) }` is a complete target. See
+  [`browser`](/reference/web#browser) for the browsers it can launch.
 - A test whose `platforms` leaves out the target's platform, or whose
   [`targets`](/reference/test#targets) leaves out its name, is skipped for
   it. A `test.setup` that a selected test depends on must be runnable there,
@@ -594,7 +595,7 @@ The engine driving the surface: `web(...)`, `mobile(...)`, or any
 [app under test](#the-app-under-test).
 
 ```ts
-engine: web({ browser: 'firefox', app: { url: 'http://localhost:3000' } }),
+engine: web({ locale: 'de-DE', app: { url: 'http://localhost:3000' } }),
 ```
 
 Each target uses the platform its engine declares.
@@ -905,16 +906,16 @@ target's engine can grant.
 - A `web()` target takes `'grant'` only and grants it to every page of the
   attempt, on any origin. Headless Chromium refuses a permission left out. See
   [Granting browser permissions](/web#granting-browser-permissions). `'all'`
-  grants each name in the table below for its browser.
+  grants every name listed for the selected browser.
 
 | Browser | Names |
 | --- | --- |
 | `chromium` | `accelerometer`, `ambient-light-sensor`, `background-sync`, `camera`, `clipboard-read`, `clipboard-write`, `geolocation`, `gyroscope`, `local-fonts`, `local-network-access`, `magnetometer`, `microphone`, `midi`, `midi-sysex`, `notifications`, `payment-handler`, `screen-wake-lock`, `storage-access` |
-| `firefox` | `geolocation`, `local-network-access`, `notifications`, `persistent-storage`, `push`, `screen-wake-lock` |
-| `webkit` | `camera`, `clipboard-read`, `geolocation`, `microphone`, `notifications`, `screen-wake-lock` |
+| `firefox` | `camera`, `clipboard-read`, `clipboard-write`, `geolocation`, `microphone`, `notifications`, `persistent-storage` |
+| `webkit` | `camera`, `clipboard-read`, `clipboard-write`, `geolocation`, `microphone`, `notifications`, `screen-wake-lock` |
 
-A browser provider or `connect` takes the `chromium` names, Lightpanda
-included. On `chromium`, `local-network-access` also grants the
+A browser provider or `connect` uses the Chromium list, including with Lightpanda.
+`local-network-access` also grants the
 `local-network` and `loopback-network` permissions when the browser has them.
 
 #### A served app
@@ -956,8 +957,7 @@ engine: web({ app: { url: pathToFileURL('dist/index.html').href } }),
   that holds only the app, not in a project root beside `.env`. See
   [Navigation](/reference/security#navigation).
 - A file has no site and no origin. Observations read a frame only while the browser shows it
-  blank or `srcdoc`, which includes a blank frame the page wrote into
-  (Firefox shows that frame at the page's URL, so there it stays out); a
+  blank or `srcdoc`, which includes a blank frame the page wrote into; a
   frame that loads another file stays out, even when it moves there while
   the page is being read.
 - The agent works from the tree alone: it is sent no screenshot.
@@ -1209,8 +1209,8 @@ attempt that passed writes no file.
 trace: 'on',
 video: 'retain-on-failure',
 targets: [
-  { name: 'chromium', engine: web({ app: { url } }) },
-  { name: 'firefox', engine: web({ browser: 'firefox', app: { url } }), video: 'on-first-retry' },
+  { name: 'desktop', engine: web({ app: { url } }) },
+  { name: 'phone', engine: web({ app: { url }, viewport: { width: 390, height: 844 } }), video: 'on-first-retry' },
 ],
 ```
 
@@ -1312,7 +1312,7 @@ engine.
 
 | Recorder | Files under the attempt's artifact directory |
 | --- | --- |
-| Browser engine, Playwright screencast | `video/video.webm`, one segment per page the attempt showed, later ones as `video/video-part<n>.webm`. [`web({ screencast })`](/reference/web#options) sets the frame size and quality |
+| Browser engine | `video/video.webm`, one segment per page the attempt showed, later ones as `video/video-part<n>.webm`. [`web({ screencast })`](/reference/web#options) sets the frame size and quality |
 | Mobile engine, agent-device | `video/video.mp4` |
 | A provider's own recording ([`BrowserProvider.record`](/reference/web#recording-on-the-provider), [`DeviceProvider.record`](/mobile#hosted-devices)) | the file the provider wrote, as `video/<file>`: Kernel's is `video/replay.mp4`. Or a link to a recording the service keeps, recorded with `url` in place of `path`; the runner never downloads it |
 

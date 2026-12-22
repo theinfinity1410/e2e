@@ -107,7 +107,7 @@ interface TrackedRequestFacts {
   readonly startedAt: string;
 }
 
-export interface BodyCapture {
+interface BodyCapture {
   readonly bytes?: Buffer;
   readonly failure?: string;
 }

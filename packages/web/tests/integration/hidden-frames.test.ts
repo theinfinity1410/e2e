@@ -1,10 +1,9 @@
-import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { firefox } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launch, prepare, type PreparedEngine } from '@e2e-dev/core';
 import type { LocatorExpression } from '@e2e-dev/core/engine';
 import { web, type BrowserName } from '../../src/index.ts';
+import { installedExecutable } from '../../src/install.ts';
 import { testPage, type TestPage, call, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 function withinFrames(selectors: readonly string[], source: LocatorExpression): LocatorExpression {
@@ -122,7 +121,7 @@ const SHOWN_LATER = `<!doctype html>
 
 const BROWSERS: readonly { readonly name: BrowserName; readonly installed: boolean }[] = [
   { name: 'chromium', installed: true },
-  { name: 'firefox', installed: existsSync(firefox.executablePath()) },
+  { name: 'firefox', installed: await installedExecutable('firefox', process.env, false) !== false },
 ];
 
 describe.each(BROWSERS)('a frame the app shows after it sets up its controls, in $name', ({ name, installed }) => {

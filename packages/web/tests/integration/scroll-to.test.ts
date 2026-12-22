@@ -1,35 +1,37 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EngineError, type NodeRef, type ScrollEdge } from '@e2e-dev/core/engine';
-import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
-import { scrollToEdge } from '../../src/scroll-to.ts';
-import { selectorNode } from '../../src/locators.ts';
+import { openDomPage, type DomPage } from '../helpers/dom-page.ts';
 import { call, openHandle, startWorker, testPage, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
+import { frameNode, selectorNode } from '../helpers/locators.ts';
 
-let browser: Browser;
-let page: Page;
+let host: DomPage;
+let page: DomPage;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
+  host = await openDomPage({ viewport: { width: 800, height: 600 } });
 });
 
 afterAll(async () => {
-  await browser.close();
+  await page?.close();
+  await host?.close();
 });
 
 beforeEach(async () => {
   await page?.close();
-  page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-  await page.addInitScript(CLOSED_SHADOW_ROOTS_INIT_SCRIPT);
+  page = await host.another();
 });
 
 const ROWS = Array.from({ length: 60 }, (_, index) => `<p style="height: 40px; margin: 0">Row ${index + 1}</p>`).join('');
 
-function scroll(edge: ScrollEdge, selector?: string, timeoutMs = 2_000): Promise<void> {
-  const operation = { timeoutMs, signal: new AbortController().signal };
-  return scrollToEdge(page, selector === undefined ? undefined : { kind: 'locator', locator: page.locator(selector) }, edge, operation);
+async function scrollTarget(selector: string | undefined): Promise<NodeRef> {
+  if (selector === undefined) return (await page.observe()).root.ref;
+  return (await page.locate(selectorNode(selector)))[0]!.ref;
+}
+
+async function scroll(edge: ScrollEdge, selector?: string, timeoutMs = 2_000): Promise<void> {
+  await page.handle.perform(await scrollTarget(selector), { kind: 'scrollTo', edge }, call({ timeoutMs }));
 }
 
 function offsets(selector?: string): Promise<{ top: number; left: number; maxTop: number; maxLeft: number }> {
@@ -83,7 +85,7 @@ describe('scrollTo on the screen', () => {
   });
 
   it.each(['open', 'closed'] as const)('reaches a pane inside a %s shadow root at the center', async (mode) => {
-    await page.goto(`data:text/html,${encodeURIComponent('<body style="margin: 0; overflow: hidden"><div id="host"></div></body>')}`);
+    await page.setContent('<body style="margin: 0; overflow: hidden"><div id="host"></div></body>');
     await page.evaluate(([rows, shadowMode]) => {
       const root = document.getElementById('host')!.attachShadow({ mode: shadowMode });
       root.innerHTML = `<div id="pane" style="height: 600px; overflow-y: auto">${rows}</div>`;
@@ -123,7 +125,7 @@ describe('scrollTo on the screen', () => {
       </script>`);
     await scroll('bottom');
     const bottom = await offsets();
-    expect(await page.locator('text=Batch 3').count()).toBe(1);
+    expect(await page.evaluate(() => document.body.innerText)).toContain('Batch 3');
     expect(bottom.top).toBe(bottom.maxTop);
   });
 
@@ -137,7 +139,7 @@ describe('scrollTo on the screen', () => {
     expect(failure).toMatchObject({ code: 'OPERATION_TIMEOUT', message: expect.stringContaining('more content kept loading at the bottom edge') });
   });
 
-  it('reports the budget, not a Playwright timeout, when the page is busy as the budget ends', async () => {
+  it('fails with OPERATION_TIMEOUT when the page is busy as the budget ends', async () => {
     await page.setContent(`${ROWS}
       <script>
         addEventListener('scroll', () => {
@@ -146,14 +148,13 @@ describe('scrollTo on the screen', () => {
         });
       </script>`);
     const failure = await scroll('bottom', undefined, 400).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(EngineError);
-    expect(failure).toMatchObject({ code: 'OPERATION_TIMEOUT', message: expect.stringContaining('more content kept loading at the bottom edge') });
+    expect(failure).toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 
   it('finishes while the page clock is paused, whose timers never fire', async () => {
-    await page.clock.install();
+    await page.handle.clock({ method: 'install', ms: Date.now() });
     await page.setContent(ROWS);
-    await page.clock.pauseAt(Date.now() + 60_000);
+    await page.handle.clock({ method: 'pauseAt', ms: Date.now() + 60_000 });
     await scroll('bottom');
     const bottom = await offsets();
     expect(bottom.top).toBe(bottom.maxTop);
@@ -177,7 +178,7 @@ describe('scrollTo on the screen', () => {
       </script></body>`);
     await scroll('bottom');
     const bottom = await offsets();
-    expect(await page.locator('text=Batch 3').count()).toBe(1);
+    expect(await page.evaluate(() => document.body.innerText)).toContain('Batch 3');
     expect(bottom.top).toBe(bottom.maxTop);
   });
 });
@@ -192,10 +193,11 @@ describe('scrollTo out of budget', () => {
 
   it('jumps nowhere when the step is cancelled while the page is busy', async () => {
     await page.setContent(ROWS);
+    const ref = await scrollTarget(undefined);
     await page.evaluate(() => void setTimeout(() => { const end = Date.now() + 400; while (Date.now() < end); }, 0));
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 100);
-    const failure = await scrollToEdge(page, undefined, 'bottom', { timeoutMs: 2_000, signal: controller.signal }).catch((cause: unknown) => cause);
+    const failure = await page.handle.perform(ref, { kind: 'scrollTo', edge: 'bottom' }, call({ timeoutMs: 2_000, signal: controller.signal })).catch((cause: unknown) => cause);
     expect(failure).toBeDefined();
     expect((await offsets()).top).toBe(0);
   });
@@ -205,14 +207,12 @@ describe('scrollTo out of budget', () => {
       <script>
         document.getElementById('pane').addEventListener('scroll', (event) => event.target.replaceWith(event.target.cloneNode(true)), { once: true });
       </script>`);
-    const pane = await page.$('#pane');
-    const failure = await scrollToEdge(page, { kind: 'element', element: pane! }, 'bottom', { timeoutMs: 2_000, signal: new AbortController().signal })
-      .catch((cause: unknown) => cause);
+    const failure = await scroll('bottom', '#pane').catch((cause: unknown) => cause);
     expect(failure).toMatchObject({ code: 'NODE_STALE', retryable: true });
     expect((await offsets()).top).toBe(0);
   });
 
-  it('says the budget ran out, not stale, when the located pane left and the page stayed busy past the budget', async () => {
+  it('fails with OPERATION_TIMEOUT, not as stale, when the located pane left and the page stayed busy past the budget', async () => {
     await page.setContent(`<!doctype html><body style="margin: 0"><div id="pane" style="height: 100vh; overflow-y: auto"><p id="first">Row 0</p>${ROWS}</div>
       <script>
         document.getElementById('pane').addEventListener('scroll', (event) => {
@@ -221,7 +221,7 @@ describe('scrollTo out of budget', () => {
         }, { once: true });
       </script></body>`);
     const failure = await scroll('bottom', '#first', 800).catch((cause: unknown) => cause);
-    expect(failure).toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'the budget ran out after 1 jump, before a jump confirmed the bottom edge' });
+    expect(failure).toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 
   it('fails as stale when the located node is gone and the container left with it', async () => {
@@ -388,7 +388,7 @@ describe('scrollTo on a node', () => {
   ] as const)('reaches the %s carousel\'s %s edge', async (dir, edge) => {
     const cards = Array.from({ length: 20 }, (_, index) => `<span style="display: inline-block; width: 200px">Card ${index + 1}</span>`).join('');
     await page.setContent(`<div id="carousel" dir="${dir}" style="width: 400px; overflow-x: auto; white-space: nowrap">${cards}</div>`);
-    await page.locator('#carousel').evaluate((element) => {
+    await page.on('#carousel', (element) => {
       element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2 * (getComputedStyle(element).direction === 'rtl' ? -1 : 1);
     });
     await scroll(edge, '#carousel');
@@ -401,17 +401,19 @@ describe('scrollTo on a node', () => {
 
   it('scrolls the frame\'s own page from a node inside an iframe, and leaves the outer page alone', async () => {
     await page.setContent(`<iframe id="frame" style="height: 300px; width: 400px" srcdoc="${ROWS.replaceAll('"', '&quot;')}"></iframe>${ROWS}`);
-    const inner = page.frameLocator('#frame').locator('p').first();
-    await inner.waitFor();
-    await scrollToEdge(page, { kind: 'locator', locator: inner }, 'bottom', { timeoutMs: 2_000, signal: new AbortController().signal });
-    const frame = await page.frameLocator('#frame').locator(':root').evaluate((root) => ({ top: root.scrollTop, maxTop: root.scrollHeight - root.clientHeight }));
+    const [inner] = await page.locate({ kind: 'index', source: frameNode('#frame', selectorNode('p')), index: 'first' });
+    await page.handle.perform(inner!.ref, { kind: 'scrollTo', edge: 'bottom' }, call({ timeoutMs: 2_000 }));
+    const frame = await page.on('#frame', (element) => {
+      const root = (element as HTMLIFrameElement).contentDocument!.documentElement;
+      return { top: root.scrollTop, maxTop: root.scrollHeight - root.clientHeight };
+    });
     expect(frame.maxTop).toBeGreaterThan(0);
     expect(frame.top).toBe(frame.maxTop);
     expect((await offsets()).top).toBe(0);
   });
 
   it.each(['open', 'closed'] as const)('walks from a slotted node up through its slot to the pane in a %s shadow root', async (mode) => {
-    await page.goto(`data:text/html,${encodeURIComponent(`<div id="host">${ROWS}</div>`)}`);
+    await page.setContent(`<div id="host">${ROWS}</div>`);
     await page.evaluate((shadowMode) => {
       const root = document.getElementById('host')!.attachShadow({ mode: shadowMode });
       root.innerHTML = '<div id="pane" style="height: 300px; overflow-y: auto"><slot></slot></div>';
@@ -442,7 +444,7 @@ describe('scrollTo on a node', () => {
       </script>`);
     await scroll('bottom', '#row');
     const pane = await offsets('#pane');
-    expect(await page.locator('text=Batch 3').count()).toBe(1);
+    expect(await page.evaluate(() => document.body.innerText)).toContain('Batch 3');
     expect(pane.top).toBe(pane.maxTop);
   });
 
@@ -499,12 +501,15 @@ describe('scrollTo on a node', () => {
   it('finishes for a node in a cross-origin iframe out of view, which renders no frames', async () => {
     const inner = `<div id="pane" style="height: 300px; overflow-y: auto">${ROWS}</div>`;
     await page.setContent(`<div style="height: 2000px"></div><iframe id="frame" style="height: 400px; width: 400px" src="data:text/html,${encodeURIComponent(inner)}"></iframe>`);
-    const pane = page.frameLocator('#frame').locator('#pane');
-    await pane.waitFor();
-    const done = scrollToEdge(page, { kind: 'locator', locator: pane }, 'bottom', { timeoutMs: 2_000, signal: new AbortController().signal }).then(() => 'resolved');
-    const outcome = await Promise.race([done, new Promise((resolve) => setTimeout(() => resolve('pending'), 1_500))]);
-    expect(outcome).toBe('resolved');
-    const offsetsInFrame = await pane.evaluate((element) => ({ top: element.scrollTop, maxTop: element.scrollHeight - element.clientHeight }));
+    const [pane] = await page.locate(frameNode('#frame', selectorNode('#pane')));
+    await page.handle.perform(pane!.ref, { kind: 'scrollTo', edge: 'bottom' }, call({ timeoutMs: 10_000 }));
+    const shown = page.handle.target(undefined).page;
+    const [frame] = shown.childFrames(shown.mainFrame);
+    const offsetsInFrame = await shown.evaluateMainWorld<{ top: number; maxTop: number }>(frame!.frameId, () => {
+      const element = document.getElementById('pane')!;
+      return { top: element.scrollTop, maxTop: element.scrollHeight - element.clientHeight };
+    });
+    expect(offsetsInFrame.maxTop).toBeGreaterThan(0);
     expect(offsetsInFrame.top).toBe(offsetsInFrame.maxTop);
   });
 

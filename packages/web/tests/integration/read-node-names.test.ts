@@ -1,45 +1,16 @@
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { SemanticNode } from '@e2e-dev/core/engine';
-import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
-import { captureDocument } from '../../src/observation.ts';
-import { readSemanticsFunction, SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
-import { Published } from '../helpers/published.ts';
+import { flatten, openDomPage, testIdSelector, type DomPage } from '../helpers/dom-page.ts';
+import { labelNode, roleNode } from '../helpers/locators.ts';
 
-let browser: Browser;
-let page: Page;
+let page: DomPage;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
-  page = await browser.newPage();
+  page = await openDomPage();
 });
 
 afterAll(async () => {
-  await browser.close();
+  await page?.close();
 });
-
-async function capture(budget = 100) {
-  let nextId = 1;
-  const published = new Published();
-  const captured = await captureDocument(
-    {
-      testIdAttribute: 'data-testid', base64Transfer: true,
-      site: undefined,
-      reserveIds: (count) => { const first = nextId; nextId += count; return first; },
-      commit: published.commit,
-    },
-    page,
-    { framePath: [], budget, deadline: Date.now() + 10_000, signal: new AbortController().signal },
-  );
-  published.dispose();
-  return captured;
-}
-
-function flatten(node: SemanticNode, out: SemanticNode[] = []): SemanticNode[] {
-  out.push(node);
-  for (const child of node.children ?? []) flatten(child, out);
-  return out;
-}
 
 describe('placeholder names', () => {
   it('names text controls by placeholder in HTML-AAM order and carries the attribute', async () => {
@@ -51,9 +22,9 @@ describe('placeholder names', () => {
       <input type="text" aria-placeholder="Amount" data-testid="amount">
       <input type="checkbox" placeholder="Not a text control" data-testid="check">
     `);
-    const { tree, truncated } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
-    const email = flatten(tree).find((node) => node.name === 'Email');
+    const { root, truncated } = await page.observe();
+    const byTestId = new Map(flatten(root).map((node) => [node.testId, node]));
+    const email = flatten(root).find((node) => node.name === 'Email');
 
     expect(byTestId.get('search')).toMatchObject({ role: 'searchbox', name: 'Search products' });
     expect(byTestId.get('search')?.attributes?.['placeholder']).toBe('Search products');
@@ -63,48 +34,44 @@ describe('placeholder names', () => {
     expect(byTestId.get('promo')?.name).toBe('Promo code');
     expect(byTestId.get('amount')?.name).toBe('Amount');
     expect(byTestId.get('check')?.name).toBeUndefined();
-    expect(truncated).toBe(false);
+    expect(truncated).toBeUndefined();
   });
 });
 
 describe('truncated flag', () => {
+  const NODE_BUDGET = 3_000;
+  const buttons = (count: number) => Array.from({ length: count }, (_, index) => `<button>Button ${String(index)}</button>`).join('');
+
   it('reports a walk the node budget stopped, and a whole read as not truncated', async () => {
-    const buttons = Array.from({ length: 20 }, (_, index) => `<button>Button ${String(index)}</button>`).join('');
-    await page.setContent(`<main>${buttons}</main>`);
+    await page.setContent(`<main>${buttons(NODE_BUDGET - 2)}</main>`);
+    const whole = await page.observe();
+    expect(whole.truncated).toBeUndefined();
+    expect(flatten(whole.root)).toHaveLength(NODE_BUDGET);
 
-    const whole = await capture(100);
-    expect(whole.truncated).toBe(false);
-    expect(whole.nodeCount).toBe(22);
-
-    const cut = await capture(5);
+    await page.setContent(`<main>${buttons(NODE_BUDGET - 1)}</main>`);
+    const cut = await page.observe();
     expect(cut.truncated).toBe(true);
-    expect(cut.nodeCount).toBe(5);
+    expect(flatten(cut.root)).toHaveLength(NODE_BUDGET);
   });
 
   it('reports a child frame the budget could not enter', async () => {
-    await page.setContent(`
-      <button>One</button>
-      <iframe srcdoc="<button>Inside</button>"></iframe>
-    `);
-    await page.frames()[1]?.waitForLoadState('domcontentloaded');
-    const whole = await capture(100);
-    expect(whole.truncated).toBe(false);
-    expect(flatten(whole.tree).some((node) => node.name === 'Inside')).toBe(true);
+    const frame = '<iframe srcdoc="<button>Inside</button>"></iframe>';
+    await page.setContent(`${buttons(1)}${frame}`);
+    const whole = await page.observe();
+    expect(whole.truncated).toBeUndefined();
+    expect(flatten(whole.root).some((node) => node.name === 'Inside')).toBe(true);
 
-    const cut = await capture(3);
+    await page.setContent(`${buttons(NODE_BUDGET - 2)}${frame}`);
+    const cut = await page.observe();
     expect(cut.truncated).toBe(true);
-    expect(flatten(cut.tree).some((node) => node.name === 'Inside')).toBe(false);
+    expect(flatten(cut.root).some((node) => node.name === 'Inside')).toBe(false);
   });
 
   it('does not count an off-site frame it leaves out by design, even with no budget left', async () => {
-    await page.setContent(`
-      <button>One</button>
-      <iframe src="data:text/html,<button>Ad</button>"></iframe>
-    `);
-    await page.frames()[1]?.waitForLoadState('domcontentloaded');
-    const cut = await capture(3);
-    expect(cut.nodeCount).toBe(3);
-    expect(cut.truncated).toBe(false);
+    await page.setContent(`${buttons(NODE_BUDGET - 2)}<iframe src="data:text/html,<button>Ad</button>"></iframe>`);
+    const { root, truncated } = await page.observe();
+    expect(flatten(root)).toHaveLength(NODE_BUDGET);
+    expect(truncated).toBeUndefined();
   });
 
   it('reports an on-site frame past the depth limit as truncation', async () => {
@@ -122,24 +89,22 @@ describe('truncated flag', () => {
       }, depth);
     };
     await nest(4);
-    const within = await capture(1_000);
-    expect(within.truncated).toBe(false);
-    expect(flatten(within.tree).some((node) => node.name === 'Level 4')).toBe(true);
+    const within = await page.observe();
+    expect(within.truncated).toBeUndefined();
+    expect(flatten(within.root).some((node) => node.name === 'Level 4')).toBe(true);
 
     await page.setContent('<button>Top</button>');
     await nest(5);
-    const beyond = await capture(1_000);
+    const beyond = await page.observe();
     expect(beyond.truncated).toBe(true);
-    expect(flatten(beyond.tree).some((node) => node.name === 'Level 5')).toBe(false);
+    expect(flatten(beyond.root).some((node) => node.name === 'Level 5')).toBe(false);
   });
 });
 
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAIBRAA7';
 
 describe('names from content and precedence', () => {
-  async function locatedTestId(role: string, name: string): Promise<string | null> {
-    return page.getByRole(role as Parameters<Page['getByRole']>[0], { name, exact: true }).getAttribute('data-testid');
-  }
+  const locatedTestIds = (role: string, name: string) => page.testIds(roleNode(role, name));
 
   it('names a control from its descendants the way the role selector does: aria-label, alt, content, then title', async () => {
     await page.setContent(`
@@ -159,8 +124,7 @@ describe('names from content and precedence', () => {
       <button data-testid="presentational-svg"><svg role="presentation" width="10" height="10"><title>Star icon</title></svg>Bookmark guide</button>
       <button data-testid="svg-desc"><svg role="presentation" width="10" height="10"><desc>Five points</desc></svg>Save</button>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     const cases: readonly [testId: string, role: 'button' | 'link', name: string][] = [
       ['img', 'button', 'Search'],
       ['svg', 'button', 'Close'],
@@ -180,7 +144,7 @@ describe('names from content and precedence', () => {
     ];
     for (const [testId, role, name] of cases) {
       expect(byTestId.get(testId), testId).toMatchObject({ role, name });
-      expect(await locatedTestId(role, name), name).toBe(testId);
+      expect(await locatedTestIds(role, name), name).toEqual([testId]);
     }
   });
 
@@ -222,8 +186,7 @@ describe('names from content and precedence', () => {
         });
       </script>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     const cases: readonly [testId: string, role: 'button' | 'textbox' | 'row', name: string][] = [
       ['textbox', 'button', 'Flash the screen 3 times'],
       ['search', 'button', 'Find q now'],
@@ -254,7 +217,7 @@ describe('names from content and precedence', () => {
     ];
     for (const [testId, role, name] of cases) {
       expect(byTestId.get(testId), testId).toMatchObject({ role, name });
-      expect(await locatedTestId(role, name), name).toBe(testId);
+      expect(await locatedTestIds(role, name), name).toEqual([testId]);
     }
   });
 
@@ -264,13 +227,10 @@ describe('names from content and precedence', () => {
       <button data-testid="secure">Unlock <input type="password" value="hunter2"> now</button>
       <label for="pin">PIN <input type="password" value="hunter2"> field</label><input id="pin" data-testid="secure-label">
     `);
-    const options = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' as const } };
-    const reads = await Promise.all(
-      (await page.locator('[data-testid]').all()).map((locator) => locator.evaluate(readSemanticsFunction<typeof options.mode>, options)),
-    );
+    const reads = await Promise.all(['label-for', 'secure', 'secure-label'].map((testId) => page.readNode(testIdSelector(testId))));
     const byTestId = new Map(reads.map((raw) => [raw.testId, raw] as const));
     expect(byTestId.get('label-for')?.labels).toEqual(['Qty items']);
-    expect(await page.getByLabel('Qty items', { exact: true }).getAttribute('data-testid')).toBe('label-for');
+    expect(await page.testIds(labelNode('Qty items'))).toEqual(['label-for']);
     expect(byTestId.get('secure')?.name).toBe('Unlock now');
     expect(byTestId.get('secure-label')?.name).toBe('PIN field');
     expect(JSON.stringify(reads)).not.toContain('hunter2');
@@ -283,8 +243,7 @@ describe('names from content and precedence', () => {
       <span id="coupon">Coupon<noscript> code</noscript></span><input aria-labelledby="coupon" data-testid="referenced">
       <label for="q">Search<noscript> (needs JavaScript)</noscript></label><input id="q" data-testid="label-for">
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     const cases: readonly [testId: string, role: 'link' | 'button' | 'textbox', name: string][] = [
       ['lazy-image', 'link', 'Running shoe'],
       ['button', 'button', 'Buy'],
@@ -293,12 +252,11 @@ describe('names from content and precedence', () => {
     ];
     for (const [testId, role, name] of cases) {
       expect(byTestId.get(testId), testId).toMatchObject({ role, name });
-      expect(await locatedTestId(role, name), name).toBe(testId);
+      expect(await locatedTestIds(role, name), name).toEqual([testId]);
     }
-    const options = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' as const } };
-    const labelFor = await page.locator('[data-testid="label-for"]').evaluate(readSemanticsFunction<typeof options.mode>, options);
+    const labelFor = await page.readNode('[data-testid="label-for"]');
     expect(labelFor.labels).toEqual(['Search']);
-    expect(await page.getByLabel('Search', { exact: true }).getAttribute('data-testid')).toBe('label-for');
+    expect(await page.testIds(labelNode('Search'))).toEqual(['label-for']);
   });
 
   it('reads aria-labelledby before aria-label, and either before a label element', async () => {
@@ -319,8 +277,7 @@ describe('names from content and precedence', () => {
       <span id="contact-note">Note</span><fieldset id="contact" aria-labelledby="contact-note"><legend>Contact</legend>Details</fieldset>
       <button aria-labelledby="contact" data-testid="labelled-fieldset-referenced">Edit</button>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     expect(byTestId.get('referenced')).toMatchObject({ role: 'textbox', name: 'Shipping address' });
     expect(byTestId.get('labelled')).toMatchObject({ role: 'textbox', name: 'Aria text' });
     expect(byTestId.get('two-references')).toMatchObject({ role: 'button', name: 'First Pic' });
@@ -330,16 +287,16 @@ describe('names from content and precedence', () => {
     expect(byTestId.get('fieldset-referenced')).toMatchObject({ role: 'button', name: 'Edit Home address' });
     expect(byTestId.get('hidden-legend-referenced')).toMatchObject({ role: 'button', name: 'Billing address' });
     expect(byTestId.get('labelled-fieldset-referenced')).toMatchObject({ role: 'button', name: 'Contact Details' });
-    expect(await locatedTestId('textbox', 'Shipping address')).toBe('referenced');
-    expect(await locatedTestId('textbox', 'Aria text')).toBe('labelled');
-    expect(await locatedTestId('button', 'First Pic')).toBe('two-references');
-    expect(await locatedTestId('textbox', 'Recovery code delivery')).toBe('label-referenced');
-    expect(await locatedTestId('group', 'Account recovery')).toBe('legend-labelled');
-    expect(await locatedTestId('textbox', 'Email')).toBe('label-titled');
-    expect(await locatedTestId('button', 'Edit Home address')).toBe('fieldset-referenced');
-    expect(await locatedTestId('button', 'Billing address')).toBe('hidden-legend-referenced');
-    expect(await locatedTestId('button', 'Contact Details')).toBe('labelled-fieldset-referenced');
-    expect(await page.getByRole('textbox', { name: 'Address', exact: true }).count()).toBe(0);
+    expect(await locatedTestIds('textbox', 'Shipping address')).toEqual(['referenced']);
+    expect(await locatedTestIds('textbox', 'Aria text')).toEqual(['labelled']);
+    expect(await locatedTestIds('button', 'First Pic')).toEqual(['two-references']);
+    expect(await locatedTestIds('textbox', 'Recovery code delivery')).toEqual(['label-referenced']);
+    expect(await locatedTestIds('group', 'Account recovery')).toEqual(['legend-labelled']);
+    expect(await locatedTestIds('textbox', 'Email')).toEqual(['label-titled']);
+    expect(await locatedTestIds('button', 'Edit Home address')).toEqual(['fieldset-referenced']);
+    expect(await locatedTestIds('button', 'Billing address')).toEqual(['hidden-legend-referenced']);
+    expect(await locatedTestIds('button', 'Contact Details')).toEqual(['labelled-fieldset-referenced']);
+    expect(await page.locate(roleNode('textbox', 'Address'))).toHaveLength(0);
   });
 
   it('reads a referenced target whole when it is hidden, by its own aria-label, and drops hidden parts of a shown one', async () => {
@@ -371,8 +328,7 @@ describe('names from content and precedence', () => {
         document.getElementById('l8').attachShadow({ mode: 'open' }).innerHTML = 'Drawn';
       </script>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     const cases: readonly [testId: string, name: string][] = [
       ['hidden-reference', 'Delete account'],
       ['aria-hidden-reference', 'Remove account'],
@@ -389,7 +345,7 @@ describe('names from content and precedence', () => {
     ];
     for (const [testId, name] of cases) {
       expect(byTestId.get(testId), testId).toMatchObject({ role: 'button', name });
-      expect(await locatedTestId('button', name), name).toBe(testId);
+      expect(await locatedTestIds('button', name), name).toEqual([testId]);
     }
   });
 
@@ -402,10 +358,9 @@ describe('names from content and precedence', () => {
         root.innerHTML = '<span id="l">Inside</span><button aria-labelledby="l" data-testid="inside">x</button>';
       </script>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     expect(byTestId.get('inside')).toMatchObject({ role: 'button', name: 'Inside' });
-    expect(await locatedTestId('button', 'Inside')).toBe('inside');
+    expect(await locatedTestIds('button', 'Inside')).toEqual(['inside']);
   });
 
   it('follows a descendant reference in a name from content, once per element and never from inside another', async () => {
@@ -423,8 +378,7 @@ describe('names from content and precedence', () => {
       <button aria-labelledby="r1" data-testid="nested-reference">x</button>
       <span id="r1"><span aria-labelledby="r2">Ref text</span></span><span id="r2">Nested</span>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     const cases: readonly [testId: string, name: string][] = [
       ['svg-reference', 'CloseIcon'],
       ['block-svg-reference', 'Close Icon'],
@@ -438,7 +392,7 @@ describe('names from content and precedence', () => {
     ];
     for (const [testId, name] of cases) {
       expect(byTestId.get(testId), testId).toMatchObject({ role: 'button', name });
-      expect(await locatedTestId('button', name), name).toBe(testId);
+      expect(await locatedTestIds('button', name), name).toEqual([testId]);
     }
   });
 
@@ -463,8 +417,7 @@ describe('names from content and precedence', () => {
       <table><tr><td data-testid="nested-table"><table><caption>Tracking events</caption><tr><td>Delivered</td></tr></table></td></tr></table>
       <table><tr><td data-testid="hidden-figcaption">ACME<figure><figcaption hidden>Rising</figcaption><canvas></canvas></figure></td></tr></table>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     const cases: readonly [testId: string, role: string, name: string][] = [
       ['parent', 'treeitem', 'src'],
       ['nested', 'treeitem', 'lib'],
@@ -482,13 +435,11 @@ describe('names from content and precedence', () => {
     ];
     for (const [testId, role, name] of cases) {
       expect(byTestId.get(testId), testId).toMatchObject({ role, name });
-      expect(await locatedTestId(role, name), name).toBe(testId);
+      expect(await locatedTestIds(role, name), name).toEqual([testId]);
     }
   });
 
   it('names every role accname allows from content, a shadow tree included, and a reset input by its value or default', async () => {
-    await page.addInitScript(CLOSED_SHADOW_ROOTS_INIT_SCRIPT);
-    await page.goto('about:blank');
     await page.setContent(`
       <div role="checkbox" aria-checked="false" data-testid="checkbox">Remember me</div>
       <span role="radio" aria-checked="true" data-testid="radio">Monthly</span>
@@ -512,8 +463,7 @@ describe('names from content and precedence', () => {
         document.querySelector('x-action').attachShadow({ mode: 'closed' }).innerHTML = '<b>[</b><slot></slot><b>]</b>';
       </script>
     `);
-    const { tree } = await capture();
-    const byTestId = new Map(flatten(tree).map((node) => [node.testId, node]));
+    const byTestId = await page.nodesByTestId();
     const cases: readonly [testId: string, role: string, name: string][] = [
       ['checkbox', 'checkbox', 'Remember me'],
       ['radio', 'radio', 'Monthly'],
@@ -533,7 +483,7 @@ describe('names from content and precedence', () => {
     ];
     for (const [testId, role, name] of cases) {
       expect(byTestId.get(testId), testId).toMatchObject({ role, name });
-      expect(await locatedTestId(role, name), name).toBe(testId);
+      expect(await locatedTestIds(role, name), name).toEqual([testId]);
     }
     expect(byTestId.get('closed-slotted-button')).toMatchObject({ role: 'button', name: '[ Save ]' });
     expect(byTestId.get('summary')?.name).toBe('Advanced options');
@@ -565,14 +515,9 @@ describe('label associations', () => {
         });
       }
     });
-    const read = (filter: { kind: 'label' } | { kind: 'role'; role: string }) => page.locator('html').evaluate(readSemanticsFunction<{ kind: 'all'; maxNodes: number; idSeed: number; filter: typeof filter }>, {
-      testIdAttribute: 'data-testid',
-      secureFieldSelector: SECURE_FIELD_SELECTOR,
-      mode: { kind: 'all' as const, maxNodes: 10_000, idSeed: 1, filter },
-    });
-    const labelled = (await read({ kind: 'label' })).nodes.filter((node) => node.testId !== null);
+    const labelled = (await page.readAll({ kind: 'label' })).filter((node) => node.testId !== null);
     expect(labelled.map((node) => [node.testId, node.name])).toEqual([['filter', 'Filter'], ['code', 'Code']]);
-    expect((await read({ kind: 'role', role: 'checkbox' })).nodes.filter((node) => node.role === 'checkbox')).toHaveLength(300);
+    expect((await page.readAll({ kind: 'role', role: 'checkbox' })).filter((node) => node.role === 'checkbox')).toHaveLength(300);
     expect(await page.evaluate(() => (globalThis as unknown as { counter: { reads: number } }).counter.reads)).toBe(0);
   });
 
@@ -582,11 +527,7 @@ describe('label associations', () => {
       <label for="email">Email</label><input id="email" data-testid="email">
       <script>window.Document = function Document() {};</script>
     `);
-    const { nodes } = await page.locator('html').evaluate(readSemanticsFunction<{ kind: 'all'; maxNodes: number; idSeed: number; filter: { kind: 'label' } }>, {
-      testIdAttribute: 'data-testid',
-      secureFieldSelector: SECURE_FIELD_SELECTOR,
-      mode: { kind: 'all' as const, maxNodes: 1_000, idSeed: 1, filter: { kind: 'label' as const } },
-    });
+    const nodes = await page.readAll({ kind: 'label' });
     expect(nodes.filter((node) => node.testId !== null).map((node) => [node.testId, node.name])).toEqual([['name', 'Name'], ['email', 'Email']]);
   });
 });

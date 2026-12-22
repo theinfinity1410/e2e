@@ -1,17 +1,15 @@
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { placeMasks, removeMasks } from '@e2e-dev/dom';
+import { openDomPage, type DomPage } from '../helpers/dom-page.ts';
 
-let browser: Browser;
-let page: Page;
+let page: DomPage;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
-  page = await browser.newPage();
+  page = await openDomPage({ viewport: { width: 400, height: 300 } });
 });
 
 afterAll(async () => {
-  await browser.close();
+  await page?.close();
 });
 
 it('holds an endless animation inside a shadow root before its start while masks are placed, and resumes it after', async () => {
@@ -98,7 +96,6 @@ it('finishes a finite CSS animation the page paused before its start while masks
 });
 
 it('leaves a scroll-driven animation at the progress its scroller gives it while masks are placed', async () => {
-  await page.setViewportSize({ width: 400, height: 300 });
   await page.setContent(`<style>
     body { margin: 0 }
     #bar { position: fixed; top: 0; left: 0; width: 100%; height: 8px; transform-origin: 0 50%; animation: grow linear both; animation-timeline: scroll(root block); }

@@ -1,5 +1,13 @@
 import { expect, type Locator } from 'e2e';
-import { surfaceOf, test, type PlaywrightLiveSurface, type WebContext, type WebScreen } from '../../src/index.ts';
+import { surfaceOf, test, type CdpLiveSurface, type CdpSession, type WebContext, type WebScreen } from '../../src/index.ts';
+
+interface TargetQuery {
+  readonly targetId: string;
+}
+
+interface FrameNavigated {
+  readonly frame: { readonly url: string };
+}
 
 test('a web test reads its tabs as screens', async ({ app, context, screen }) => {
   screen satisfies WebScreen;
@@ -66,7 +74,25 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
 
   const popup = await context.waitForScreen(() => screen.getByRole('link', 'Help').tap());
   popup satisfies WebScreen;
-  void (surfaceOf(context) satisfies PlaywrightLiveSurface | undefined);
+  void (surfaceOf(context) satisfies CdpLiveSurface | undefined);
+  // @ts-expect-error a value that is not a web context has no surface
+  surfaceOf(context).page();
+  const live = surfaceOf(context)!;
+  live.page() satisfies CdpSession;
+  live.browser() satisfies CdpSession;
+  live.contextId() satisfies string;
+  live.targetId() satisfies string;
+  (await live.page().send('Performance.getMetrics')) satisfies Record<string, unknown>;
+  (await live.browser().send<{ product: string }>('Browser.getVersion', {})).product satisfies string;
+  // @ts-expect-error an untyped result is unknown until the caller names its type
+  (await live.browser().send('Browser.getVersion')).product satisfies string;
+  live.page().on('Page.loadEventFired', (event) => event satisfies Record<string, unknown>) satisfies () => void;
+  await live.page().once('Page.loadEventFired', ({ timestamp }) => timestamp !== undefined) satisfies Record<string, unknown>;
+  const query: TargetQuery = { targetId: live.targetId() };
+  await live.browser().send('Target.getTargetInfo', query);
+  const navigated = (event: FrameNavigated): void => { event.frame.url satisfies string; };
+  live.page().on('Page.frameNavigated', navigated);
+  (await live.page().once('Page.frameNavigated', (event: FrameNavigated) => event.frame.url !== '')).frame.url satisfies string;
   await popup.webMcp.listTools();
   await context.waitForScreen({ title: 'Receipt', url: /\/receipt/ }) satisfies WebScreen;
   void (popup.isActive() satisfies Promise<boolean>);
@@ -84,7 +110,7 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
 test('a context a web test makes is a web context', { session: 'author', sessions: ['reviewer'] }, async ({ launch }) => {
   const reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
   reviewer satisfies WebContext;
-  void (surfaceOf(reviewer) satisfies PlaywrightLiveSurface | undefined);
+  void (surfaceOf(reviewer) satisfies CdpLiveSurface | undefined);
   reviewer.screen satisfies WebScreen;
   await reviewer.newScreen() satisfies WebScreen;
   // @ts-expect-error only the launch fixture can open another context

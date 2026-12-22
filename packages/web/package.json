@@ -1,7 +1,7 @@
 {
   "name": "@e2e-dev/web",
   "version": "0.17.2",
-  "description": "Web engine for e2e agentic end-to-end testing, built on Playwright",
+  "description": "Web engine for e2e agentic end-to-end testing, driving Chromium, Firefox, and WebKit over the Chrome DevTools Protocol",
   "keywords": [
     "e2e",
     "end-to-end",
@@ -10,8 +10,11 @@
     "web-testing",
     "browser-testing",
     "browser-automation",
-    "playwright",
-    "chromium"
+    "chromium",
+    "firefox",
+    "webkit",
+    "chrome-devtools-protocol",
+    "cdp"
   ],
   "license": "Apache-2.0",
   "contributors": [
@@ -48,6 +51,7 @@
   },
   "files": [
     "dist",
+    "browsers.json",
     "NOTICE"
   ],
   "scripts": {
@@ -60,7 +64,6 @@
   },
   "dependencies": {
     "@e2e-dev/dom": "workspace:*",
-    "playwright-core": "1.66.1",
     "ws": "8.23.4"
   },
   "peerDependencies": {

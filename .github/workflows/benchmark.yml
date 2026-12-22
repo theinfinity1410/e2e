@@ -97,9 +97,9 @@ jobs:
           # The reporter posts the comment with the job's token.
           GITHUB_TOKEN: ${{ inputs.agent-device-version == '' && github.token || '' }}
         run: pnpm --filter @e2e-dev/web-benchmark run test
-      # The engine's tree against Chrome's accessibility tree and Playwright's
-      # getByRole on every scenario, against the disagreements committed in
-      # packages/web/tests/crosscheck/expected.txt. `test` built the app.
+      # Compare the engine's tree with Chrome's accessibility tree on every
+      # scenario. Expected differences are in packages/web/tests/crosscheck/expected.txt.
+      # The test step already built the app.
       - name: Cross-check the tree
         env:
           CROSSCHECK_BENCHMARK_URL: http://127.0.0.1:4280

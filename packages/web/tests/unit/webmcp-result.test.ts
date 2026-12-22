@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EngineCall } from '@e2e-dev/core/engine';
-import type { PlaywrightSurface } from '../../src/surface.ts';
-import { createWebMcp, type WebMcp } from '../../src/webmcp.ts';
+import { translateCdpError } from '../../src/chromium/errors.ts';
+import { askModelContext, webMcpAnswer, webMcpOf, type WebMcp } from '../../src/webmcp.ts';
 import { testStep } from '../helpers/harness.ts';
 
 const cycle: { self?: unknown } = {};
@@ -46,16 +45,14 @@ function webmcpOver(modelContext: object): WebMcp {
   vi.stubGlobal('document', { modelContext });
   vi.stubGlobal('navigator', {});
   vi.stubGlobal('isSecureContext', true);
-  const page = {
-    evaluate: (ask: (call: unknown) => unknown, call: unknown) => ask(call),
-    on: () => page,
-    off: () => page,
-  };
-  const surface = {
-    onTab: (_operation: EngineCall, work: (tab: { readonly page: unknown }) => unknown) => work({ page }),
-    guard: (operation: EngineCall, _label: string, run: (operation: EngineCall) => unknown) => run(operation),
-  } as unknown as PlaywrightSurface;
-  return createWebMcp(surface, testStep([], { action: 1_000 }));
+  return webMcpOf(testStep([], { action: 1_000 }), {
+    run: (call, _label, work) => work({
+      list: async (label) => webMcpAnswer(await askModelContext(null), label),
+      call: async (label, pageCall) => webMcpAnswer(await askModelContext(pageCall), label),
+    }, call),
+    translate: translateCdpError,
+    isNavigationRace: () => false,
+  });
 }
 
 describe.each([

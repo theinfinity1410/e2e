@@ -1,13 +1,10 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Page } from 'playwright-core';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProviderRecording } from '../../src/provider-recording.ts';
 import { ProviderVideo } from '../../src/provider-video.ts';
 import type { LeaseRecording } from '../../src/provider.ts';
-
-const PAGE = {} as Page;
 
 describe('ProviderVideo', () => {
   const dirs: string[] = [];
@@ -44,9 +41,9 @@ describe('ProviderVideo', () => {
     const dir = videoDir();
     const video = new ProviderVideo(async () => starts.shift()!(), dir);
     const timedOut = new AbortController();
-    const first = video.arm(PAGE, timedOut.signal);
+    const first = video.arm(timedOut.signal);
     timedOut.abort();
-    await video.arm(PAGE, new AbortController().signal);
+    await video.arm(new AbortController().signal);
     land(recording('first', stopped));
     await expect(first).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(stopped).toEqual(['first']);
@@ -60,7 +57,7 @@ describe('ProviderVideo', () => {
     const video = new ProviderVideo(async () => recording('late', stopped), dir);
     const timedOut = new AbortController();
     timedOut.abort();
-    await expect(video.arm(PAGE, timedOut.signal)).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(video.arm(timedOut.signal)).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(stopped).toEqual(['late']);
     expect(readdirSync(dir)).toEqual([]);
   });
@@ -70,7 +67,7 @@ describe('ProviderVideo', () => {
     let land!: (started: LeaseRecording) => void;
     const dir = videoDir();
     const video = new ProviderVideo(() => new Promise<LeaseRecording>((resolve) => { land = resolve; }), dir);
-    const arming = video.arm(PAGE, new AbortController().signal);
+    const arming = video.arm(new AbortController().signal);
     await video.abandon(new AbortController().signal);
     rmSync(dir, { recursive: true, force: true });
     land(recording('late', stopped));
@@ -83,7 +80,7 @@ describe('ProviderVideo', () => {
   it('keeps the handle of a recording whose stop failed on abandon, so a later stop still ends it', async () => {
     const stopped: string[] = [];
     const video = new ProviderVideo(async () => recording('clip', stopped, 1), videoDir());
-    await video.arm(PAGE, new AbortController().signal);
+    await video.arm(new AbortController().signal);
     await video.abandon(new AbortController().signal);
     expect(stopped).toEqual(['clip']);
     expect(await video.stop(new AbortController().signal)).toHaveLength(1);
@@ -105,9 +102,9 @@ describe('ProviderVideo', () => {
       leaseId: 'lease-0',
     });
     const video = new ProviderVideo(named, videoDir());
-    await video.arm(PAGE, new AbortController().signal);
+    await video.arm(new AbortController().signal);
     const [first] = await video.stop(new AbortController().signal);
-    await video.arm(PAGE, new AbortController().signal);
+    await video.arm(new AbortController().signal);
     const [second] = await video.stop(new AbortController().signal);
     const texts = await Promise.all([first, second].map(async (segment) => segment !== undefined && 'data' in segment ? segment.data.text() : undefined));
     expect(texts).toEqual(['take 1', 'take 2']);

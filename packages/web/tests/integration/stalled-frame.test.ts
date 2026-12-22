@@ -1,92 +1,69 @@
-import type { Browser, BrowserContext, Page, Route } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { EngineCall } from '@e2e-dev/core/engine';
-import { BrowserConnection, defaultChromiumSandbox } from '../../src/browser-connection.ts';
-import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
-import { captureObservation } from '../../src/observation-capture.ts';
-import { capturePixels } from '../../src/observe.ts';
-import { RefRegistry } from '../../src/refs.ts';
+import { capturePixels } from '../../src/chromium/capture.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
+import { call, driverOf, openHandle, startWorker, testPage, type AnyWorker, type OpenedHandle } from '../helpers/harness.ts';
 
-const connection = new BrowserConnection();
+const operation = call({ timeoutMs: 5_000, origin: 'agent' });
 let app: FixtureApp;
-let context: BrowserContext;
-let opened: Page | undefined;
-const held: Route[] = [];
-
-const operation: EngineCall = {
-  signal: new AbortController().signal,
-  timeoutMs: 5_000,
-  origin: 'agent',
-};
+let worker: AnyWorker;
+let opened: OpenedHandle | undefined;
+let release: () => void = () => undefined;
 
 beforeAll(async () => {
   app = await startFixtureApp();
-  const browser: Browser = await connection.acquire({ name: 'chromium', headed: false, timeoutMs: 30_000, chromiumSandbox: defaultChromiumSandbox() });
-  context = await browser.newContext({ viewport: { width: 320, height: 200 } });
-  await context.addInitScript(CLOSED_SHADOW_ROOTS_INIT_SCRIPT);
+  ({ worker } = await startWorker({ app: { url: app.url }, viewport: { width: 320, height: 200 } }));
 });
 
 afterEach(async () => {
+  release();
   await opened?.close();
-  await Promise.all(held.splice(0).map((route) => route.abort().catch(() => undefined)));
 });
 
 afterAll(async () => {
-  await context?.close();
-  await connection.dispose();
+  await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
   await app?.close();
 });
 
-async function pageWithHeldFrame(attributes = ''): Promise<Page> {
-  const page = await context.newPage();
-  opened = page;
+async function pageWithHeldFrame(attributes = '') {
+  opened = await openHandle(worker);
+  const { handle } = opened;
+  const page = await testPage(handle);
+  const held = new Promise<void>((resolve) => { release = resolve; });
   let routed!: () => void;
-  const routeReady = new Promise<void>((resolve) => (routed = resolve));
-  await page.route('**/held.html', (route) => {
-    held.push(route);
+  const reached = new Promise<void>((resolve) => { routed = resolve; });
+  await driverOf(handle).route('**/held.html', async (route) => {
     routed();
+    await held;
+    await route.abort();
   });
   await page.goto(app.url);
   await page.evaluate((extra) => {
     document.body.insertAdjacentHTML('beforeend', `<iframe ${extra} src="/held.html"></iframe>`);
   }, attributes);
-  await routeReady;
-  expect(page.frames().map((frame) => frame.url())).toEqual([`${app.url}/`, '']);
-  return page;
+  await reached;
+  return { page, handle, cdp: handle.target(undefined).page };
 }
 
 describe('a frame whose navigation is held', () => {
   it('leaves the observation whole and its pixels proven masked', async () => {
-    const page = await pageWithHeldFrame();
+    const { handle, cdp } = await pageWithHeldFrame();
 
-    const { snapshot } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', base64Transfer: true, site: app.url }, operation, { pixels: true });
-
-    expect(new DataView(snapshot.pixels!.data.buffer, snapshot.pixels!.data.byteOffset).getUint32(16)).toBe(320);
-    expect(snapshot.truncated).toBeUndefined();
-    expect(snapshot.maskedRegionCount).toBe(0);
-    const pixels = await capturePixels(page, operation);
-    expect(pixels.maskingProven).toBe(true);
+    expect((await handle.observe({}, operation)).truncated).toBeUndefined();
+    expect(await capturePixels(cdp, operation)).toMatchObject({ maskedRegionCount: 0, maskingProven: true });
   });
 
   it('masks a secure field the parent wrote into the initial document', async () => {
-    const page = await pageWithHeldFrame();
+    const { page, cdp } = await pageWithHeldFrame();
     await page.evaluate(() => {
       document.querySelector('iframe')!.contentDocument!.body.innerHTML = '<input type="password" value="hunter2">';
     });
 
-    const pixels = await capturePixels(page, operation);
-
-    expect(pixels.maskedRegionCount).toBe(1);
-    expect(pixels.maskingProven).toBe(true);
+    expect(await capturePixels(cdp, operation)).toMatchObject({ maskedRegionCount: 1, maskingProven: true });
   });
 
   it('captures past a sandboxed frame no script can reach', async () => {
-    const page = await pageWithHeldFrame('sandbox');
+    const { cdp } = await pageWithHeldFrame('sandbox');
 
-    const pixels = await capturePixels(page, operation);
-
-    expect(pixels.maskedRegionCount).toBe(0);
-    expect(pixels.maskingProven).toBe(true);
+    expect(await capturePixels(cdp, operation)).toMatchObject({ maskedRegionCount: 0, maskingProven: true });
   });
 });

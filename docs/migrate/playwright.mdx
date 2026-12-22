@@ -22,7 +22,7 @@ export const migrationPrompt = `Migrate this project's Playwright tests to e2e, 
 11. Summarize which tests moved, which stayed in Playwright, and why.`;
 
 e2e can run beside Playwright in one project while you move tests one file
-at a time. `@e2e-dev/web` brings its own pinned `playwright-core`, so your
+at a time. `@e2e-dev/web` doesn't depend on Playwright, so your
 `@playwright/test` version stays yours. e2e reads `e2e.config.ts` and finds
 `tests/**/*.e2e.ts` by default, so keep the two file patterns apart.
 
@@ -60,8 +60,8 @@ A Playwright key such as `testDir`, `baseURL`, `use`, `webServer`, or
 | `reporter`, `outputDir` | `reporters: ['list', 'junit', htmlReporter()]`, with `htmlReporter` from `@e2e-dev/html-reporter`; also `dot`, `line`, `json`, `markdown`, and `ctrf`; `output`, default `.e2e` |
 | `use.viewport`, `deviceScaleFactor`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `userAgent`, `testIdAttribute` | the same keys in `web({ ... })` |
 | `use.hasTouch` | `web({ touchscreen: true })` on Chromium; Firefox and WebKit fail when the config loads. See [`touchscreen`](/reference/web#touchscreen) |
-| `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, app: { url, basicAuth, headers } })`. `app.basicAuth` and `app.headers` apply to the app's origin only, and [`app.credentialOrigins`](/reference/web#credentialorigins) adds more |
-| `chromium.connectOverCDP(url)` | `web({ connect: { cdpEndpoint: () => url } })`, chromium only |
+| `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, app: { url, basicAuth, headers } })`. [`browser`](/reference/web#browser) can be `'chromium'`, `'firefox'`, `'webkit'`, or a `BrowserProvider`. `app.basicAuth` and `app.headers` apply to the app's origin only, and [`app.credentialOrigins`](/reference/web#credentialorigins) adds more |
+| `chromium.connectOverCDP(url)` | `web({ connect: { cdpEndpoint: () => url } })` |
 | `use.trace`, `use.video` | `trace`, `video`: a mode in the config, on a target, or on a test. `web({ screencast: { size } })` sets the video size |
 | `use.permissions` | `web({ app: { permissions } })`, see [Granting browser permissions](/web#granting-browser-permissions) |
 | `use.storageState` from a `setup` project | `test.setup` with `session.save(name)`, then `{ session }` on a test, see [Authentication](/authentication) |
@@ -206,7 +206,7 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `context.addInitScript()` or `web({ initScripts })`; `context.emulateMedia()` |
 | `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `context.clock`, the same methods and arguments; it covers every tab, like Playwright's `context.clock` |
 | `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `context.setCookies()`, `context.cookies(urls)`, `context.clearCookies()` |
-| The `browserName` fixture, `browser.browserType().name()`, `browser.version()` | [`context.metadata.browser`](/reference/web#metadata), `context.metadata.version`; `test.skip(context.metadata.browser === 'firefox', reason)` in the body |
+| The `browserName` fixture, `browser.browserType().name()`, `browser.version()` | [`context.metadata.browser`](/reference/web#metadata), `context.metadata.version` |
 | `context.setOffline(true)` | [`context.setNetwork('offline')`](/reference/web#setnetwork), `'online'` to go back |
 | The `request` fixture: `get()`, `post()`, `put()`, `patch()`, `delete()`, `head()`, `fetch()` | the same on [`request`](/reference/request): `{ json }` for `data` (it refuses an `undefined` value or a `Date`), `{ params }` for `params` (it refuses an `undefined`, `NaN`, or `Infinity` value, where Playwright skips `undefined` and sends the other two as text, and it keeps the URL's own query as written, where Playwright, given an object, encodes it again), `{ body: new URLSearchParams(...) }` for `form`, `{ body: formData }` for `multipart`, `{ body: buffer }` for a `Buffer` in `data` (with no `content-type`, where Playwright sends `application/octet-stream`), `{ redirect: 'manual' }` for `maxRedirects: 0`, [`expect(response).toBeOK()`](/reference/expect#tobeok) for `failOnStatusCode` (it passes 2xx only, so a 3xx kept with `redirect: 'manual'` fails it where Playwright passes it), a Fetch [`Response`](/reference/request#response) with `headers.get(name)` and a single-use body. It keeps no cookies between calls: pass a token or session cookie in `headers`. |
 | `page.request`, which shares the page's cookies | `request` with a `cookie` header from `context.cookies(url)`, see [Signed-in requests](/api-testing#signed-in-requests) |
@@ -339,7 +339,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | `test.skip(callback, description)`, `test.fixme(callback, description)` | `test.skip(condition, reason)` or `test.fixme(condition, reason)` inside the body, or `platforms` on the test |
 | `failOnFlakyTests`, `use.navigationTimeout`, `--timeout`, `--quiet` | `run.summary.flaky` in `report.json`; `screen.navigate(url, { timeout })`; `timeout` in the config |
 | The `blob` reporter and `merge-reports` | [`e2e merge-reports`](/reference/cli#e2e-merge-reports) reads each shard's finished report directory |
-| The Playwright Docker image | The image for the `playwright-core` version `@e2e-dev/web` pins, or `npx @e2e-dev/web install chromium --with-deps` |
+| The Playwright Docker image | Run `npx @e2e-dev/web install chromium --with-deps` in your image |
 | `test.use({ ... })` in a file or describe | Runner options on the group, engine options on a target, `context.setViewport` at runtime |
 | `projects[].dependencies`, `teardown` | A top-level `test.setup` for sign-in; a script around the run |
 | The `github` reporter | `github()` posts a pull request comment |
@@ -380,7 +380,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | `{ force: true }`, `{ trial: true }` | `click({ position })` skips the actionability checks; `toBeVisible()` and `toBeEnabled()` for a trial |
 | `ariaSnapshot()`, `toMatchAriaSnapshot()`, `toMatchSnapshot()` | `expect(await screen.tree()).toContain(...)`; a fixture file and `toEqual` |
 | `keyboard.insertText()`, `inputValue()` on a `<label>` | `fill()`; the control itself, located with `getByLabel` |
-| `use.connectOptions`, trace modes `retain-on-first-failure` and `retain-on-failure-and-retries` | `web({ connect })` over CDP, chromium only; `retain-on-failure` |
+| `use.connectOptions`, trace modes `retain-on-first-failure` and `retain-on-failure-and-retries` | `web({ connect })` over CDP and `trace: 'retain-on-failure'` |
 
 ## What differs on purpose
 
@@ -415,10 +415,10 @@ purpose. Use the workaround, or keep the test in Playwright.
 - Sessions last one run. `test.setup` saves state under a name and
   `{ session }` restores it. The file is encrypted and deleted at cleanup,
   so there is no `.auth/user.json` to reuse.
-- Tests do not receive a raw `Page` directly, because Playwright calls on one
-  are not recorded, redacted, or masked. Use [`surfaceOf(context)`](/reference/web#surfaceof)
-  only as an explicit escape hatch bound to a specific Firefox or WebKit
-  `context` (returns `undefined` on Chromium).
+- `web()` drives Chromium, Firefox, and WebKit directly over CDP. Call
+  `page()` on [`surfaceOf(context)`](/reference/web#surfaceof) for the tab's
+  CDP session, like Playwright's `context.newCDPSession(page)`. Direct CDP
+  calls bypass recording, redaction, and masking.
 
 ## Defaults that differ
 

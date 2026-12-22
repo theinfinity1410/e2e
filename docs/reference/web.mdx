@@ -5,9 +5,9 @@ description: "API reference for @e2e-dev/web: web() options, the context members
 "twitter:image": "https://e2e.com/docs/images/og/reference/web.png?v=66fee465a4"
 ---
 
-`@e2e-dev/web` is the browser engine. It drives Chromium directly over CDP,
-and Firefox and WebKit through Playwright. A web target names it as its
-engine with `web()`, and it adds browser-only members to `context`, such as
+`@e2e-dev/web` is the browser engine. It drives Chromium, Firefox, and WebKit directly
+over the Chrome DevTools Protocol (CDP) without Playwright. A target uses
+`web()` as its engine and gets browser-only members on `context`, such as
 `context.route()` and `context.cookies()`, the page's own members to every
 screen, such as `screen.evaluate()`, and `app.baseUrl`.
 
@@ -113,30 +113,28 @@ viewport, and a configured `accept-language` header conflicts with `locale`.
 The browser to launch, or a provider that leases hosted browsers.
 
 ```ts
-web({ browser: 'firefox' }); // default: 'chromium'
+web({ browser: 'chromium' }); // the default
 ```
 
-- `'chromium'`, `'firefox'`, or `'webkit'`.
-- A `BrowserProvider` leases hosted browsers instead: one per worker slot for
-  the run, or one per attempt. The engine
-  drives each one as chromium over CDP, whether it is Chromium or another CDP
-  server such as [Lightpanda](/integrations/lightpanda) or [Moli](/integrations/moli).
+- `'chromium'`, `'firefox'`, and `'webkit'` select a local browser. See
+  [Installing browsers](#installing-browsers) for supported hosts and modes.
+- A `BrowserProvider` leases hosted CDP browsers, one per worker slot or one
+  per attempt. Providers can also use CDP servers such as
+  [Lightpanda](/integrations/lightpanda) or [Moli](/integrations/moli).
 - A provider with `scope: 'attempt'` rides a persistent context, with the
   limits under [Recovering a CDP transport](#recovering-a-cdp-transport).
 - [Hosted browsers](#hosted-browsers) has the `BrowserProvider`
   contract and an example provider.
-- Two browsers on one app are two targets, as in
-  [One size per target](/web#one-size-per-target). In CI, install each extra
-  browser by name with the [install command](#installing-browsers).
 
-```ts title="Target fragment"
-{ name: 'webkit', engine: web({ app, browser: 'webkit' }) },
+```ts
+type BrowserName = 'chromium' | 'firefox' | 'webkit';
 ```
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | `browser: provider` together with `connect`. |
-| `INVALID_CONFIG` | A name other than `'chromium'`, `'firefox'`, or `'webkit'`, or a value that is neither a name nor a provider. |
+| `INVALID_CONFIG` | `connect` together with a browser provider, `browser: 'firefox'`, or `browser: 'webkit'`. |
+| `INVALID_CONFIG` | A value outside `BrowserName` and `BrowserProvider`. |
+| `UNSUPPORTED_CAPABILITY` | A local Firefox or WebKit target on a host other than macOS arm64 or Linux x64, or a headed run of either browser. |
 
 #### `chromiumSandbox`
 
@@ -150,8 +148,9 @@ web({ chromiumSandbox: true }); // default: true on macOS and Windows, false on 
   see [Security](/security).
 - On Linux the sandbox needs unprivileged user namespaces, which root, most
   containers, and Ubuntu 23.10+ block. Set `true` on a host that allows them.
+- Firefox and WebKit ignore this option.
 - A browser reached through `connect` or a provider is launched by its host,
-  and Firefox and WebKit have no such option, so none of them read it.
+  so it doesn't read this option.
 
 | Throws | When |
 | --- | --- |
@@ -222,18 +221,16 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
   viewport's size, or the window's under `viewport: null`. A smaller size
   makes a smaller file.
 - `quality` is the JPEG quality of each frame, an integer from 0 through
-  100. Unset, it is 90 on Chromium and Playwright's default on Firefox and
-  WebKit.
+  100. The default is 90.
 - A provider that [records](#recording-on-the-provider) records in the
   screencast's place and ignores these options.
 - Which attempts record is the config's [`video`](/reference/config#video)
   mode.
-- On Chromium, encoding `.webm` needs ffmpeg with VP9 (`libvpx-vp9`): the binary
-  `E2E_FFMPEG_PATH` names, else the pinned build cached by e2e, else `ffmpeg` on
-  `PATH`, else Playwright's installed ffmpeg build, else a pinned build
-  downloaded from GitHub Releases on the first recording (verified by SHA-256).
-  A failed download fails the recording with `BROWSER_INSTALL_FAILED`; on
-  offline machines without Playwright's ffmpeg or on platforms without a pinned
+- Encoding `.webm` needs `ffmpeg` with VP9 (`libvpx-vp9`). e2e checks
+  `E2E_FFMPEG_PATH`, then its cached pinned build, then `ffmpeg` on `PATH`; if
+  none is found, the first recording downloads a SHA-256-verified pinned build
+  from GitHub Releases. A failed download fails the recording with
+  `BROWSER_INSTALL_FAILED`. On offline machines or platforms without a pinned
   build, set `E2E_FFMPEG_PATH` or put a VP9-capable `ffmpeg` on `PATH`.
 
 ```ts
@@ -249,8 +246,8 @@ export interface WebScreencastOptions {
 
 #### `connect`
 
-Attaches to a remote Chromium over CDP instead of launching one locally, or
-to another browser that speaks CDP, such as a running
+Attaches to a remote CDP endpoint. The host can run Chromium, a CDP build
+of Firefox or WebKit, or another compatible browser such as
 [Lightpanda](/integrations/lightpanda) or [Moli](/integrations/moli).
 
 ```ts
@@ -271,7 +268,8 @@ interface WebConnectOptions {
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | A `connect` without `cdpEndpoint`, or with one given as a string, at config load. Also `connect` beside a `browser` provider, or beside `browser: 'firefox'` or `'webkit'`. |
+| `INVALID_CONFIG` | A `connect` without `cdpEndpoint`, or with one given as a string, at config load. |
+| `INVALID_CONFIG` | `connect` together with a browser provider, `browser: 'firefox'`, or `browser: 'webkit'`. |
 
 <a id="recovering-a-cdp-transport" />
 
@@ -409,14 +407,7 @@ reference fails with `INVALID_CONFIG` at config load.
 | `INVALID_CONFIG` | `basicAuth` passed to `web()` outside `app`, an empty `username` or one with `:`, a non-empty `password` shorter than 6 characters, a `secrets.get()` reference, an unset or empty `password` when the target starts, or a persistent context. |
 
 <Note>
-In Chromium, `basicAuth` disables the browser's HTTP cache.
-</Note>
-
-<Note>
-WebKit can't scope a credential to an origin on its scheme's default port
-(`https://staging.example.com`) or with an IPv6 host. When the app's origin
-or one in `app.credentialOrigins` is such an origin, WebKit answers a `401`
-from any origin, as Playwright does by default.
+`basicAuth` disables the browser's HTTP cache.
 </Note>
 
 <Warning>
@@ -458,7 +449,7 @@ web({ testIdAttribute: 'data-test' }); // default: 'data-testid'
 
 #### `touchscreen`
 
-Emulates a touchscreen in every attempt's context so pages see a touch device,
+Emulates a touchscreen on Chromium in every attempt's context so pages see a touch device,
 with `navigator.maxTouchPoints > 0`, `'ontouchstart' in window`, and media
 queries matching `(pointer: coarse)` and `(hover: none)`. This turns on touch
 only; it doesn't emulate a phone's viewport, user agent, or scale factor.
@@ -467,9 +458,6 @@ only; it doesn't emulate a phone's viewport, user agent, or scale factor.
 web({ touchscreen: true }); // default: false
 ```
 
-- Chromium only (including Chromium-based CDP providers). Setting
-  `touchscreen: true` with `browser: 'firefox'` or `'webkit'` fails when the
-  config loads with `UNSUPPORTED_CAPABILITY`.
 - `tap()`, `doubleTap()`, `check()`, `uncheck()`, `longPress()`, `dragTo()`,
   `swipe()`, `screen.tapAt()`, `screen.doubleTapAt()`, `screen.swipe()`,
   file-chooser button taps in `setInputFiles()`, and agent or MCP taps, long
@@ -505,7 +493,7 @@ web({ touchscreen: true }); // default: false
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | `touchscreen` isn't a boolean, or `touchscreen: true` is set on a persistent context such as `connect.reconnectEndpoint` or a `scope: 'attempt'` provider. |
-| `UNSUPPORTED_CAPABILITY` | `touchscreen: true` with `browser: 'firefox'` or `'webkit'`, when the config loads. |
+| `UNSUPPORTED_CAPABILITY` | `touchscreen: true` on Firefox or WebKit. |
 | `ACTION_FAILED` | A touch swipe is too short to pan, lacks visible room, or, for a swipe on an element, starts under another element. A swipe between two points checks distance only. |
 | `ACTION_FAILED` | A touch `dragTo()` whose target is off screen or covered once the source is in view, since `dragTo()` doesn't scroll to the target. |
 | `ACTION_FAILED` | A tap, long press, drag, or swipe cut short by the action's `timeout`. The active touch is cancelled before the action fails. |
@@ -514,7 +502,7 @@ web({ touchscreen: true }); // default: false
 
 The `User-Agent` every attempt's context sends and `navigator.userAgent`
 reports, for an app that switches into a test mode on a marker in the agent
-string. On Chromium, a phone agent string does not make the page a mobile
+string. A phone agent string does not make the page a mobile
 device: where the page has client hints (a secure context),
 `navigator.userAgentData.mobile` stays `false` and `Sec-CH-UA-Mobile` stays
 `?0`, as on Playwright without `isMobile`.
@@ -687,7 +675,7 @@ const conditions = screen.locator(
 - `locator` stops at a closed shadow root, which `screen` queries reach into.
   See [Shadow DOM](#shadow-dom).
 
-In Chromium, an unnarrowed locator read that collects more than 50,000
+An unnarrowed locator read that collects more than 50,000
 candidate elements (or an unfiltered scoped `:scope`/relative-XPath read on a
 document with more than 50,000 elements) fails without retrying as
 `ENGINE_FAILURE` instead of returning partial matches. Main-frame
@@ -764,13 +752,11 @@ for its steps:
 - An `agent.act` whose only change is in that frame never records a
   [replay](/cache#when-a-recording-is-written).
 
-Inside iframes moved or scaled by CSS transforms, `boundingBox()`,
+Inside iframes whose CSS transforms keep them upright and unmirrored, `boundingBox()`,
 `tap({ position })`, `click({ position })`, and `locator.screenshot()` match
 where elements appear on screen. For other transforms, `boundingBox()` returns
 `null`, and positioned actions and `locator.screenshot()` fail with
-`LOCATOR_NOT_FOUND`. Chromium supports any transform that keeps the frame
-upright and unmirrored, while Firefox and WebKit support 2D moves and positive
-scales.
+`LOCATOR_NOT_FOUND`.
 
 ```ts
 export interface FrameScreen extends ScreenQueries {
@@ -785,7 +771,7 @@ The errors are the same at the page and inside a frame:
 | --- | --- |
 | `INVALID_LOCATOR` | An empty selector, here or in the frame's `locator`. |
 | `INVALID_LOCATOR` | The frame's `locator` gets a second argument. |
-| `INVALID_LOCATOR` | On Chromium, the selector matches one element and it isn't an `<iframe>` or a frameset's `<frame>`, such as a placeholder `<div>` that took the iframe's id. It fails at once, even for `toHaveCount(0)`. |
+| `INVALID_LOCATOR` | The selector matches one element and it isn't an `<iframe>` or a frameset's `<frame>`, such as a placeholder `<div>` that took the iframe's id. It fails at once, even for `toHaveCount(0)`. |
 | `LOCATOR_NOT_FOUND` | No frame matches. |
 | `LOCATOR_AMBIGUOUS` | Several elements match, even if only one is an iframe. |
 
@@ -909,12 +895,11 @@ await screen.forward({ timeout: 10_000 }); // default: the config's timeout
 When the tab has no page in that direction, `screen.back()`, `forward`, and
 the agent's `back` fail and stay on the current URL.
 
-In Chromium and WebKit, a new tab keeps `about:blank` in its history, so
-`back` from the first loaded page goes there instead of failing. Firefox
-doesn't, and neither does a tab opened to a URL with `target="_blank"` or
-`window.open(url)`.
+A new tab keeps `about:blank` in its history, so `back` from the first loaded
+page goes there instead of failing. A tab opened to a URL with
+`target="_blank"` or `window.open(url)` doesn't.
 
-In Chromium, when a tab's renderer crashes, calls on the tab fail at once
+When a tab's renderer crashes, calls on the tab fail at once
 with `ENGINE_FAILURE` until `screen.reload()` or `screen.navigate()` loads a
 new page in it. An action whose input already went out fails with
 `ACTION_FAILED`, since the input may have reached the app.
@@ -966,15 +951,15 @@ await screen.mouse.up();
 ```
 
 `move(x, y)` moves the pointer, `wheel(deltaX, deltaY)` scrolls, and `down`
-and `up` press and release the primary button. On Chromium, pressing `Escape`
+and `up` press and release the primary button. Pressing `Escape`
 during an HTML drag cancels the drag, as it does for a user: the page gets
 `dragend` and no `keydown`, and `up` drops nothing.
 
 #### WebMCP
 
 [WebMCP](https://github.com/webmachinelearning/webmcp) is an experimental
-browser API a page registers tools through, on `document.modelContext`
-(`navigator.modelContext` in Firefox). `webMcp` defaults to `false`; enable
+browser API a page registers tools through, on `document.modelContext`.
+`webMcp` defaults to `false`; enable
 it in `web({ webMcp: true })`. `screen.webMcp` lists the tools
 registered by this tab's page and calls them from test code, with no model
 involved, even when the tab is in the background.
@@ -996,11 +981,9 @@ const result = await screen.webMcp.callTool('add', { a: 2, b: 40 });
 expect(result).toEqual({ content: [{ type: 'text', text: '42' }] });
 ```
 
-- `web({ webMcp: true })` launches Chromium with `--enable-features=WebMCP`,
-  or Firefox with its `dom.modelcontext` preferences. WebKit has no WebMCP.
-  The option is only for a browser the engine launches: start
-  a browser reached through [`connect`](#connect) or a provider with that
-  argument yourself.
+- `web({ webMcp: true })` is for locally launched Chromium and sets
+  `--enable-features=WebMCP`. For Chromium reached through
+  [`connect`](#connect) or a provider, pass the flag when you start it.
 - The page has to be a secure context, `https:` or `localhost`, or it has no
   `document.modelContext` and both calls fail with `UNSUPPORTED_CAPABILITY`.
   A browser reached through `connect` or a provider that was started
@@ -1008,17 +991,16 @@ expect(result).toEqual({ content: [{ type: 'text', text: '42' }] });
 - `listTools()` returns the tools registered now, each with its `name`,
   `description`, `inputSchema`, and `annotations` when the page gave them. A
   page that registers none gives an empty list. The order is the browser's
-  own and differs between Chromium and Firefox.
+  own.
 - `callTool(name, input)` resolves with what the tool's `execute` resolved
   to, usually an object with a `content` array. `input` is a JSON object; left out or
   `null`, the tool gets an empty object. A result with `isError: true` comes back as it is, and
   a tool that resolves with nothing gives `null`.
-- An object or array comes back as its JSON, the same in Chromium and
-  Firefox: a property left `undefined` is not in it, and a `Date` inside is
+- An object or array comes back as its JSON: a property left `undefined` is not in it, and a `Date` inside is
   a string. A tool that resolves with any other value gives its text, parsed
   when the text is JSON: `'42'` and `42` both give `42`, and a number past
-  2^53 loses digits. An empty string gives `'Operation succeeded'` in
-  Chromium. Resolve with an object to keep the value as it is.
+  2^53 loses digits. An empty string gives `'Operation succeeded'`.
+  Resolve with an object to keep the value as it is.
 - A tool that sends the page to another URL ends the call before it answers.
   The call fails with `ACTION_FAILED` once the new page has loaded, and the
   message says the tool may have run. A tool still running when the time runs
@@ -1062,7 +1044,7 @@ export interface WebMcpTool {
 | `UNSUPPORTED_CAPABILITY` | The page has no WebMCP: the browser runs without it, or the page is not a secure context. The message says which, and how to fix it. |
 | `ACTION_FAILED` | `callTool`: the page registers no tool of that name (the message lists the ones it does), the tool threw or resolved with something JSON cannot hold (a `BigInt` inside, a cycle), or the call ended before the tool answered, because the page navigated or the time ran out. Both calls: the tab has closed, or the time ran out while the page was still loading a document it went to on its own. |
 | `INVALID_ARGUMENT` | `callTool`: `name` is not a non-empty string, or `input` is not a JSON object. |
-| `INVALID_CONFIG` | `web({ webMcp: true })` with `connect`, a browser provider, or WebKit. |
+| `INVALID_CONFIG` | `web({ webMcp: true })` with Firefox, WebKit, `connect`, or a browser provider. |
 
 </Fold>
 
@@ -1126,20 +1108,16 @@ The browser the test runs in, and the version that browser reports.
 
 ```ts
 test('exports a PDF', async ({ screen, context }) => {
-  test.skip(context.metadata.browser !== 'chromium', 'PDF export is Chromium only');
-  console.log(context.metadata.version); // 159.0.8154.6
+  console.log(context.metadata.browser); // chromium
+  console.log(context.metadata.version); // 159.0.8154.112
   await screen.navigate('/invoice');
 });
 ```
 
-- `metadata.browser` is `'chromium'`, `'firefox'`, or `'webkit'`, the value
-  of the [`browser`](#browser) option.
-- A browser attached with [`connect`](#connect) or leased from a provider is
-  always `'chromium'`: Chrome, Edge, and a CDP server that isn't Chromium,
-  such as [Lightpanda](/integrations/lightpanda).
-- `metadata.version` is read from the running browser. For an attached or hosted one
-  it is what its CDP endpoint reports. The [`userAgent`](#useragent) option
-  doesn't change it.
+- `metadata.browser` is `'chromium'`, `'firefox'`, or `'webkit'`, and
+  `metadata.version` is the running browser's version. Both come from
+  `Browser.getVersion` for local, [attached](#connect), and hosted browsers.
+  The [`userAgent`](#useragent) option doesn't change them.
 - Both are properties, not steps, and can be read before the first
   navigation.
 - For the operating system, use `process.platform` when the browser runs on
@@ -1555,7 +1533,7 @@ await context.setCookies([{ url: 'http://localhost:3000', name: 'tz', value: 'UT
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | Not an array, a cookie the `Cookie` type does not allow (a wrong field type, neither or both of `url` and `domain`/`path`, a `domain` that is not a bare host, an `expires` that is not in seconds, an unknown key), or on Chromium `sameSite: 'None'` without an effective `secure: true` (explicit `secure: true`, or an `https:` `url` with `secure` omitted). Nothing is set. |
+| `INVALID_ARGUMENT` | Not an array, a cookie the `Cookie` type does not allow (a wrong field type, neither or both of `url` and `domain`/`path`, a `domain` that is not a bare host, an `expires` that is not in seconds, an unknown key), or `sameSite: 'None'` without an effective `secure: true` (explicit `secure: true`, or an `https:` `url` with `secure` omitted). Nothing is set. |
 | `POLICY_DENIED` | An unparseable target or a forbidden scheme. Nothing is set. |
 
 ```ts
@@ -1628,17 +1606,15 @@ await context.setNetwork('online');
 - It covers every tab, every tab opened after, and the page's service
   workers. A worker can still answer from its cache, so `screen.reload()`
   loads a page it cached.
-- The browser's HTTP cache still answers too. Chromium serves a response
-  that is still fresh, Firefox any response it stored, and WebKit none. A
-  navigation to a page no cache holds fails.
+- The browser's HTTP cache still answers too, with a response that is still
+  fresh. A navigation to a page no cache holds fails.
 - A connection that is already open, such as an event stream, stays open.
 - After a navigation fails, Chromium shows its own error page, and a
   `reload()` of that page resolves. Assert on the screen.
 - It holds through `app.open({ restart: true })` and `context.storage.clear()`. Every attempt
   starts online, a retry too.
 - It works before the first navigation.
-- Chromium and WebKit still fulfill a request a [`route`](#route) answers.
-  Firefox fails it.
+- A request a [`route`](#route) answers is still fulfilled.
 - With [`headers`](#headers) configured, service workers are blocked, so no
   worker serves a cached page.
 - The [`request`](/reference/request) fixture runs in the runner's process
@@ -1728,11 +1704,9 @@ recently active tab if the opener is gone.
 
 - A tab joins the list when its first page loads. A link to a download,
   a `mailto:` address, or a response with no content never adds a tab.
-- On Chromium, a tab whose opener closed before it loaded still joins the
-  list.
+- A tab whose opener closed before it loaded still joins the list.
 - The screencast records the active tab, one video segment per change.
-  On Chromium, frames already captured from a self-closing tab are kept as a
-  segment; on Firefox and WebKit, a tab that closes itself keeps no segment.
+  A tab that closes itself keeps the frames captured so far as a segment.
   A provider's recording covers every tab.
 
 #### `waitForDownload`
@@ -1846,13 +1820,26 @@ export interface BrowserClock {
 
 ## Installing browsers
 
-The package pins `playwright-core` to an exact version. An app that depends
-on Playwright itself keeps its own copy, and the two share a browser cache
-only when their versions match.
+e2e downloads the pinned build for a missing browser before the test clock
+starts.
 
-A missing browser downloads once per run, before the run's clock starts. To
-install the browsers for the engine's pinned Playwright as their own step,
-in CI or a container image, run the package's command:
+| Browser | Builds | Supported hosts | Modes |
+| --- | --- | --- | --- |
+| Chromium | [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) | macOS (arm64, x64), Linux (x64, arm64), Windows (x64, arm64, ia32) | Headless and headed |
+| Firefox, WebKit | Standalone `e2e-browser` CDP builds from `downloads.e2e.com` | macOS arm64, Linux x64 | Headless |
+
+A headless Chromium run downloads the smaller headless shell. e2e verifies
+Firefox and WebKit downloads against pinned SHA-256 hashes. Running either
+on an unsupported host or with `--headed` fails with
+`UNSUPPORTED_CAPABILITY`.
+
+On Linux, Firefox requires glibc 2.39 or newer (Ubuntu 24.04 and later).
+WebKit needs a non-root user and unprivileged user namespaces for its
+`bwrap` sandbox; running it as root fails with `UNSUPPORTED_CAPABILITY`.
+WebKit also rejects `file:` app URLs on Linux, so serve the app over HTTP
+or HTTPS.
+
+To preinstall a browser in CI or a container image, run the install command.
 
 <CodeGroup>
 ```bash npm
@@ -1868,14 +1855,44 @@ bunx @e2e-dev/web install chromium --with-deps
 ```
 </CodeGroup>
 
-- Name any of `chromium`, `firefox`, and `webkit`. With none named it
-  installs `chromium`.
-- `--with-deps` also installs the system libraries the browsers need on
-  Linux. When chromium or firefox is installed without them,
-  [`e2e doctor`](/reference/cli#e2e-doctor) fails its `browser` check and a
-  run's launch fails; both messages name the missing libraries and this
-  command.
-- The command exits with the installer's exit code.
+```text
+e2e-web install [chromium|firefox|webkit ...] [--with-deps] [--only-shell]
+```
+
+| Argument | Effect |
+| --- | --- |
+| `chromium`, `firefox`, `webkit` | One or more browsers to install. Defaults to `chromium`. |
+| `--with-deps` | On Linux, also installs system libraries using `apt-get` (via `sudo` unless you're root). Fails on Linux systems without `apt-get`, and does nothing on macOS and Windows. |
+| `--only-shell` | Limits Chromium to the headless shell. By default, installing Chromium gets both the headless shell and full build. |
+
+The command exits with `0` when the browser is installed, `1` when the
+install fails, and `2` for an unknown argument.
+
+On Linux, if Chromium is installed without its system libraries,
+[`e2e doctor`](/reference/cli#e2e-doctor) fails its `browser` check and
+launching the browser fails. Both errors name the missing libraries.
+
+Browsers go into one directory per user, shared by your projects:
+
+| System | Default directory |
+| --- | --- |
+| macOS | `~/Library/Caches/e2e/browsers` |
+| Linux | `$XDG_CACHE_HOME/e2e/browsers`, or `~/.cache/e2e/browsers` when it's unset |
+| Windows | `%LOCALAPPDATA%\e2e\browsers` |
+
+- Set `E2E_BROWSERS_PATH` to use another directory, such as one your CI
+  caches. Set it for both the install command and the test run.
+- Local [video recording](#screencast) uses a cached pinned `ffmpeg` or the
+  system `ffmpeg` with `libvpx-vp9`. If neither is available, the first
+  recording downloads a pinned build into the browser cache set by
+  `E2E_BROWSERS_PATH`. Set `E2E_FFMPEG_PATH` to use a specific binary.
+- An upgrade that changes the pinned version downloads the new build and
+  leaves the old one in the directory. Delete it to free space.
+- Behind a proxy, set `NODE_USE_ENV_PROXY=1` alongside `HTTPS_PROXY`.
+
+A browser download error stops the run with `BROWSER_INSTALL_FAILED`.
+If the host has no pinned build for the selected browser, the run fails with
+`UNSUPPORTED_CAPABILITY`.
 
 ## Hosted browsers
 
@@ -2194,13 +2211,10 @@ only in `app.logs`. Its uncaught errors aren't collected.
 - It keeps other browser-generated messages, such as Chrome deprecation and
   Content Security Policy notices.
 - When code throws a value that isn't an `Error`, such as a string or a
-  plain object, `message` holds its whole text. In Chromium, `name` and
+  plain object, `message` holds its whole text, and `name` and
   `stack` are empty. An object that a constructor built and that has its
   own `name`, such as an `AxiosError` from older axios versions, keeps that
   `name`.
-- When an unhandled promise rejection happens in WebKit, WebKit sets `name`
-  to `Unhandled Promise Rejection`, puts the rejected value as text in
-  `message` (such as `Error: rejected`), and leaves `stack` empty.
 - When you [connect](#connect) to an existing browser, `app.logs` and
   `app.errors` include only messages logged during the attempt in the
   attempt's tabs, ignoring earlier output and other open tabs. A
@@ -2277,29 +2291,78 @@ fresh viewport screenshot.
 
 ## surfaceOf
 
-Returns the live Playwright surface bound to a Firefox or WebKit `web()`
-context, whether it's the test's own `context` or one opened with
-`launch()`.
+Returns the live Chrome DevTools Protocol (CDP) surface behind a `web()`
+context, whether it's the test's own `context` or one opened with `launch()`.
+Use it for CDP commands that `screen` and `context` don't cover, such as
+reading Chromium's performance metrics.
 
 ```ts
-import { surfaceOf } from '@e2e-dev/web';
+import { expect } from 'e2e';
+import { surfaceOf, test } from '@e2e-dev/web';
 
-const live = surfaceOf(context);   // PlaywrightLiveSurface | undefined
-live!.page();                      // the active Page of this context
-live!.context();                   // its BrowserContext
+test('the dashboard keeps its heap small', async ({ screen, context }) => {
+  await screen.navigate('/dashboard');
+
+  const page = surfaceOf(context)!.page();
+  await page.send('Performance.enable');
+  const { metrics } = await page.send<{ metrics: { name: string; value: number }[] }>(
+    'Performance.getMetrics',
+  );
+  const heap = metrics.find((metric) => metric.name === 'JSHeapUsedSize');
+  expect(heap?.value ?? Infinity).toBeLessThan(50_000_000);
+});
 ```
 
-- It returns `undefined` for a Chromium context, since `web()` drives
-  Chromium without Playwright, and for contexts from other engines and
-  unbound values.
+`surfaceOf(context)` returns a `CdpLiveSurface` on Chromium, Firefox, and
+WebKit. It returns `undefined` for contexts from other engines and unbound
+values.
+
+| Member | Returns |
+| --- | --- |
+| `page()` | The `CdpSession` of the active tab. |
+| `browser()` | The `CdpSession` of the browser itself, for browser-wide domains such as `Target`. |
+| `contextId()` | The browser context's id. |
+| `targetId()` | The active tab's target id. |
+
+A `CdpSession` sends commands and listens to events:
+
+| Member | Description |
+| --- | --- |
+| `sessionId` | The session's id. `browser().sessionId` is the empty string (`''`). |
+| `send(method, params?)` | Sends one command and resolves with its result. When a tab closes and its session detaches, pending and later calls reject. |
+| `on(event, handler)` | Listens for an event and returns an unsubscribe function. |
+| `once(event, predicate?)` | Resolves with the next event, or the next one `predicate` accepts. Rejects if the session closes first. |
+
+- `page()` and `targetId()` need an open page, so call `screen.navigate()` or
+  `app.open()` first. Call them again after the active tab changes.
+- Events arrive only while their domain is enabled (for example, after
+  `send('Network.enable')`).
+- The engine uses the same sessions. Disabling a domain or changing emulation
+  through one affects the engine too.
 - Each surface stays bound to its own client. Closing that context never
-  switches `live.page()` or `live.context()` to another open client.
-- Direct Playwright calls are not recorded as steps, redacted, or masked.
+  switches it to another open client.
+- CDP calls are not recorded as steps, redacted, or masked.
+
+```ts
+export interface CdpLiveSurface {
+  readonly page: () => CdpSession;
+  readonly browser: () => CdpSession;
+  readonly contextId: () => string;
+  readonly targetId: () => string;
+}
+
+export interface CdpSession {
+  readonly sessionId: string;
+  send<T = Record<string, unknown>>(method: string, params?: object): Promise<T>;
+  on<T = Record<string, unknown>>(event: string, handler: (params: T) => void): () => void;
+  once<T = Record<string, unknown>>(event: string, predicate?: (params: T) => boolean): Promise<T>;
+}
+```
 
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | You passed a `web()` engine. Pass the context instead. An engine can serve several clients at once. |
-| `INVALID_STATE` | An accessor called after the context has closed, or `page()` before a page is open. |
+| `INVALID_STATE` | An accessor called after the context has closed, or `page()` or `targetId()` before a page is open. |
 
 ## Related
 

@@ -4,11 +4,11 @@ import { gateway } from 'ai';
 
 export default {
   agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
-  // One dev server for both browsers, reused when one already runs on the port.
+  // One dev server for both targets, reused when one already runs on the port.
   services: { app: server({ executable: 'npm', args: ['run', 'dev'], port: 3000, host: 'localhost', reuseExisting: true }) },
   targets: [
-    { name: 'chromium', engine: web({ app: { service: 'app' }, viewport: { width: 1440, height: 900 } }) },
-    { name: 'firefox', engine: web({ app: { service: 'app' }, browser: 'firefox' }) },
+    { name: 'desktop', engine: web({ app: { service: 'app' }, viewport: { width: 1440, height: 900 } }) },
+    { name: 'phone', engine: web({ app: { service: 'app' }, viewport: { width: 390, height: 844 } }) },
   ],
   timeout: 180_000,
   workers: 4,

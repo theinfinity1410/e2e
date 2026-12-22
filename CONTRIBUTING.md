@@ -205,7 +205,7 @@ Set `VITEST_MAX_WORKERS` to limit workers inside the Vitest suites.
 Integration tests need Chromium:
 
 ```sh
-pnpm --filter @e2e-dev/web exec playwright-core install chromium
+node packages/web/dist/bin.js install chromium
 ```
 
 Docs are part of the change, not a follow-up. A user-facing behavior change

@@ -20,5 +20,4 @@ export interface Intake {
 
 export const VIEWPORT = { width: 1280, height: 720 } as const;
 export const TEST_ID_ATTRIBUTE = 'data-testid';
-export const NODE_BUDGET = 3_000;
 export const READ_TIMEOUT_MS = 30_000;

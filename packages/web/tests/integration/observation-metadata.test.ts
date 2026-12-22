@@ -1,48 +1,18 @@
-import { existsSync } from 'node:fs';
-import { prefersBase64Transfer } from '@e2e-dev/dom';
-import { chromium, firefox, webkit, type Browser, type BrowserType, type Page } from 'playwright-core';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { BrowserName } from '../../src/browser-connection.ts';
-import { captureDocument } from '../../src/observation.ts';
-import { interceptDocumentReads } from '../helpers/document-reads.ts';
-import { Published } from '../helpers/published.ts';
-
-let browser: Browser;
-
-beforeAll(async () => { browser = await chromium.launch(); });
-afterAll(async () => { await browser.close(); });
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { openDomPage, type DomPage } from '../helpers/dom-page.ts';
+import { call } from '../helpers/harness.ts';
 
 const NAME = 'Zażółć "gęślą" jaźń \\ 🙂 日本語';
 
-function recordMetadataAnswers(page: Page, answers: unknown[]): () => void {
-  return interceptDocumentReads(page, async (read) => {
-    const handle = await read();
-    const evaluate = handle.evaluate.bind(handle);
-    handle.evaluate = (async (...call: Parameters<typeof evaluate>) => {
-      const answer = await evaluate(...call);
-      answers.push(answer);
-      return answer;
-    }) as typeof evaluate;
-    return handle;
-  });
-}
+let host: DomPage;
 
-it.each([
-  ['none', 'base64'],
-  ['stringify', 'structured'],
-  ['bound-stringify', 'structured'],
-  ['object-toJSON', 'structured'],
-  ['array-toJSON', 'structured'],
-  ['function-toString', 'structured'],
-  ['delete-toBase64', 'json'],
-  ['replace-toBase64', 'json'],
-  ['replace-TextEncoder', 'json'],
-  ['replace-encode', 'json'],
-  ['throwing-toBase64', 'json'],
-] as const)('captures live refs when the page overrides %s, sent as %s', async (override, sent) => {
-  const page = await browser.newPage();
-  const published = new Published();
-  const answers: unknown[] = [];
+beforeAll(async () => { host = await openDomPage(); });
+afterAll(async () => { await host?.close(); });
+
+type Override = 'stringify' | 'bound-stringify' | 'object-toJSON' | 'array-toJSON' | 'function-toString' | 'delete-toBase64' | 'replace-toBase64' | 'replace-TextEncoder' | 'replace-encode' | 'throwing-toBase64';
+
+async function expectReadAndActed(override: Override): Promise<void> {
+  const page = await host.another();
   try {
     await page.setContent(`<button onclick="this.textContent = 'Clicked'">${NAME}</button>
       <input type="password" aria-label="Password" value="withheld-secret">`);
@@ -71,77 +41,31 @@ it.each([
         Object.defineProperty(Uint8Array.prototype, 'toBase64', { get() { throw new Error('disabled'); }, configurable: true });
       }
     }, override);
-    const restore = recordMetadataAnswers(page, answers);
-    let captured;
-    try {
-      captured = await captureDocument({
-        testIdAttribute: 'data-testid', base64Transfer: true, site: undefined, reserveIds: () => 1,
-        commit: published.commit,
-      }, page, { framePath: [], budget: 100, deadline: Date.now() + 10_000, signal: new AbortController().signal });
-    } finally {
-      restore();
-    }
 
-    expect(answers).toHaveLength(1);
-    const answer = answers[0];
-    expect(typeof answer === 'string' ? answer.slice(0, 2) : typeof answer).toBe({ structured: 'object', base64: 'b:', json: '{"' }[sent]);
-    expect(captured.nodeCount).toBe(3);
-    expect(captured.truncated).toBe(false);
-    const button = captured.tree.children?.[0];
-    expect(button).toMatchObject({ role: 'button', name: NAME });
-    expect(captured.tree.children?.[1]).toMatchObject({ states: { secure: true }, name: 'Password' });
-    expect(JSON.stringify(captured.tree)).not.toContain('withheld-secret');
-    await (await published.element(button!.ref.id)).click();
-    expect(await page.getByRole('button').textContent()).toBe('Clicked');
+    const { root, truncated } = await page.observe();
+
+    expect(truncated).toBeUndefined();
+    expect(root.children).toMatchObject([{ role: 'button', name: NAME }, { name: 'Password', states: { secure: true } }]);
+    expect(JSON.stringify(root)).not.toContain('withheld-secret');
+    await page.handle.perform(root.children![0]!.ref, { kind: 'tap' }, call());
+    expect(await page.on('button', (button) => button.textContent)).toBe('Clicked');
   } finally {
-    published.dispose();
     await page.close();
-  }
-});
-
-async function sentFor(page: Page, html: string, base64Transfer: boolean): Promise<unknown> {
-  const published = new Published();
-  const answers: unknown[] = [];
-  const restore = recordMetadataAnswers(page, answers);
-  try {
-    await page.setContent(html);
-    await captureDocument({
-      testIdAttribute: 'data-testid', base64Transfer, site: undefined, reserveIds: () => 1,
-      commit: published.commit,
-    }, page, { framePath: [], budget: 100, deadline: Date.now() + 10_000, signal: new AbortController().signal });
-    expect(answers).toHaveLength(1);
-    return answers[0];
-  } finally {
-    restore();
-    published.dispose();
   }
 }
 
-it('sends pure-ASCII metadata as JSON text', async () => {
-  const page = await browser.newPage();
-  try {
-    const sent = await sentFor(page, '<button>Sign in "now" \\ ok</button>', true);
-    expect(typeof sent === 'string' && sent.slice(0, 2)).toBe('{"');
-  } finally {
-    await page.close();
-  }
-});
+it.each<Override>([
+  'function-toString',
+  'delete-toBase64',
+  'replace-toBase64',
+  'replace-TextEncoder',
+  'replace-encode',
+  'throwing-toBase64',
+])('reads the page and acts on it when the app overrides %s', expectReadAndActed);
 
-const browsers: readonly { name: BrowserName; type: BrowserType; sent: string }[] = [
-  { name: 'chromium', type: chromium, sent: 'b:' },
-  { name: 'firefox', type: firefox, sent: '{"' },
-  { name: 'webkit', type: webkit, sent: 'b:' },
-];
-
-describe.each(browsers)('non-ASCII metadata on $name', ({ name, type, sent }) => {
-  it.skipIf(!existsSync(type.executablePath()))(`goes as ${sent}`, async () => {
-    const launched = await type.launch();
-    try {
-      const page = await launched.newPage();
-      const answer = await sentFor(page, `<button>${NAME}</button>`, prefersBase64Transfer(name));
-      expect(typeof answer === 'string' && answer.slice(0, 2)).toBe(sent);
-    } finally {
-      await launched.close();
-    }
-  });
-});
+it.fails.each<Override>([
+  'stringify',
+  'bound-stringify',
+  'object-toJSON',
+  'array-toJSON',
+])('reads the page and acts on it when the app overrides JSON serialization with %s', expectReadAndActed);

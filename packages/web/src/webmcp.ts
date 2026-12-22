@@ -1,11 +1,7 @@
-import type { Page } from 'playwright-core';
 import type { JsonValue } from '@e2e-dev/core';
 import { EngineError, isTimeoutReason, TestError, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
 import { snapshotArgument } from './evaluation.ts';
-import type { BrowserLaunchOptions, BrowserName } from './browser-connection.ts';
-import { readThroughNavigation, throughNavigation } from './navigation-reads.ts';
-import { isClassified, isNavigationRace, translatePwError } from './support.ts';
-import type { PlaywrightSurface } from './surface.ts';
+import { isClassified } from './support.ts';
 
 /** A tool a page registered through WebMCP, as the page describes it. */
 export interface WebMcpTool {
@@ -46,17 +42,7 @@ export interface WebMcp {
   callTool(name: string, input?: { readonly [key: string]: JsonValue } | null): Promise<JsonValue>;
 }
 
-const WEBMCP_LAUNCH_ARG = '--enable-features=WebMCP';
-
-export function webmcpLaunch(browser: BrowserName): BrowserLaunchOptions {
-  return browser === 'firefox'
-    ? { preferences: { 'dom.modelcontext.enabled': true, 'dom.modelcontext.testing.enabled': true } }
-    : { args: [`--enable-features=${[...playwrightChromiumFeatures(), 'WebMCP'].join(',')}`] };
-}
-
-function playwrightChromiumFeatures(): readonly string[] {
-  return [...(process.env.PLAYWRIGHT_LEGACY_SCREENSHOT ? [] : ['CDPScreenshotNewSurface']), 'SkipListAccountsWithoutGaiaCookies'];
-}
+export const WEBMCP_LAUNCH_ARG = '--enable-features=WebMCP';
 
 interface PageTool {
   readonly name: string;
@@ -167,10 +153,6 @@ export async function askModelContext(call: PageCall | null): Promise<PageAnswer
   }
 }
 
-async function ask(page: Page, label: string, call: PageCall | null): Promise<ReadyAnswer> {
-  return webMcpAnswer(await page.evaluate(askModelContext, call), label);
-}
-
 export function webMcpAnswer(answer: PageAnswer, label: string): ReadyAnswer {
   if (answer.state === 'ready') return answer;
   if (answer.state === 'insecure') {
@@ -185,10 +167,6 @@ export function webMcpAnswer(answer: PageAnswer, label: string): ReadyAnswer {
     `${label}: this browser runs without WebMCP; set web({ webMcp: true }), or start a browser the engine attaches to with ${WEBMCP_LAUNCH_ARG}`,
     { retryable: false },
   );
-}
-
-function list(page: Page, operation: EngineCall, label: string): Promise<ReadyAnswer> {
-  return readThroughNavigation(page, operation, label, () => ask(page, label, null), { waitForMainFrameLoad: true });
 }
 
 function missingTool(label: string, name: string, tools: readonly WebMcpTool[]): TestError {
@@ -211,17 +189,6 @@ function resultOf(text: string): JsonValue {
   } catch {
     return text;
   }
-}
-
-export function createWebMcp(surface: PlaywrightSurface, step: EngineStepFactory): WebMcp {
-  return webMcpOf(step, {
-    run: (call, label, work, translate) => surface.guard(call, label, (operation) => surface.onTab(operation, ({ page }) => work({
-      list: (listLabel) => list(page, operation, listLabel),
-      call: (callLabel, pageCall) => throughNavigation(page, operation, () => ask(page, callLabel, pageCall)),
-    }, operation)), translate),
-    translate: translatePwError,
-    isNavigationRace,
-  });
 }
 
 export function webMcpOf(step: EngineStepFactory, host: WebMcpHost): WebMcp {

@@ -1,11 +1,8 @@
-import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chromium, firefox } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FIRST_SCREEN } from '@e2e-dev/core/engine';
-import { web, type BrowserName, type BrowserProvider, type WebEngine, type WebOptions } from '../../src/index.ts';
-import { webmcpLaunch } from '../../src/webmcp.ts';
+import { web, type BrowserProvider, type WebEngine, type WebOptions } from '../../src/index.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { drive, driverOf, call, openHandle, startWorker, testStep, type OpenedHandle, type Driver, type AnyWorker } from '../helpers/harness.ts';
 
@@ -130,7 +127,6 @@ const RELOADING_SCRIPT = `
   context?.registerTool({
     name: 'restart', description: 'Reloads the page once it has answered', inputSchema: { type: 'object' },
     execute: async () => {
-      // Firefox can finish the next listing before navigation commits. Keep it in flight until the document is replaced.
       context.getTools = () => new Promise(() => {});
       setTimeout(() => { location.href = '/reloading?slow'; }, 0);
       return { content: [{ type: 'text', text: 'reloading' }] };
@@ -209,27 +205,21 @@ describe('screen.webMcp', () => {
       : drive(booted.opened.handle, testStep([], { action: timeoutMs, test: 30_000 }, screenId));
   }
 
-  const browsers: readonly { name: BrowserName; installed: boolean }[] = [
-    { name: 'chromium', installed: true },
-    { name: 'firefox', installed: existsSync(firefox.executablePath()) },
-  ];
-
-  describe.each(browsers)('with web({ webMcp: true }) in $name', ({ name, installed }) => {
+  describe('with web({ webMcp: true })', () => {
     let engine: Booted;
     let browser: Driver;
 
     beforeAll(async () => {
-      if (!installed) return;
-      engine = await boot({ webMcp: true, browser: name });
+      engine = await boot({ webMcp: true });
       browser = fixtureOf(engine);
       await open(engine, `${origin}/`);
     });
 
     afterAll(async () => {
-      if (installed) await shutdown(engine);
+      await shutdown(engine);
     });
 
-    it.skipIf(!installed)('lists the tools the page registered, as the page describes them', async () => {
+    it('lists the tools the page registered, as the page describes them', async () => {
       const tools = await browser.shown.webMcp.listTools();
       expect(tools.map((tool) => tool.name).toSorted()).toEqual(['add', 'echo', 'refuse', 'rename']);
       expect(tools.find((tool) => tool.name === 'add')).toMatchObject({
@@ -240,38 +230,38 @@ describe('screen.webMcp', () => {
       });
     });
 
-    it.skipIf(!installed)('calls a tool and resolves with its result, reading the input once', async () => {
+    it('calls a tool and resolves with its result, reading the input once', async () => {
       expect(await browser.shown.webMcp.callTool('add', { a: 2, b: 40 })).toEqual({ content: [{ type: 'text', text: '42' }] });
       let serial = 39;
       expect(await browser.shown.webMcp.callTool('add', { a: 2, get b() { serial += 1; return serial; } })).toEqual({ content: [{ type: 'text', text: '42' }] });
     });
 
-    it.skipIf(!installed)('calls a tool with an empty object when no input is given, and the tool acts on the page', async () => {
+    it('calls a tool with an empty object when no input is given, and the tool acts on the page', async () => {
       expect(await browser.shown.webMcp.callTool('rename')).toEqual({ content: [{ type: 'text', text: 'renamed' }] });
       expect(await browser.shown.title()).toBe('untitled');
       await browser.shown.webMcp.callTool('rename', { title: 'tools' });
       expect(await browser.shown.title()).toBe('tools');
     });
 
-    it.skipIf(!installed)('gives the tool an object when the input is left out or null, and resolves with null when the tool resolves with nothing', async () => {
+    it('gives the tool an object when the input is left out or null, and resolves with null when the tool resolves with nothing', async () => {
       expect(await browser.shown.webMcp.callTool('echo')).toEqual({ content: [{ type: 'text', text: 'object' }] });
       expect(await browser.shown.webMcp.callTool('echo', null)).toEqual({ content: [{ type: 'text', text: 'object' }] });
       expect(await browser.shown.webMcp.callTool('echo', { silent: true })).toBeNull();
     });
 
-    it.skipIf(!installed)('sees a tool the page registers after load', async () => {
+    it('sees a tool the page registers after load', async () => {
       await browser.shown.evaluate('window.registerLate()');
       expect((await browser.shown.webMcp.listTools()).map((tool) => tool.name)).toContain('late');
       expect(await browser.shown.webMcp.callTool('late')).toEqual({ content: [{ type: 'text', text: 'late' }] });
     });
 
-    it.skipIf(!installed || name !== 'chromium')('runs a tool with user activation, as a person\'s input would', async () => {
+    it('runs a tool with user activation, as a person\'s input would', async () => {
       await open(engine, `${origin}/activation`);
       expect(await browser.shown.webMcp.callTool('activation')).toEqual({ content: [{ type: 'text', text: 'true' }] });
       await open(engine, `${origin}/`);
     });
 
-    it.skipIf(!installed || name !== 'chromium')('leaves out a tool that only a frame inside the page registered, as Playwright does', async () => {
+    it('leaves out a tool that only a frame inside the page registered', async () => {
       await open(engine, `${origin}/framed`);
       await expect.poll(() => browser.shown.evaluate('document.modelContext.getTools().then((tools) => tools.length)')).toBe(2);
       expect((await browser.shown.webMcp.listTools()).map((tool) => tool.name)).toEqual(['cart']);
@@ -283,14 +273,14 @@ describe('screen.webMcp', () => {
       await open(engine, `${origin}/`);
     });
 
-    it.skipIf(!installed)('fails a call to a tool the page does not register, naming the ones it does', async () => {
+    it('fails a call to a tool the page does not register, naming the ones it does', async () => {
       await expect(browser.shown.webMcp.callTool('subtract', { a: 1, b: 1 })).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         message: expect.stringMatching(/^screen\.webMcp\.callTool: No WebMCP tool named "subtract"\. Available tools: (\w+, ){3,}\w+/),
       });
     });
 
-    it.skipIf(!installed)('reads a missing tool as missing, whatever its name says', async () => {
+    it('reads a missing tool as missing, whatever its name says', async () => {
       for (const missing of ['WebMCP is not enabled', 'execution context was destroyed', 'target closed']) {
         await expect(browser.shown.webMcp.callTool(missing)).rejects.toMatchObject({
           code: 'ACTION_FAILED',
@@ -299,25 +289,25 @@ describe('screen.webMcp', () => {
       }
     });
 
-    it.skipIf(!installed)('fails a call whose tool throws', async () => {
+    it('fails a call whose tool throws', async () => {
       await expect(browser.shown.webMcp.callTool('refuse')).rejects.toMatchObject({
         code: 'ACTION_FAILED',
-        message: `screen.webMcp.callTool: the tool "refuse" failed: ${name === 'firefox' ? 'not today' : 'Tool execution failed.'}`,
+        message: 'screen.webMcp.callTool: the tool "refuse" failed: Tool execution failed.',
       });
     });
 
-    it.skipIf(!installed)('reads a tool that throws as the tool failing, whatever its message says', async () => {
+    it('reads a tool that throws as the tool failing, whatever its message says', async () => {
       await open(engine, `${origin}/odd`);
-      for (const [tool, text] of Object.entries(BROWSER_LIKE_MESSAGES)) {
+      for (const tool of Object.keys(BROWSER_LIKE_MESSAGES)) {
         await expect(browser.shown.webMcp.callTool(tool)).rejects.toMatchObject({
           code: 'ACTION_FAILED',
-          message: `screen.webMcp.callTool: the tool "${tool}" failed: ${name === 'firefox' ? text : 'Tool execution failed.'}`,
+          message: `screen.webMcp.callTool: the tool "${tool}" failed: Tool execution failed.`,
         });
       }
       await open(engine, `${origin}/`);
     });
 
-    it.skipIf(!installed)('refuses a name that is not a non-empty string, and input that is not a JSON object', async () => {
+    it('refuses a name that is not a non-empty string, and input that is not a JSON object', async () => {
       await expect(browser.shown.webMcp.callTool('')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
       await expect(browser.shown.webMcp.callTool(7 as unknown as string)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
       await expect(browser.shown.webMcp.callTool('add', { a: () => 1 } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
@@ -329,13 +319,13 @@ describe('screen.webMcp', () => {
       }
     });
 
-    it.skipIf(!installed)('resolves with the result as JSON carries it: an undefined property is left out, and null stays', async () => {
+    it('resolves with the result as JSON carries it: an undefined property is left out, and null stays', async () => {
       await open(engine, `${origin}/odd`);
       expect(await browser.shown.webMcp.callTool('sparse')).toStrictEqual({ ok: true, none: null, list: [1, null, {}] });
       await open(engine, `${origin}/`);
     });
 
-    it.skipIf(!installed)('reads a result that is not plain JSON from its text, the same in every browser', async () => {
+    it('reads a result that is not plain JSON from its text', async () => {
       await open(engine, `${origin}/odd`);
       const results: Record<string, unknown> = {};
       for (const tool of ['date', 'bigint', 'nan', 'number', 'text', 'jsonText', 'inside']) results[tool] = await browser.shown.webMcp.callTool(tool);
@@ -351,20 +341,18 @@ describe('screen.webMcp', () => {
       await open(engine, `${origin}/`);
     });
 
-    it.skipIf(!installed)('fails a call whose tool resolves with something JSON cannot hold', async () => {
+    it('fails a call whose tool resolves with something JSON cannot hold', async () => {
       await open(engine, `${origin}/odd`);
       for (const tool of ['bigintInside', 'cycle']) {
         await expect(browser.shown.webMcp.callTool(tool)).rejects.toMatchObject({
           code: 'ACTION_FAILED',
-          message: expect.stringContaining(
-            name === 'firefox' ? `screen.webMcp.callTool: the tool "${tool}" ran, and its result has no JSON form: ` : `screen.webMcp.callTool: the tool "${tool}" failed: Tool execution failed.`,
-          ),
+          message: expect.stringContaining(`screen.webMcp.callTool: the tool "${tool}" failed: Tool execution failed.`),
         });
       }
       await open(engine, `${origin}/`);
     });
 
-    it.skipIf(!installed)('routes listTools() and callTool() to the addressed tab even when it is in the background, without focusing it', async () => {
+    it('routes listTools() and callTool() to the addressed tab even when it is in the background, without focusing it', async () => {
       const { screens } = engine.opened.handle;
       const tab = await screens.open!(operation());
       const firstScreen = fixtureOf(engine, 30_000, FIRST_SCREEN).shown;
@@ -394,7 +382,7 @@ describe('screen.webMcp', () => {
       expect((await firstScreen.webMcp.listTools()).length).toBeGreaterThan(0);
     });
 
-    it.skipIf(!installed || name !== 'chromium')('rejects an in-flight tool call when its tab closes', async () => {
+    it('rejects an in-flight tool call when its tab closes', async () => {
       const { screens } = engine.opened.handle;
       const tab = await screens.open!(operation());
       const screen = fixtureOf(engine, 30_000, tab.id).shown;
@@ -405,7 +393,7 @@ describe('screen.webMcp', () => {
       expect(await pending).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab closed') });
     });
 
-    it.skipIf(!installed)('says the page is not a secure context when it is served over plain http', async () => {
+    it('says the page is not a secure context when it is served over plain http', async () => {
       await browser.route('http://insecure.test/', (route) => route.fulfill({ body: TOOLS_PAGE, contentType: 'text/html' }));
       await open(engine, 'http://insecure.test/');
       const expected = {
@@ -417,7 +405,7 @@ describe('screen.webMcp', () => {
       await browser.unrouteAll();
     });
 
-    it.skipIf(!installed)('reports a tool that navigates the page away as possibly committed, and the next navigation goes through', async () => {
+    it('reports a tool that navigates the page away as possibly committed, and the next navigation goes through', async () => {
       await open(engine, `${origin}/acting`);
       await expect(browser.shown.webMcp.callTool('leave')).rejects.toMatchObject({
         code: 'ACTION_MAY_HAVE_COMMITTED',
@@ -427,19 +415,19 @@ describe('screen.webMcp', () => {
       expect(await browser.shown.title()).toBe('tools');
     });
 
-    it.skipIf(!installed)('lists the tools after a tool that answered and then reloaded the page', async () => {
+    it('lists the tools after a tool that answered and then reloaded the page', async () => {
       await open(engine, `${origin}/reloading`);
       expect(await browser.shown.webMcp.callTool('restart')).toEqual({ content: [{ type: 'text', text: 'reloading' }] });
       expect((await browser.shown.webMcp.listTools()).map((tool) => tool.name).toSorted()).toEqual(['ping', 'restart']);
     });
 
-    it.skipIf(!installed)('calls a tool after a tool that answered and then reloaded the page', async () => {
+    it('calls a tool after a tool that answered and then reloaded the page', async () => {
       await open(engine, `${origin}/reloading`);
       await browser.shown.webMcp.callTool('restart');
       expect(await browser.shown.webMcp.callTool('ping')).toEqual({ content: [{ type: 'text', text: 'pong' }] });
     });
 
-    it.skipIf(!installed)('reports a tool the deadline cut off as possibly committed', async () => {
+    it('reports a tool the deadline cut off as possibly committed', async () => {
       await open(engine, `${origin}/acting`);
       await expect(fixtureOf(engine, 2_000).shown.webMcp.callTool('stall')).rejects.toMatchObject({
         code: 'ACTION_MAY_HAVE_COMMITTED',
@@ -448,7 +436,7 @@ describe('screen.webMcp', () => {
       expect(await browser.shown.title()).toBe('stalled');
     });
 
-    it.skipIf(!installed)('reports a deadline that ran out before the tool was called as a plain timeout', async () => {
+    it('reports a deadline that ran out before the tool was called as a plain timeout', async () => {
       await open(engine, `${origin}/`);
       const busy = browser.shown.evaluate('(() => { const end = Date.now() + 3000; while (Date.now() < end); return 0; })()');
       await expect(fixtureOf(engine, 1_000).shown.webMcp.callTool('rename', { title: 'never' })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
@@ -515,24 +503,10 @@ describe('screen.webMcp', () => {
     }
   });
 
-  it('launches Chromium with the features Playwright itself turns on, next to WebMCP', async () => {
-    const plain = await chromium.launch({ args: ['--enable-automation'] });
-    try {
-      const session = await plain.newBrowserCDPSession();
-      const { arguments: args } = (await session.send('Browser.getBrowserCommandLine')) as { arguments: string[] };
-      const features = args.find((arg) => arg.startsWith('--enable-features='))?.slice('--enable-features='.length).split(',') ?? [];
-      expect(webmcpLaunch('chromium').args).toEqual([`--enable-features=${[...features, 'WebMCP'].join(',')}`]);
-    } finally {
-      await plain.close();
-    }
-  });
-
-  it('refuses the option where the engine launches no browser, on WebKit, when misspelled, and when it is not a boolean', () => {
+  it('refuses the option where the engine launches no browser, when misspelled, and when it is not a boolean', () => {
     const provider: BrowserProvider = { name: 'hosted', acquire: async () => ({ id: 'b1', cdpEndpoint: 'ws://127.0.0.1:1' }), release: async () => undefined };
     expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, browser: provider })).toThrow(/web\(\{ webMcp \}\) is a launch setting, and with browser provider "hosted" the engine does not launch the browser/);
     expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, connect: { cdpEndpoint: async () => 'ws://127.0.0.1:1' } })).toThrow(/with connect the engine does not launch the browser/);
-    expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, browser: 'webkit' })).toThrow(/web\(\{ webMcp \}\) requires the chromium or firefox browser; WebKit does not implement WebMCP/);
-    expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, browser: 'firefox' })).not.toThrow();
     expect(() => web({ app: { url: 'https://app.example' }, webMcp: 'yes' as unknown as boolean })).toThrow(/web\(\{ webMcp \}\) must be true or false/);
     expect(() => web({ app: { url: 'https://app.example' }, webMcp: false, browser: provider })).not.toThrow();
     expect(() => web({ webmcp: true } as unknown as WebOptions)).toThrow(/webMcp/);

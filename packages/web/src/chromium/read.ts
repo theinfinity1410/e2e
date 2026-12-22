@@ -373,9 +373,9 @@ const PAGE_READ = `function (readSemantics, options, selectors, base64, enterFra
   const selected = Object.create(null);
   for (const selector in matched) selected[selector] = matched[selector].map((element) => element[REF_KEY]).filter((id) => listed.has(id));
   const registry = globalThis[Symbol.for(registryKey)];
-  // Where a locator counts each listed element inside a shadow root, as Playwright's selectors walk them: a root's own
+  // Where a locator counts each listed element inside a shadow root, as selectors walk them: a root's own
   // elements first, then each shadow root its elements host, in their order, the same way. A closed root, which
-  // Playwright never enters, comes after all of those, in the order the read meets them. Only a locator read pays for it.
+  // selectors never enter, comes after all of those, in the order the read meets them. Only a locator read pays for it.
   const closedRoots = globalThis[Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)})];
   let textMatches;
   if (Array.isArray(textPatterns) && textPatterns.length > 0) {
@@ -547,7 +547,7 @@ const PAGE_READ = `function (readSemantics, options, selectors, base64, enterFra
         if (roots === undefined) return [];
         return roots.slice().sort((a, b) => (a.host.compareDocumentPosition(b.host) & 4 ? -1 : 1));
       };
-      // Collect every closed shadow root in host document order (DFS), matching Playwright's closedRootsUnder.
+      // Collect every closed shadow root in host document order (DFS).
       const closedList = [];
       const collectClosed = (above) => {
         for (const root of sortRoots(above)) {

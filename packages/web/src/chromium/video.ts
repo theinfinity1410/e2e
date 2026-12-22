@@ -21,7 +21,7 @@ interface Segment {
 }
 
 function bounded<T>(answer: Promise<T>): Promise<T> {
-  return withTimeout(answer, CDP_TIMEOUT_MS, () => new Error('Chromium did not answer a screencast command'));
+  return withTimeout(answer, CDP_TIMEOUT_MS, () => new Error('the browser did not answer a screencast command'));
 }
 
 export class VideoRecorder {

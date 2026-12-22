@@ -460,7 +460,7 @@ async function backgroundStorage(
     off();
     release?.();
     const closed = created.then(({ targetId }) => withTimeout(root.send('Target.closeTarget', { targetId }), 5_000,
-      () => new Error('Chromium did not close the storage target in time')));
+      () => new Error('the browser did not close the storage target in time')));
     if (active.aborted) void closed.catch(() => undefined);
     else await wait(closed);
   }

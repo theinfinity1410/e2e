@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { EngineDoctorOptions } from '@e2e-dev/core/engine';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { web, type BrowserProvider } from '../../src/index.ts';
 
 let projectRoot: string;
@@ -12,6 +12,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(projectRoot, { recursive: true, force: true });
 });
 
@@ -36,10 +37,12 @@ describe('web doctor', () => {
     expect(await web({ app: { url: 'https://app.example' }, browser: provider }).doctor!(info())).toEqual([{ id: 'browser', status: 'skip', message: 'browsers come from the "toy-cloud" provider' }]);
   });
 
-  it('checks the browser of a local launch', async () => {
+  it('warns that a local launch downloads the browser its cache does not hold', async () => {
+    vi.stubEnv('E2E_BROWSERS_PATH', projectRoot);
     for (const app of [{ url: 'https://app.example' }, { service: 'frontend' }]) {
-      const checks = await web({ app }).doctor!(info());
-      expect(checks.map((check) => check.id)).toEqual(['browser']);
+      expect(await web({ app }).doctor!(info())).toEqual([
+        { id: 'browser', status: 'warn', message: 'chromium is not installed; the first run downloads it, or run "npx @e2e-dev/web install chromium" now' },
+      ]);
     }
   });
 

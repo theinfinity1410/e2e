@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { contextSettings } from '../../src/options.ts';
 import { webSettings } from '../../src/worker.ts';
 import { web, type WebOptions } from '../../src/index.ts';
-import { configuredHeadersFor, credentialOrigins, httpCredentials } from '../../src/protected-app.ts';
+import { configuredHeadersFor, credentialOrigins } from '../../src/protected-app.ts';
 
 describe('per-context web options', () => {
   it('checks overrides against the shared browser settings and rejects engine-only keys', () => {
@@ -14,7 +14,7 @@ describe('per-context web options', () => {
     const invalid = expect.objectContaining({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('web launch overrides') });
     expect(() => contextSettings(settings, { locale: '!!' })).toThrow(invalid);
     // @ts-expect-error engine settings cannot be changed on a single context
-    expect(() => contextSettings(settings, { browser: 'firefox' })).toThrow(
+    expect(() => contextSettings(settings, { browser: 'chromium' })).toThrow(
       expect.objectContaining({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('"browser"') }),
     );
   });
@@ -113,15 +113,9 @@ describe('web({ touchscreen })', () => {
     );
   });
 
-  it.each<'firefox' | 'webkit'>(['firefox', 'webkit'])('refuses touchscreen: true on %s', (browser) => {
+  it.each<'firefox' | 'webkit'>(['firefox', 'webkit'])('refuses touchscreen: true on %s, which has no touch input over CDP', (browser) => {
     expect(() => web({ app: { url: 'https://app.example' }, browser, touchscreen: true })).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining("Use browser: 'chromium'") }));
-  });
-
-  it('accepts touchscreen: true on chromium, and any browser without it', () => {
-    expect(() => web({ app: { url: 'https://app.example' }, touchscreen: true })).not.toThrow();
-    expect(() => web({ app: { url: 'https://app.example' }, browser: 'chromium', touchscreen: true })).not.toThrow();
-    expect(() => web({ app: { url: 'https://app.example' }, browser: 'firefox', touchscreen: false })).not.toThrow();
-    expect(() => web({ app: { url: 'https://app.example' }, browser: 'webkit' })).not.toThrow();
+    expect(() => web({ app: { url: 'https://app.example' }, browser, touchscreen: false })).not.toThrow();
   });
 
   it('includes touchscreen in replayProfile only when enabled', () => {
@@ -142,8 +136,8 @@ describe('web({ userAgent })', () => {
   });
 
   it('rejects a user-agent header beside it, which would override it on the app site only', () => {
-    expect(() => web({ app: { url: 'https://app.example', headers: { 'User-Agent': 'other' } }, userAgent: 'playwright' })).toThrowError(/conflict/);
-    expect(() => web({ app: { url: 'https://app.example', headers: { 'x-preview': 'token' } }, userAgent: 'playwright' })).not.toThrow();
+    expect(() => web({ app: { url: 'https://app.example', headers: { 'User-Agent': 'other' } }, userAgent: 'e2e-probe' })).toThrowError(/conflict/);
+    expect(() => web({ app: { url: 'https://app.example', headers: { 'x-preview': 'token' } }, userAgent: 'e2e-probe' })).not.toThrow();
   });
 });
 
@@ -246,17 +240,22 @@ describe('web({ browser })', () => {
     );
   });
 
+  it.each<'firefox' | 'webkit'>(['firefox', 'webkit'])('refuses the Chromium launch flag and a remote browser beside %s', (browser) => {
+    const invalid = expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`"${browser}"`) });
+    expect(() => web({ app: { url: 'https://app.example' }, browser, webMcp: true })).toThrow(invalid);
+    expect(() => web({ app: { url: 'https://app.example' }, browser, connect: { cdpEndpoint: () => 'ws://127.0.0.1:9222' } })).toThrow(invalid);
+  });
+
+  it('keeps replays recorded on another browser apart from the ones of default chromium', () => {
+    expect(web({ app: { url: 'https://app.example' }, browser: 'chromium' }).replayProfile?.(undefined)).toBeUndefined();
+    expect(web({ app: { url: 'https://app.example' }, browser: 'webkit' }).replayProfile?.(undefined)).toMatchObject({ browser: 'webkit' });
+  });
+
   it('rejects a value that is neither a name nor a provider, naming only its kind', () => {
     for (const [browser, kind] of [[null, 'null'], [5, 'a number'], [['chromium'], 'an array']] as const) {
       expect(() => web({ browser } as unknown as Parameters<typeof web>[0])).toThrow(
         expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(new RegExp(`got ${kind}$`)) }),
       );
-    }
-  });
-
-  it('takes the three browser names', () => {
-    for (const browser of ['chromium', 'firefox', 'webkit'] as const) {
-      expect(() => web({ app: { url: 'https://app.example' }, browser })).not.toThrow();
     }
   });
 });
@@ -329,37 +328,13 @@ describe('web() option keys', () => {
   });
 });
 
-describe('basic-auth credentials', () => {
-  const app = 'http://127.0.0.1:3000';
-
-  it('scopes one entry to each origin: the app\'s, then the extras, normalized', () => {
-    const origins = credentialOrigins(app, ['https://API.example.com:443/', 'http://127.0.0.1:3000']);
-    const credentials = httpCredentials({ username: 'ada', password: 'plain-value' }, origins, 'chromium');
-    expect(credentials).toEqual([
-      { username: 'ada', password: 'plain-value', origin: app },
-      { username: 'ada', password: 'plain-value', origin: 'https://api.example.com' },
-    ]);
-  });
-
-  it('sends nothing, on any browser, for an app with no origin and no extra listed', () => {
-    const none = credentialOrigins(undefined, undefined);
-    for (const browser of ['chromium', 'firefox', 'webkit'] as const) {
-      expect(httpCredentials({ username: 'ada', password: 'plain-value' }, none, browser)).toEqual([]);
-    }
-    expect(configuredHeadersFor('file:///tmp/site/index.html', none, { 'x-preview': 'token' })).toBeUndefined();
-  });
-
-  it('goes unscoped on WebKit when an origin is on a default port or an IPv6 host, which WebKit cannot match', () => {
-    const plain = { username: 'ada', password: 'plain-value' };
-    for (const extra of ['https://api.example.com', 'http://[::1]:3000']) {
-      expect(httpCredentials(plain, credentialOrigins(app, [extra]), 'webkit')).toEqual([plain]);
-    }
-    expect(httpCredentials(plain, credentialOrigins(app, ['http://localhost:4000']), 'webkit')).toEqual([
-      { ...plain, origin: app },
-      { ...plain, origin: 'http://localhost:4000' },
-    ]);
-    expect(httpCredentials(plain, credentialOrigins('https://example.com', undefined), 'firefox')).toEqual([
-      { ...plain, origin: 'https://example.com' },
-    ]);
+describe('credentialOrigins', () => {
+  it('scopes credentials to the app\'s origin and the extras, normalized, and to nothing for an app with no origin', () => {
+    const origins = credentialOrigins('http://127.0.0.1:3000', ['https://API.example.com:443/', 'http://127.0.0.1:3000']);
+    expect([...origins]).toEqual(['http://127.0.0.1:3000', 'https://api.example.com']);
+    const headers = { 'x-preview': 'token' };
+    expect(configuredHeadersFor('https://api.example.com/v1', origins, headers)).toEqual(headers);
+    expect(configuredHeadersFor('https://other.example.com', origins, headers)).toBeUndefined();
+    expect(configuredHeadersFor('file:///tmp/site/index.html', credentialOrigins(undefined, undefined), headers)).toBeUndefined();
   });
 });

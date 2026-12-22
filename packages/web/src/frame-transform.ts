@@ -1,7 +1,7 @@
 import type { SemanticNode } from '@e2e-dev/core/engine';
 import type { FrameChild, RawNodeData } from '@e2e-dev/dom';
 
-export interface FrameScale {
+interface FrameScale {
   readonly x: number;
   readonly y: number;
 }
@@ -104,7 +104,7 @@ export function withFrameBox<Node extends RawNodeData>(raw: Node, box: Rect | nu
   return { ...raw, rect: box, origin };
 }
 
-export function scaleRect(rect: Rect, scale: FrameScale): Rect {
+function scaleRect(rect: Rect, scale: FrameScale): Rect {
   return { x: rect.x * scale.x, y: rect.y * scale.y, width: rect.width * scale.x, height: rect.height * scale.y };
 }
 

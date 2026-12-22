@@ -131,6 +131,10 @@ describe('renderGithubWorkflow', () => {
     const below = githubJob(renderGithubWorkflow({ ...base, manager: 'pnpm', projectDir: 'e2e', installDir: 'e2e', nodeVersionFile: '.nvmrc' }));
     expect(below.uses('pnpm/action-setup')?.['with']).toEqual({ package_json_file: 'e2e/package.json' });
     expect(below.uses('actions/setup-node')?.['with']).toEqual({ 'node-version-file': '.nvmrc', cache: 'pnpm', 'cache-dependency-path': 'e2e/pnpm-lock.yaml' });
+    expect(below.uses('actions/cache')?.['with']).toEqual({
+      path: '~/.cache/e2e/browsers',
+      key: "e2e-browsers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('e2e/pnpm-lock.yaml') }}",
+    });
     expect(below.step('Install dependencies')).not.toHaveProperty('working-directory');
     expect(githubJob(renderGithubWorkflow({ ...base, manager: 'pnpm' })).uses('pnpm/action-setup')).not.toHaveProperty('with');
   });
@@ -229,12 +233,12 @@ describe('renderGitlabPipeline', () => {
       'pnpm exec e2e-web install chromium --with-deps',
       'pnpm exec e2e run --target web --reporter list,junit',
     ]);
-    expect(job['cache']).toEqual({ key: { files: ['pnpm-lock.yaml'] }, paths: ['.cache/ms-playwright/', '.pnpm-store/'] });
+    expect(job['cache']).toEqual({ key: { files: ['pnpm-lock.yaml'] }, paths: ['.cache/e2e/browsers/', '.pnpm-store/'] });
     expect(job['artifacts']).toMatchObject({
       paths: ['apps/web/.e2e/report.json', 'apps/web/.e2e/junit.xml', 'apps/web/.e2e/results/'],
       reports: { junit: 'apps/web/.e2e/junit.xml' },
     });
-    expect(job['variables']).not.toHaveProperty('COREPACK_ENABLE_DOWNLOAD_PROMPT');
+    expect(job['variables']).toEqual({ E2E_BROWSERS_PATH: '$CI_PROJECT_DIR/.cache/e2e/browsers' });
     expect((gitlabJob(pipeline, 'e2e-ios')['script'] as string[]).slice(0, 3)).toEqual([
       'pnpm install --frozen-lockfile',
       'cd "$CI_PROJECT_DIR/apps/web"',
@@ -247,7 +251,7 @@ describe('renderGitlabPipeline', () => {
     const job = gitlabJob(renderGitlabPipeline({ ...base, manager: 'pnpm', projectDir: 'site', installDir: 'site' }));
     expect(job['variables']).toMatchObject({ COREPACK_ENABLE_DOWNLOAD_PROMPT: '0' });
     expect((job['script'] as string[]).slice(0, 3)).toEqual(['cd "$CI_PROJECT_DIR/site"', 'command -v corepack || npm install --global corepack', 'corepack enable']);
-    expect(job['cache']).toEqual({ key: { files: ['site/pnpm-lock.yaml'] }, paths: ['.cache/ms-playwright/', 'site/.pnpm-store/'] });
+    expect(job['cache']).toEqual({ key: { files: ['site/pnpm-lock.yaml'] }, paths: ['.cache/e2e/browsers/', 'site/.pnpm-store/'] });
   });
 
   it.each([
@@ -256,14 +260,14 @@ describe('renderGitlabPipeline', () => {
   ])('installs Yarn dependencies with $install', ({ yarnBerry, install, store }) => {
     const job = gitlabJob(renderGitlabPipeline({ ...base, manager: 'yarn', yarnBerry }));
     expect((job['script'] as string[]).slice(0, install.length)).toEqual(install);
-    expect((job['cache'] as Node)['paths']).toEqual(['.cache/ms-playwright/', ...store]);
+    expect((job['cache'] as Node)['paths']).toEqual(['.cache/e2e/browsers/', ...store]);
   });
 
   it('installs Bun into the node image and runs the web job beside a phone job', () => {
     const job = gitlabJob(renderGitlabPipeline({ ...base, manager: 'bun', jobs: { web: ['web'], ios: expoJobs.ios! } }));
     expect((job['script'] as string[]).slice(0, 2)).toEqual(['npm install --global bun', 'bun install --frozen-lockfile']);
     expect((job['script'] as string[]).at(-1)).toBe('bunx e2e run --target web --reporter list,junit');
-    expect((job['cache'] as Node)['paths']).toEqual(['.cache/ms-playwright/']);
+    expect((job['cache'] as Node)['paths']).toEqual(['.cache/e2e/browsers/']);
   });
 
   it('renames every job, and what the phone jobs extend, beside a pipeline that has one of the names', () => {

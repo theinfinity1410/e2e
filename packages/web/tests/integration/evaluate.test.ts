@@ -3,7 +3,7 @@ import { secrets, type JsonValue } from '@e2e-dev/core';
 import { ProtocolError } from '../../src/chromium/cdp/connection.ts';
 import { ChromiumSurface } from '../../src/chromium/surface.ts';
 import type { CdpPage } from '../../src/chromium/page.ts';
-import { selectorNode } from '../../src/locators.ts';
+import { selectorNode } from '../helpers/locators.ts';
 import { driverOf, call, openHandle, startWorker, testPage, type OpenedHandle, type Driver, type AnyWorker, type TestPage } from '../helpers/harness.ts';
 
 describe('screen.evaluate error boundaries', () => {

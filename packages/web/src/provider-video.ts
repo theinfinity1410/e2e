@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { Page } from 'playwright-core';
 import { callAborted, EngineError, type VideoSegment } from '@e2e-dev/core/engine';
 import { stopProviderRecording } from './provider-recording.ts';
 import type { LeaseRecording } from './provider.ts';
-import type { AttemptVideo } from './video.ts';
 
 const LATE_STOP_MS = 10_000;
 
-export class ProviderVideo implements AttemptVideo {
+export class ProviderVideo {
   private started: LeaseRecording | undefined;
   private stopping: Promise<readonly VideoSegment[]> | undefined;
   private abandoned = false;
@@ -19,7 +17,7 @@ export class ProviderVideo implements AttemptVideo {
     private readonly dir: string,
   ) {}
 
-  async arm(_page: Page | null, signal: AbortSignal): Promise<void> {
+  async arm(signal: AbortSignal): Promise<void> {
     const started = await this.record(signal);
     if (!signal.aborted && !this.abandoned) {
       this.started = started;
@@ -28,12 +26,6 @@ export class ProviderVideo implements AttemptVideo {
     await this.discard(started);
     throw signal.aborted ? callAborted(signal, 'video') : new EngineError('INVALID_STATE', 'the video started after its handle closed', { retryable: false });
   }
-
-  async pageOpened(): Promise<void> {}
-
-  async pageClosing(): Promise<void> {}
-
-  async pageClosed(): Promise<void> {}
 
   stop(signal: AbortSignal): Promise<readonly VideoSegment[]> {
     const started = this.started;

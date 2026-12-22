@@ -2,14 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { LocatorExpression } from '@e2e-dev/core/engine';
 import type { Locator } from 'e2e';
 import { createScreen, locatorInternals, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
-import { screenMembers } from '../../src/page-members.ts';
-import type { PlaywrightSurface } from '../../src/surface.ts';
-import { testStep } from '../helpers/harness.ts';
+import { selectorQueries } from '../../src/page-members.ts';
 
 function webScreen() {
   const screen = createScreen({ engine: { session: {}, screen: undefined } } as unknown as ScreenContext);
-  // oxlint-disable-next-line typescript/no-unsafe-class-instance-assignment -- building the locator expressions never calls the surface
-  const members = screenMembers({} as PlaywrightSurface, screen, testStep());
+  const members = selectorQueries(screen);
   return { screen, members };
 }
 

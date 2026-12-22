@@ -1,31 +1,20 @@
-import { existsSync } from 'node:fs';
-import { firefox, webkit } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type BrowserName } from '../../src/index.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { testPage, driverOf, call, openHandle, startWorker, type Driver, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 const operation = () => call({ timeoutMs: 30_000 });
 
-const browsers: readonly { name: BrowserName; installed: boolean }[] = [
-  { name: 'chromium', installed: true },
-  { name: 'firefox', installed: existsSync(firefox.executablePath()) },
-  { name: 'webkit', installed: existsSync(webkit.executablePath()) },
-];
-
-describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => {
+describe('context.setNetwork', () => {
   let app: FixtureApp;
   let worker: AnyWorker;
   let handle: AnySurface;
 
   beforeAll(async () => {
-    if (!installed) return;
     app = await startFixtureApp();
-    ({ worker } = await startWorker({ app: { url: `${app.url}/` }, browser: name }));
+    ({ worker } = await startWorker({ app: { url: `${app.url}/` } }));
   });
 
   afterAll(async () => {
-    if (!installed) return;
     await worker.dispose({ signal: AbortSignal.timeout(30_000) });
     await app.close();
   });
@@ -50,7 +39,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
   const ONLINE = { onLine: true, answered: true };
   const OFFLINE = { onLine: false, answered: false };
 
-  it.skipIf(!installed)('fails requests and navigations offline, on the open page at once, and restores them online', async () => {
+  it('fails requests and navigations offline, on the open page at once, and restores them online', async () => {
     await attempt(async (browser) => {
       await browser.shown.navigate('/');
       expect(await reading()).toEqual(ONLINE);
@@ -65,7 +54,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
       expect(await page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual(['offline']);
       await browser.route('**/mocked', (route) => route.fulfill({ body: 'mocked' }));
       const mocked = await page.evaluate(() => fetch('/mocked').then((response) => response.text(), () => 'failed'));
-      expect(mocked).toBe(name === 'firefox' ? 'failed' : 'mocked');
+      expect(mocked).toBe('mocked');
       await expect(browser.shown.navigate('/form')).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         message: expect.stringContaining("navigation failed: the browser is offline (context.setNetwork('offline'))"),
@@ -77,7 +66,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
     });
   });
 
-  it.skipIf(!installed || name !== 'chromium')('reloads the offline error page and reports a route-aborted reload', async () => {
+  it('reloads the offline error page and reports a route-aborted reload', async () => {
     await attempt(async (browser) => {
       await browser.shown.navigate('/');
       await browser.setNetwork('offline');
@@ -94,7 +83,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
     });
   });
 
-  it.skipIf(!installed)('leaves the HTTP cache to the browser: Chromium answers from a fresh entry, Firefox from any, WebKit from none', async () => {
+  it('leaves the HTTP cache to the browser, which answers from a fresh entry only', async () => {
     await attempt(async (browser) => {
       await browser.shown.navigate('/');
       const page = await testPage(handle);
@@ -102,13 +91,13 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
       expect(await answered('/fresh')).toBe(true);
       await browser.setNetwork('offline');
       expect({ fresh: await answered('/fresh'), stored: await answered('/') }).toEqual({
-        fresh: name !== 'webkit',
-        stored: name === 'firefox',
+        fresh: true,
+        stored: false,
       });
     });
   });
 
-  it.skipIf(!installed)('leaves a connection that is already open alone: an event stream keeps delivering', async () => {
+  it('leaves a connection that is already open alone: an event stream keeps delivering', async () => {
     await attempt(async (browser) => {
       await browser.shown.navigate('/');
       const page = await testPage(handle);
@@ -124,7 +113,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
     });
   });
 
-  it.skipIf(!installed)('loads a document its service worker cached, where the worker\'s own request fails too', async () => {
+  it('loads a document its service worker cached, where the worker\'s own request fails too', async () => {
     await attempt(async (browser) => {
       await browser.shown.navigate('/pwa');
       await (await testPage(handle)).evaluate(() => (window as unknown as { controlled: Promise<boolean> }).controlled);
@@ -135,7 +124,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
     });
   });
 
-  it.skipIf(!installed)('holds through a restart, a context reset, and on a tab opened after, for the rest of the handle', async () => {
+  it('holds through a restart, a context reset, and on a tab opened after, for the rest of the handle', async () => {
     await attempt(async (browser) => {
       await browser.setNetwork('offline');
       await expect(browser.shown.navigate('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
@@ -157,7 +146,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
     });
   });
 
-  it.skipIf(!installed)('refuses a state other than online and offline, changing nothing', async () => {
+  it('refuses a state other than online and offline, changing nothing', async () => {
     await attempt(async (browser) => {
       await browser.shown.navigate('/');
       for (const state of ['slow-3g', true, undefined]) {

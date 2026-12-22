@@ -273,23 +273,35 @@ export class Session {
     this.listeners.get(event)?.delete(handler);
   }
 
-  once<E extends keyof Events>(event: E, predicate?: (params: Events[E][0]) => boolean): Promise<Events[E][0]> {
+  once<E extends keyof Events>(event: E, predicate?: (params: Events[E][0]) => boolean, signal?: AbortSignal): Promise<Events[E][0]> {
     return new Promise((resolve, reject) => {
       if (this.detached || this.connection.isClosed()) {
         reject(new ProtocolError(event, this.connection.isClosed() ? 'connection closed' : 'session detached'));
         return;
       }
-      this.waiters.add(reject);
+      const settle = (): void => {
+        off();
+        this.waiters.delete(fail);
+        signal?.removeEventListener('abort', cancel);
+      };
+      const fail = (cause: unknown): void => {
+        settle();
+        reject(cause);
+      };
+      const cancel = (): void => fail(signal?.reason);
       const off = this.on(event, (params) => {
         try {
           if (predicate !== undefined && !predicate(params)) return;
-          resolve(params);
         } catch (cause) {
-          reject(cause);
+          fail(cause);
+          return;
         }
-        off();
-        this.waiters.delete(reject);
+        settle();
+        resolve(params);
       });
+      this.waiters.add(fail);
+      if (signal?.aborted) cancel();
+      else signal?.addEventListener('abort', cancel, { once: true });
     });
   }
 

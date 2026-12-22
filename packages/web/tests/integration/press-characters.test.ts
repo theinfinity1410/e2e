@@ -1,10 +1,7 @@
-import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { firefox } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { LocatorExpression } from '@e2e-dev/core/engine';
-import type { WebOptions } from '../../src/index.ts';
 import { call, openHandle, startWorker } from '../helpers/harness.ts';
 
 const KEY_LOG = `<script>
@@ -54,9 +51,9 @@ async function servePage(): Promise<{ readonly url: string; readonly close: () =
   };
 }
 
-async function start(options: Omit<WebOptions, 'app'>): Promise<Harness> {
+async function start(): Promise<Harness> {
   const page = await servePage();
-  const { worker } = await startWorker(options);
+  const { worker } = await startWorker();
   const opened = await openHandle(worker);
   const { handle } = opened;
   const op = call({ timeoutMs: 30_000 });
@@ -81,9 +78,9 @@ async function start(options: Omit<WebOptions, 'app'>): Promise<Harness> {
   };
 }
 
-describe('press with a character off the US keyboard layout, in Chromium', () => {
+describe('press with a character off the US keyboard layout', () => {
   let chromium: Harness;
-  beforeAll(async () => { chromium = await start({}); });
+  beforeAll(async () => { chromium = await start(); });
   beforeEach(() => chromium.open());
   afterAll(() => chromium.close());
 
@@ -141,22 +138,5 @@ describe('press with a character off the US keyboard layout, in Chromium', () =>
     await chromium.press(OPEN, 'Shift+é');
     expect(await chromium.valueOf(OPEN)).toBe('é');
     expect(await chromium.valueOf(KEYS)).toContain('keydown:é:shift;');
-  });
-});
-
-describe.skipIf(!existsSync(firefox.executablePath()))('press with a character off the US keyboard layout, in Firefox', () => {
-  let other: Harness;
-  beforeAll(async () => { other = await start({ browser: 'firefox' }); }, 60_000);
-  beforeEach(() => other.open());
-  afterAll(() => other.close());
-
-  it('refuses the character before any input and still presses a US key', async () => {
-    await expect(other.press(OPEN, 'é')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    await expect(other.press(OPEN, 'Control+é')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    await expect(other.pressFocused('é')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    expect(await other.valueOf(KEYS)).toBe('');
-    await other.press(OPEN, 'a');
-    expect(await other.valueOf(OPEN)).toBe('a');
-    expect(await other.valueOf(KEYS)).toBe('keydown:a;input:a;keyup:a;');
   });
 });

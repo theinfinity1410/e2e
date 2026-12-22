@@ -23,7 +23,9 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await other.screen.navigate(CHECKOUT);
     const primary = surfaceOf(context);
     const sibling = surfaceOf(other);
-    if (primary && sibling) expect(primary.context() === sibling.context()).toBe(false);
+    expect(primary).toBeDefined();
+    expect(sibling).toBeDefined();
+    expect(primary!.contextId()).not.toBe(sibling!.contextId());
     expect(await other.screen.evaluate(() => innerWidth)).toBe(viewport.width);
     await other.screen.evaluate(() => {
       localStorage.setItem('context-owner', 'narrow');
@@ -31,7 +33,7 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     });
     expect(await screen.evaluate(() => localStorage.getItem('context-owner'))).toBeNull();
     await other.dispose();
-    if (sibling) expect(() => sibling.page()).toThrow();
+    expect(() => sibling!.page()).toThrow();
     expect(await screen.title()).toBe('Checkout');
     expect(await screen.evaluate(() => innerWidth)).toBe(width);
   });

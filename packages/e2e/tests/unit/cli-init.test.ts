@@ -329,7 +329,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
       initialValues: ['web'],
       required: true,
       options: [
-        expect.objectContaining({ value: 'web', label: 'Web', hint: 'Chrome, Firefox, WebKit' }),
+        expect.objectContaining({ value: 'web', label: 'Web', hint: 'Chromium, Firefox, WebKit' }),
         expect.objectContaining({ value: 'mobile', label: 'Mobile', hint: 'iOS, Android' }),
         expect.objectContaining({ value: 'electron', label: 'Electron', hint: 'macOS, Windows, Linux' }),
         expect.objectContaining({ value: 'desktop', label: 'Desktop', hint: 'macOS' }),

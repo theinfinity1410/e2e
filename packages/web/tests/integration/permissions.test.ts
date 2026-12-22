@@ -68,7 +68,7 @@ describe('app permissions', () => {
     }
   });
 
-  it("opens a handle under 'all' on a browser that refuses one name as unknown, granting the rest", async () => {
+  it.each(['localNetworkAccess', 'videoCapture'])("opens a handle under 'all' on a browser that refuses %s as unknown, granting the rest", async (refused) => {
     const booted = await boot('all');
     const send = Connection.prototype.send;
     const attempts: string[][] = [];
@@ -76,14 +76,14 @@ describe('app permissions', () => {
       if (method === 'Browser.grantPermissions') {
         const { permissions } = params as { permissions: string[] };
         attempts.push(permissions);
-        if (permissions.includes('localNetworkAccess')) throw new Error('Unknown permission type: localNetworkAccess');
+        if (permissions.includes(refused)) throw new Error(`Unknown permission type: ${refused}`);
       }
       return send.call(this, method, params, session);
     });
     try {
       await booted.opened.close();
       booted.opened = await openHandle(booted.worker);
-      expect(attempts.map((names) => names.includes('localNetworkAccess'))).toEqual([true, false]);
+      expect(attempts.map((names) => names.includes(refused))).toEqual([true, false]);
       expect(await copy(booted, 'the rest')).toBe('the rest');
     } finally {
       spy.mockRestore();

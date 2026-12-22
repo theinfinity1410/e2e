@@ -1302,15 +1302,13 @@ await screen.getByRole('textbox', 'Notes').press('ControlOrMeta+a');
 A key is zero or more modifiers and one key, joined with `+`, as the
 [key grammar](/reference/engine#keys) lists them. `Shift++` presses `+`.
 
-On the web engine, a character that is not on a US keyboard (`é`, `中`) is
-pressed in Chromium only. The page gets the same `keydown`, `input`, and
-`keyup` as for any key, with an empty `code` and a `keyCode` of 0. Enter it
-with [`fill`](#fill) or [`pressSequentially`](#presssequentially) in Firefox and
-WebKit.
+On the web engine, pressing a character that is not on a US keyboard (`é`, `中`)
+gives the page the same `keydown`, `input`, and `keyup` as any key, with an
+empty `code` and a `keyCode` of 0.
 
 | Throws | When |
 | --- | --- |
-| `UNSUPPORTED_CAPABILITY` | A key the platform lacks. On the web engine, a character that is not on a US keyboard, in Firefox or WebKit. |
+| `UNSUPPORTED_CAPABILITY` | A key the platform lacks. |
 
 #### `check`
 
@@ -1327,10 +1325,9 @@ Element Plus) is clicked through that label. Anything else on top of the
 point the click lands on still fails `ACTION_FAILED`.
 
 When checking or unchecking closes its own popup tab, `check()` and `uncheck()`
-succeed on Chromium and WebKit for a native checkbox or radio that ends in the
-wanted state. They fail with `ACTION_FAILED` when closing a popup tab on Firefox
-or on custom ARIA `checkbox`, `switch`, and `radio` controls in every browser,
-so use `click()` instead.
+succeed for a native checkbox or radio that ends in the wanted state. They fail
+with `ACTION_FAILED` for custom ARIA `checkbox`, `switch`, and `radio` controls,
+so use `click()` there.
 
 On a device, give a toggle whose label or bounds change with its state a unique
 test id so its new state can be confirmed, and `tap()` a toggle that asks for

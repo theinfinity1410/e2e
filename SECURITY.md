@@ -146,8 +146,7 @@ its `app: { service }` yields), its registrable domain, are
 dropped from observations. The browser engine's `app.headers` and
 `app.basicAuth` are scoped tighter, to the exact origin of `app.url` plus the
 origins `app.credentialOrigins` lists. `app.headers` stay on a request's
-redirects to any origin, and WebKit answers a basic-auth challenge from any
-origin when an allowed origin is on a default port or an IPv6 host.
+redirects to any origin.
 `app.basicAuth.password` is a plain string of at least 6 characters (an unset
 or empty password fails with `INVALID_CONFIG` when that target starts).
 `web()` registers it, and the base64 `username:password` value with and
@@ -223,9 +222,11 @@ full list, integrations and reporters included, is under
   only; deterministic suites make no model calls, and cached steps replay
   without one)
 - readiness probes against the `server()` services the runner starts
-- Playwright browser downloads, once, when Chromium is missing
+- Chrome for Testing at `storage.googleapis.com` for missing Chromium builds
+- `downloads.e2e.com` for missing standalone Firefox and WebKit `e2e-browser`
+  builds. The engine checks them against pinned SHA-256 hashes before installing
 - GitHub Releases for [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static/releases)
-  when recording video locally with `@e2e-dev/web` (Chromium) or
+  when recording video locally with `@e2e-dev/web` or
   `@e2e-dev/electron` if no suitable ffmpeg is available. The engine checks
   the archive against a pinned SHA-256 hash before installing it
 - the app under test, and whatever that app itself loads

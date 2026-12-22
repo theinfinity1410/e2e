@@ -1,50 +1,27 @@
 import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright-core';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { classifyActionError, dispatchLocatorAction } from '../../src/actions.ts';
-import type { ActionTarget } from '../../src/support.ts';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { openDomPage, type DomPage } from '../helpers/dom-page.ts';
+import { call } from '../helpers/harness.ts';
+import { selectorNode } from '../helpers/locators.ts';
 
-let browser: Browser;
-let page: Page;
+let page: DomPage;
 let file: string;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
+  page = await openDomPage();
   file = path.join(mkdtempSync(path.join(tmpdir(), 'e2e-upload-')), 'avatar.png');
   writeFileSync(file, 'png');
 });
 
 afterAll(async () => {
-  await browser.close();
-});
-
-beforeEach(async () => {
   await page?.close();
-  page = await browser.newPage();
 });
 
-const KINDS = ['locator', 'element'] as const;
-
-async function targetOf(kind: (typeof KINDS)[number], selector: string): Promise<ActionTarget> {
-  const locator = page.locator(selector);
-  if (kind === 'locator') return { kind, locator };
-  const element = await locator.elementHandle();
-  if (element === null) throw new Error(`no element for ${selector}`);
-  return { kind, element };
-}
-
-async function upload(target: ActionTarget, paths: readonly string[] = [file]): Promise<Error | undefined> {
-  const action = { kind: 'setInputFiles', paths } as const;
-  try {
-    await dispatchLocatorAction(target, action, { timeoutMs: 2000, signal: new AbortController().signal }, () => {
-      throw new Error('no second target');
-    });
-    return undefined;
-  } catch (cause) {
-    return classifyActionError(cause, action);
-  }
+async function upload(selector: string, paths: readonly string[] = [file]): Promise<Error | undefined> {
+  const [node] = await page.locate(selectorNode(selector));
+  return page.handle.perform(node!.ref, { kind: 'setInputFiles', paths }, call({ timeoutMs: 2000 })).then(() => undefined, (cause: Error) => cause);
 }
 
 function state(): Promise<{ files: string; clicks: number }> {
@@ -65,16 +42,16 @@ function statFailure(target: string): string {
   throw new Error(`${target} exists`);
 }
 
-describe.each(KINDS)('through the %s target', (kind) => {
+describe('uploading files', () => {
   it('sets a file input directly', async () => {
     await page.setContent(`<input id="avatar" type="file">${COUNT_CLICKS}`);
-    expect(await upload(await targetOf(kind, '#avatar'))).toBeUndefined();
+    expect(await upload('#avatar')).toBeUndefined();
     expect(await state()).toEqual({ files: 'avatar.png', clicks: 0 });
   });
 
   it('sets the input a label names without clicking the label', async () => {
     await page.setContent(`<label id="pick" for="avatar">Choose avatar</label><input id="avatar" type="file" hidden>${COUNT_CLICKS}`);
-    expect(await upload(await targetOf(kind, '#pick'))).toBeUndefined();
+    expect(await upload('#pick')).toBeUndefined();
     expect(await state()).toEqual({ files: 'avatar.png', clicks: 0 });
   });
 
@@ -82,7 +59,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     await page.setContent(`
       <button id="pick" type="button" onclick="document.getElementById('avatar').click()">Choose avatar</button>
       <input id="avatar" type="file" hidden>${COUNT_CLICKS}`);
-    expect(await upload(await targetOf(kind, '#pick'))).toBeUndefined();
+    expect(await upload('#pick')).toBeUndefined();
     expect((await state()).files).toBe('avatar.png');
   });
 
@@ -91,7 +68,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     ['a button over a hidden input', `<button id="pick" type="button" onclick="document.getElementById('avatar').click()">Choose avatar</button><input id="avatar" type="file" hidden>`, '#pick'],
   ])('clears %s with an empty list and fires input and change', async (_name, html, selector) => {
     await page.setContent(`${html}${COUNT_CLICKS}`);
-    expect(await upload(await targetOf(kind, selector))).toBeUndefined();
+    expect(await upload(selector)).toBeUndefined();
     await page.evaluate(() => {
       const events: string[] = [];
       (window as unknown as { events: string[] }).events = events;
@@ -99,7 +76,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
       input.addEventListener('input', () => events.push('input'));
       input.addEventListener('change', () => events.push('change'));
     });
-    expect(await upload(await targetOf(kind, selector), [])).toBeUndefined();
+    expect(await upload(selector, [])).toBeUndefined();
     expect((await state()).files).toBe('');
     expect(await page.evaluate(() => (window as unknown as { events: string[] }).events)).toEqual(['input', 'change']);
   });
@@ -114,18 +91,17 @@ describe.each(KINDS)('through the %s target', (kind) => {
       { name: 'résumé.bin', mimeType: 'application/octet-stream', buffer: new Uint8Array([17, 0, 128, 255, 18]).subarray(1, 4) },
       { name: 'empty.txt', mimeType: 'text/plain', buffer: new Uint8Array() },
     ];
-    await dispatchLocatorAction(await targetOf(kind, selector), { kind: 'setInputFilePayloads', files },
-      { timeoutMs: 2000, signal: new AbortController().signal }, () => { throw new Error('no second target'); });
-    expect(await page.locator('#avatar').evaluate(async (node: HTMLInputElement) => Promise.all(
-      Array.from(node.files ?? [], async (picked) => ({
+    await page.act(selectorNode(selector), { kind: 'setInputFilePayloads', files });
+    expect(await page.on('#avatar', async (node) => Promise.all(
+      Array.from((node as HTMLInputElement).files ?? [], async (picked) => ({
         name: picked.name, mimeType: picked.type, bytes: Array.from(new Uint8Array(await picked.arrayBuffer())),
       })),
     ))).toEqual([
       { name: 'résumé.bin', mimeType: 'application/octet-stream', bytes: [0, 128, 255] },
       { name: 'empty.txt', mimeType: 'text/plain', bytes: [] },
     ]);
-    expect(await upload(await targetOf(kind, selector), [])).toBeUndefined();
-    expect(await page.locator('#avatar').evaluate((node: HTMLInputElement) => node.files?.length)).toBe(0);
+    expect(await upload(selector, [])).toBeUndefined();
+    expect(await page.on('#avatar', (node) => (node as HTMLInputElement).files?.length)).toBe(0);
   });
 
   it.each([
@@ -134,7 +110,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
   ])('fails a path that does not exist as INVALID_ARGUMENT before it touches %s', async (_name, html, selector) => {
     await page.setContent(`${html}${COUNT_CLICKS}`);
     for (const missing of [path.join(path.dirname(file), 'missing.png'), path.join(file, 'inside-a-file.png')]) {
-      const error = await upload(await targetOf(kind, selector), [file, missing]);
+      const error = await upload(selector, [file, missing]);
       expect(error).toMatchObject({ code: 'INVALID_ARGUMENT', category: 'test', message: `setInputFiles path does not exist or is under a directory the runner cannot search: ${statFailure(missing)}` });
       expect((error as Error).message).toContain(missing);
     }
@@ -145,13 +121,13 @@ describe.each(KINDS)('through the %s target', (kind) => {
     'fails a path under a directory it may not search as INVALID_ARGUMENT',
     async () => {
       await page.setContent(`<input id="avatar" type="file">${COUNT_CLICKS}`);
-      const locked = path.join(path.dirname(file), `locked-${kind}`);
+      const locked = path.join(path.dirname(file), 'locked');
       mkdirSync(locked);
       const hidden = path.join(locked, 'avatar.png');
       writeFileSync(hidden, 'png');
       chmodSync(locked, 0o000);
       try {
-        const error = await upload(await targetOf(kind, '#avatar'), [hidden]);
+        const error = await upload('#avatar', [hidden]);
         expect(error).toMatchObject({ code: 'INVALID_ARGUMENT', category: 'test', message: `setInputFiles path does not exist or is under a directory the runner cannot search: EACCES: permission denied, stat '${hidden}'` });
       } finally {
         chmodSync(locked, 0o700);
@@ -162,7 +138,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
 
   it('fails when the button opens no file chooser', async () => {
     await page.setContent(`<button id="pick" type="button">Choose avatar</button><input id="avatar" type="file" hidden>${COUNT_CLICKS}`);
-    const error = await upload(await targetOf(kind, '#pick'));
+    const error = await upload('#pick');
     expect(error).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('opened no file chooser') });
     expect((await state()).files).toBe('');
   });

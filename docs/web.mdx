@@ -1,16 +1,23 @@
 ---
 title: Web
-description: "Test a web app in Chromium, Firefox, or WebKit with @e2e-dev/web, pointed at your URL or at a dev server the runner starts, at several viewport sizes."
+description: "Test a web app in Chromium, Firefox, or WebKit with @e2e-dev/web."
 "og:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
 "twitter:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
-keywords: [browser, Chromium, Firefox, WebKit, Safari]
+keywords: [browser, Chromium, Chrome, Firefox, WebKit, CDP]
 ---
 
-`@e2e-dev/web` runs tests in a browser against your app's URL. For
-[routes](/reference/web#route), [cookies](/reference/web#setcookies),
+`@e2e-dev/web` runs tests in Chromium, Firefox, and WebKit directly over
+CDP without Playwright. For [routes](/reference/web#route),
+[cookies](/reference/web#setcookies),
 [dialogs](/reference/web#ondialog), and
 [downloads](/reference/web#waitfordownload), see the
 [web engine reference](/reference/web).
+
+`web()` defaults to Chromium, which runs headless or headed. Set
+`web({ browser: 'firefox' })` or `web({ browser: 'webkit' })` to run
+headless on macOS arm64 or Linux x64. e2e downloads the configured browser
+on the first run. See [Installing browsers](/reference/web#installing-browsers)
+for platforms, download sources, and CI setup.
 
 ## Starting your app
 
@@ -114,8 +121,7 @@ workers.
 </Note>
 
 For HTTP basic auth, set `app.basicAuth`. It answers a `401` from `app.url` and
-any origin in `app.credentialOrigins` (on WebKit, from any origin if one of
-them uses a default port or an IPv6 host). The password is a plain string, and
+any origin in `app.credentialOrigins`. The password is a plain string, and
 `web()` keeps it out of reports, logs, and model input on its own:
 
 ```ts title="e2e.config.ts"
@@ -157,7 +163,7 @@ export default {
   targets: [
     { name: 'desktop', engine: web({ app }) },
     { name: 'tablet', engine: web({ app, viewport: { width: 820, height: 1180 } }) },
-    { name: 'phone', engine: web({ app, browser: 'webkit', viewport: { width: 390, height: 844 } }) },
+    { name: 'phone', engine: web({ app, viewport: { width: 390, height: 844 } }) },
   ],
 } satisfies E2EConfig;
 ```
@@ -255,9 +261,9 @@ test('the sidebar stays open', { targets: ['desktop'] }, async ({ screen }) => {
 
 A narrow viewport tests responsive layout only. The browser is still a
 desktop browser: scale factor 1, desktop pointer, and its usual user agent.
-Use [`web({ touchscreen: true })`](/reference/web#touchscreen) on Chromium to
-emulate a touchscreen, or the [mobile engine](/mobile) to test on a simulator
-or emulator. For dark mode and reduced motion, see
+Use [`web({ touchscreen: true })`](/reference/web#touchscreen) on Chromium
+to emulate a touchscreen, or the [mobile engine](/mobile) to test on a
+simulator or emulator. For dark mode and reduced motion, see
 [media emulation](/reference/web#media-emulation).
 
 A video keeps the size the page had when recording started. Set
@@ -283,10 +289,8 @@ the app use the clipboard, grant it in `web({ app })`:
 - Permissions apply to every page and origin for that target.
 - Web targets only accept `'grant'` (leave a permission out instead of
   passing `'deny'` or `'reset'`).
-- Permission names follow Playwright's list and vary by browser. See
-  [`permissions`](/reference/config#permissions).
-- `permissions: 'all'` grants every permission that the target browser
-  supports.
+- [`permissions`](/reference/config#permissions) lists the names.
+- `permissions: 'all'` grants every permission on that list.
 
 ## Work with a popup or new tab
 

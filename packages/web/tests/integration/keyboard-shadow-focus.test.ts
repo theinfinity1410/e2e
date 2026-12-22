@@ -1,12 +1,5 @@
-import { existsSync } from 'node:fs';
-import { webkit } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { testPage, type TestPage, call, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
-
-const ENGINES = [
-  { name: 'Chromium', options: {}, installed: true },
-  { name: 'WebKit', options: { browser: 'webkit' }, installed: existsSync(webkit.executablePath()) },
-] as const;
 
 const operation = () => call({ timeoutMs: 5_000 });
 let worker: AnyWorker;
@@ -82,45 +75,27 @@ it('does not mistake the iframe host for an editable control when its read-only 
   await expect(surface.keyboard.type({ text: 'lost', replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
 });
 
-describe.each(ENGINES)('an iframe editor in $name', ({ options, installed }) => {
-  let editorWorker: AnyWorker | undefined;
-  let editor: OpenedHandle | undefined;
-  beforeAll(async () => {
-    if (!installed) return;
-    ({ worker: editorWorker } = await startWorker(options));
-    editor = await openHandle(editorWorker);
-  }, 60_000);
-  afterAll(async () => {
-    await editor?.close();
-    await editorWorker?.dispose({ signal: AbortSignal.timeout(30_000) });
-  });
-
-  it.skipIf(!installed)('types into the editable body of the frame once it focuses it', async () => {
-    const { handle } = editor!;
-    await handle.navigate({ url: 'about:blank' }, operation());
-    const shown = await testPage(handle);
-    await shown.setContent('<iframe srcdoc="<body contenteditable></body>"></iframe>');
-    const [body] = await handle.locate({ kind: 'custom', type: 'frame', value: 'iframe', source: { kind: 'custom', type: 'selector', value: 'body' } }, operation());
-    await handle.perform(body!.ref, { kind: 'focus' }, operation());
-    await handle.observe({}, operation());
-    const [focused] = await handle.locate({ kind: 'custom', type: 'frame', value: 'iframe', source: { kind: 'custom', type: 'selector', value: 'body' } }, operation());
+describe('an iframe editor', () => {
+  it('types into the editable body of the frame once it focuses it', async () => {
+    await page.setContent('<iframe srcdoc="<body contenteditable></body>"></iframe>');
+    const [body] = await surface.locate({ kind: 'custom', type: 'frame', value: 'iframe', source: { kind: 'custom', type: 'selector', value: 'body' } }, operation());
+    await surface.perform(body!.ref, { kind: 'focus' }, operation());
+    await surface.observe({}, operation());
+    const [focused] = await surface.locate({ kind: 'custom', type: 'frame', value: 'iframe', source: { kind: 'custom', type: 'selector', value: 'body' } }, operation());
     expect(focused?.states?.['focused']).toBe(true);
-    await handle.keyboard.type({ text: 'Hi', replace: false }, operation());
-    expect(await shown.evaluate(() => document.querySelector('iframe')!.contentDocument!.body.textContent)).toBe('Hi');
+    await surface.keyboard.type({ text: 'Hi', replace: false }, operation());
+    expect(await page.evaluate(() => document.querySelector('iframe')!.contentDocument!.body.textContent)).toBe('Hi');
   });
 
-  it.skipIf(!installed)('refuses typing and reports the editor unfocused while focus is outside the frame of the editor', async () => {
-    const { handle } = editor!;
-    await handle.navigate({ url: 'about:blank' }, operation());
-    const shown = await testPage(handle);
-    await shown.setContent('<input id="stop" readonly><iframe srcdoc="<body contenteditable></body>"></iframe>');
-    const [stop] = await handle.locate({ kind: 'custom', type: 'selector', value: '#stop' }, operation());
-    await handle.perform(stop!.ref, { kind: 'focus' }, operation());
-    await handle.observe({}, operation());
-    const [body] = await handle.locate({ kind: 'custom', type: 'frame', value: 'iframe', source: { kind: 'custom', type: 'selector', value: 'body' } }, operation());
+  it('refuses typing and reports the editor unfocused while focus is outside the frame of the editor', async () => {
+    await page.setContent('<input id="stop" readonly><iframe srcdoc="<body contenteditable></body>"></iframe>');
+    const [stop] = await surface.locate({ kind: 'custom', type: 'selector', value: '#stop' }, operation());
+    await surface.perform(stop!.ref, { kind: 'focus' }, operation());
+    await surface.observe({}, operation());
+    const [body] = await surface.locate({ kind: 'custom', type: 'frame', value: 'iframe', source: { kind: 'custom', type: 'selector', value: 'body' } }, operation());
     expect(body?.states?.['focused']).toBeUndefined();
-    await expect(handle.keyboard.type({ text: 'lost', replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-    expect(await shown.evaluate(() => document.querySelector('iframe')!.contentDocument!.body.textContent)).toBe('');
+    await expect(surface.keyboard.type({ text: 'lost', replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(await page.evaluate(() => document.querySelector('iframe')!.contentDocument!.body.textContent)).toBe('');
   });
 });
 
@@ -159,7 +134,7 @@ it('types into a field the app replaced between reading focus and checking the f
   expect(await page.evaluate(() => document.querySelector('input')!.value)).toBe('12');
 });
 
-it.each([{ kind: 'focus' }, { kind: 'press', key: 'Enter' }] as const)('leaves focus and the key on the focused field when $kind targets an SVG button that cannot take focus, as Playwright does', async (action) => {
+it.each([{ kind: 'focus' }, { kind: 'press', key: 'Enter' }] as const)('leaves focus and the key on the focused field when $kind targets an SVG button that cannot take focus', async (action) => {
   await page.evaluate(() => {
     document.body.innerHTML = '<input id="note"><svg width="200" height="50"><g id="zoom" role="button" aria-label="Zoom in"><rect width="60" height="30"></rect></g></svg>';
     const note = document.getElementById('note')!;

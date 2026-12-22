@@ -1,5 +1,4 @@
 import { FIRST_SCREEN, TestError } from '@e2e-dev/core/engine';
-import type { AttemptTab } from './attempt-session.ts';
 import { invalidState } from './support.ts';
 import { NO_PAGE_OPEN } from './tab-target.ts';
 
@@ -14,7 +13,7 @@ interface SetTab {
   readonly refs: { clear(): void };
 }
 
-export class TabSet<Tab extends SetTab = AttemptTab> {
+export class TabSet<Tab extends SetTab> {
   private list: Tab[] = [];
   private readonly ids = new Map<Tab, string>();
   private readonly byId = new Map<string, Tab>();

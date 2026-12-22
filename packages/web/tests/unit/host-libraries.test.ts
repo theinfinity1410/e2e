@@ -164,8 +164,8 @@ describe('missingHostLibraries', () => {
 describe('missingLibrariesMessage', () => {
   it('lists the first five libraries and counts the rest', () => {
     const libraries = ['a.so', 'b.so', 'c.so', 'd.so', 'e.so', 'f.so', 'g.so'];
-    expect(missingLibrariesMessage('firefox', libraries)).toBe(
-      'firefox cannot launch: 7 system libraries are missing (a.so, b.so, c.so, d.so, e.so and 2 more); run "npx @e2e-dev/web install firefox --with-deps" (pnpm: "pnpm exec e2e-web install firefox --with-deps")',
+    expect(missingLibrariesMessage('chromium', libraries)).toBe(
+      'chromium cannot launch: 7 system libraries are missing (a.so, b.so, c.so, d.so, e.so and 2 more); run "npx @e2e-dev/web install chromium --with-deps" (pnpm: "pnpm exec e2e-web install chromium --with-deps")',
     );
     expect(missingLibrariesMessage('chromium', ['libnss3.so'])).toBe(
       'chromium cannot launch: a system library is missing (libnss3.so); run "npx @e2e-dev/web install chromium --with-deps" (pnpm: "pnpm exec e2e-web install chromium --with-deps")',

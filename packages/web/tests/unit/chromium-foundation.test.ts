@@ -272,7 +272,7 @@ describe('shared Chromium browser', () => {
     const pending = new Promise<LaunchedChromium>((resolve) => { release = resolve; });
     const close = vi.fn(async () => connection.close());
     const open = vi.fn((_signal: AbortSignal) => pending);
-    const browser = { connection, version: '1', close, isConnected: () => !connection.isClosed(), onDisconnect: () => () => {} };
+    const browser = { connection, browser: 'chromium' as const, version: '1', close, isConnected: () => !connection.isClosed(), onDisconnect: () => () => {} };
     return { open, close, browser, finish: () => release(browser) };
   }
 
@@ -375,6 +375,29 @@ describe('browser connection', () => {
       for (const socket of sockets.clients) socket.terminate();
       sockets.close();
       server.close();
+    }
+  });
+
+  it('tells the browsers apart by the product they answer with', async () => {
+    let product = '';
+    const sockets = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    sockets.on('connection', (socket) => socket.on('message', (raw) => {
+      const { id }: Command = JSON.parse(raw.toString());
+      socket.send(JSON.stringify({ id, result: { product } }));
+    }));
+    await once(sockets, 'listening');
+    try {
+      const { port } = sockets.address() as { port: number };
+      const identified: unknown[] = [];
+      for (product of ['Firefox/161.0.1', 'WebKit/624.1.2', 'HeadlessChrome/159.0.1', 'Lightpanda/1.0']) {
+        const browser = await connectChromium({ endpoint: `ws://127.0.0.1:${port}/browser` }, { timeoutMs: 3_000 });
+        identified.push([browser.browser, browser.version]);
+        await browser.close();
+      }
+      expect(identified).toEqual([['firefox', '161.0.1'], ['webkit', '624.1.2'], ['chromium', '159.0.1'], ['chromium', '1.0']]);
+    } finally {
+      for (const socket of sockets.clients) socket.terminate();
+      sockets.close();
     }
   });
 

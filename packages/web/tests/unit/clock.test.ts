@@ -1,11 +1,13 @@
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { clockInstallLabel, clockTicks, clockTicksLabel, clockTime, clockTimeLabel, translateClockError } from '../../src/clock.ts';
+import { ProtocolError } from '../../src/chromium/cdp/connection.ts';
+import { pageCrashed, PageScriptError } from '../../src/chromium/errors.ts';
 import { clockScript } from '../../src/chromium/page.ts';
 import { clockControl } from '../../src/chromium/in-page/clock.ts';
 
 describe('clock arguments', () => {
-  it('reads ticks as Playwright does: milliseconds, or ss, mm:ss, hh:mm:ss with fields under 60', () => {
+  it('reads ticks as milliseconds, or ss, mm:ss, hh:mm:ss with fields under 60', () => {
     expect(clockTicks('api', 0)).toBe(0);
     expect(clockTicks('api', 1.5)).toBe(1.5);
     expect(clockTicks('api', '5')).toBe(5_000);
@@ -42,35 +44,22 @@ describe('clock arguments', () => {
 });
 
 describe('clock errors', () => {
-  const failed = (text: string) => new Error(text);
-
   it('blames a page timer only on a call that runs timers, and keeps the page\'s first line', () => {
-    const thrown = translateClockError(failed('clock.runFor: Error: boom\n    at ClockController._callFirstTimer'), 'context.clock.runFor', 'runFor');
-    expect(thrown).toMatchObject({ code: 'EVALUATE_FAILED', message: 'context.clock.runFor: a page timer threw: Error: boom' });
-    expect(translateClockError(failed('clock.install: something odd'), 'context.clock.install', 'install')).toMatchObject({ code: 'ENGINE_FAILURE' });
+    for (const thrown of ['Error: boom', 'Error: Session closed', 'Error: Target closed', 'Error: Cannot fast-forward to the past']) {
+      const cause = new PageScriptError(`${thrown}\n    at ClockController._callFirstTimer`);
+      expect(translateClockError(cause, 'context.clock.runFor', 'runFor')).toMatchObject({ code: 'EVALUATE_FAILED', message: `context.clock.runFor: a page timer threw: ${thrown}` });
+    }
+    expect(translateClockError(new PageScriptError('Error: something odd'), 'context.clock.install', 'install')).toMatchObject({ code: 'ENGINE_FAILURE' });
   });
 
   it('reads pauseAt before the current time as the test\'s argument', () => {
-    expect(translateClockError(failed('clock.pauseAt: Error: Cannot fast-forward to the past'), 'context.clock.pauseAt', 'pauseAt'))
+    expect(translateClockError(new PageScriptError('Error: Cannot fast-forward to the past'), 'context.clock.pauseAt', 'pauseAt'))
       .toMatchObject({ code: 'INVALID_ARGUMENT', message: "context.clock.pauseAt: the time is before the clock's current time" });
   });
 
-  it('leaves a closed, crashed, or disconnected browser to the engine', () => {
-    for (const text of [
-      'clock.runFor: Target page, context or browser has been closed',
-      'clock.runFor: Page crashed',
-      'clock.fastForward: Protocol error (Page.addScriptToEvaluateOnNewDocument): Session closed',
-      'clock.pauseAt: Connection closed',
-    ]) {
-      expect(translateClockError(failed(text), 'context.clock.runFor', 'runFor')).toMatchObject({ code: 'ENGINE_FAILURE' });
-    }
-  });
-
-  it('blames the page for a timer error whose message reads like a closed browser or a time in the past', () => {
-    for (const thrown of ['Error: Session closed', 'Error: WebSocket connection closed', 'Error: Protocol error: bad frame', 'Error: Cannot fast-forward to the past']) {
-      expect(translateClockError(failed(`clock.runFor: ${thrown}\n    at ClockController._callFirstTimer`), 'context.clock.runFor', 'runFor'))
-        .toMatchObject({ code: 'EVALUATE_FAILED', message: `context.clock.runFor: a page timer threw: ${thrown}` });
-    }
+  it('never blames the page for a closed or crashed tab', () => {
+    expect(translateClockError(new ProtocolError('Runtime.callFunctionOn', 'Target closed'), 'context.clock.runFor', 'runFor')).toMatchObject({ code: 'INVALID_STATE' });
+    expect(translateClockError(pageCrashed(false), 'context.clock.runFor', 'runFor')).toMatchObject({ code: 'ENGINE_FAILURE' });
   });
 });
 

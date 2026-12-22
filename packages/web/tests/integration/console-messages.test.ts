@@ -1,8 +1,7 @@
-import { existsSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, firefox, webkit, type Page } from 'playwright-core';
 import type { EngineCall, EngineEvent } from '@e2e-dev/core/engine';
-import type { BrowserName, WebOptions } from '../../src/index.ts';
+import type { WebOptions } from '../../src/index.ts';
+import { connectClient, type ChromeClient, type HostTab } from '../helpers/cdp-client.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { call, driverOf, openHandle, startWorker, type Driver, type AnySurface, chromiumOf } from '../helpers/harness.ts';
@@ -14,11 +13,6 @@ const TIMEOUTS = { action: 30_000, assertion: 5_000, test: 30_000 };
 function operation(): EngineCall {
   return call({ timeoutMs: 30_000 });
 }
-
-const extraBrowsers: readonly { name: BrowserName; installed: boolean }[] = [
-  { name: 'firefox', installed: existsSync(firefox.executablePath()) },
-  { name: 'webkit', installed: existsSync(webkit.executablePath()) },
-];
 
 function logsOf(events: readonly EngineEvent[]): LogEvent[] {
   return events.filter((event): event is LogEvent => event.type === 'console' || event.type === 'pageError');
@@ -69,11 +63,12 @@ describe('console messages and uncaught errors', () => {
     return opened.navigate({ url }, { ...operation(), screenId: id });
   }
 
-  async function startPersistent(prepare: (tab: Page) => Promise<void>, options: Omit<WebOptions, 'app'> = {}): Promise<AnySurface> {
+  async function startPersistent(prepare: (tab: HostTab, host: ChromeClient) => Promise<void>, options: Omit<WebOptions, 'app'> = {}): Promise<AnySurface> {
     const chrome = await launchRemoteChrome();
     remote = chrome;
-    const host = await chromium.connectOverCDP(chrome.endpoint);
-    await prepare(host.contexts()[0]!.pages()[0]!);
+    const host = await connectClient(chrome.endpoint);
+    const [first] = await host.tabs();
+    await prepare(await host.attach(first!.targetId), host);
     await host.close();
     return await start({ ...options, connect: { cdpEndpoint: () => chrome.endpoint, reconnectEndpoint: () => chrome.endpoint } });
   }
@@ -313,8 +308,8 @@ describe('console messages and uncaught errors', () => {
   it('reports nothing from before the attempt on a persistent browser while reporting init script entries', async () => {
     await startPersistent(async (tab) => {
       await tab.goto(`${app.url}/page-errors`);
-      await tab.evaluate(() => console.log('before the attempt'));
-      await expect.poll(() => tab.pageErrors({ filter: 'all' })).toHaveLength(2);
+      await tab.evaluate("console.log('before the attempt')");
+      await tab.uncaughtError(2);
     }, { initScripts: ["if (location.protocol === 'http:') { console.log('from init script'); throw new Error('from init script'); }"] });
     await screen.navigate('/');
     await screen.evaluate(() => {
@@ -329,7 +324,7 @@ describe('console messages and uncaught errors', () => {
   it('reports nothing the persistent tab\'s document logs or throws until it leaves', async () => {
     await startPersistent(async (tab) => {
       await tab.goto(`${app.url}/console-ticks`);
-      await expect.poll(() => tab.pageErrors({ filter: 'all' })).not.toHaveLength(0);
+      await tab.uncaughtError();
     });
     await screen.navigate('/');
     await screen.evaluate(() => {
@@ -348,11 +343,11 @@ describe('console messages and uncaught errors', () => {
   }
 
   it('reports nothing from another tab the persistent browser had open, across a reconnect too', async () => {
-    await startPersistent(async (tab) => {
-      const other = await tab.context().newPage();
+    await startPersistent(async (tab, host) => {
+      const other = await host.newTab();
       for (const each of [tab, other]) {
         await each.goto(`${app.url}/console-ticks`);
-        await expect.poll(() => each.pageErrors({ filter: 'all' })).not.toHaveLength(0);
+        await each.uncaughtError();
       }
     });
     await screen.navigate('/');
@@ -376,11 +371,11 @@ describe('console messages and uncaught errors', () => {
   it('reports nothing from a tab another client opens in the persistent browser during the attempt', async () => {
     await startPersistent(async () => undefined);
     await screen.navigate('/');
-    const host = await chromium.connectOverCDP(remote!.endpoint);
+    const host = await connectClient(remote!.endpoint);
     try {
-      const other = await host.contexts()[0]!.newPage();
+      const other = await host.newTab();
       await other.goto(`${app.url}/console-ticks`);
-      await expect.poll(() => other.pageErrors({ filter: 'all' })).not.toHaveLength(0);
+      await other.uncaughtError();
     } finally {
       await host.close();
     }
@@ -395,14 +390,13 @@ describe('console messages and uncaught errors', () => {
 
   it('opens a new tab, and reports what it logs, when the persistent browser\'s own tab closed and another client opened one', async () => {
     await startPersistent(async () => undefined);
-    const host = await chromium.connectOverCDP(remote!.endpoint);
+    const host = await connectClient(remote!.endpoint);
     try {
-      const context = host.contexts()[0]!;
-      const [own] = context.pages();
-      const other = await context.newPage();
+      const [own] = await host.tabs();
+      const other = await host.newTab();
       await other.goto(`${app.url}/console-ticks`);
-      await own!.close();
-      await expect.poll(() => other.pageErrors({ filter: 'all' })).not.toHaveLength(0);
+      await (await host.attach(own!.targetId)).close();
+      await other.uncaughtError();
     } finally {
       await host.close();
     }
@@ -422,11 +416,11 @@ describe('console messages and uncaught errors', () => {
     await startPersistent(async () => undefined);
     await screen.navigate('/');
     chromiumOf(handle!).target(undefined).page.connection.close();
-    const host = await chromium.connectOverCDP(remote!.endpoint);
+    const host = await connectClient(remote!.endpoint);
     try {
-      const other = await host.contexts()[0]!.newPage();
+      const other = await host.newTab();
       await other.goto(`${app.url}/console-ticks`);
-      await expect.poll(() => other.pageErrors({ filter: 'all' })).not.toHaveLength(0);
+      await other.uncaughtError();
     } finally {
       await host.close();
     }
@@ -442,16 +436,15 @@ describe('console messages and uncaught errors', () => {
   it('reports nothing from a tab that a tab of another client opens in the persistent browser', async () => {
     await startPersistent(async () => undefined);
     await screen.navigate('/');
-    const host = await chromium.connectOverCDP(remote!.endpoint);
+    const host = await connectClient(remote!.endpoint);
     try {
-      const context = host.contexts()[0]!;
-      const other = await context.newPage();
+      const other = await host.newTab();
       await other.goto(`${app.url}/`);
-      const [popup] = await Promise.all([
-        context.waitForEvent('page'),
-        other.evaluate((url) => { window.open(url); }, `${app.url}/console-ticks`),
-      ]);
-      await expect.poll(() => popup.pageErrors({ filter: 'all' })).not.toHaveLength(0);
+      const before = new Set((await host.tabs()).map(({ targetId }) => targetId));
+      await other.evaluate(`void window.open(${JSON.stringify(`${app.url}/console-ticks`)})`);
+      const opened = async () => (await host.tabs()).find(({ targetId }) => !before.has(targetId));
+      await expect.poll(opened).toBeDefined();
+      await (await host.attach((await opened())!.targetId)).uncaughtError();
     } finally {
       await host.close();
     }
@@ -476,55 +469,5 @@ describe('console messages and uncaught errors', () => {
 
     await expect.poll(() => entries().length).toBeGreaterThan(reconnected + 10);
     expect(entries().filter((entry) => entry.screenId !== primaryId || entry.firstScreen !== true)).toEqual([]);
-  });
-});
-
-describe.each(extraBrowsers)('console messages and uncaught errors in $name', ({ name, installed }) => {
-  let app: FixtureApp;
-  let handle: AnySurface;
-  let screen: Driver['shown'];
-  let events: EngineEvent[];
-
-  beforeAll(async () => {
-    if (!installed) return;
-    app = await startFixtureApp();
-    const { worker } = await startWorker({ app: { url: app.url }, browser: name });
-    ({ handle, events } = await openHandle(worker));
-    screen = driverOf(handle, [], TIMEOUTS).shown;
-  });
-
-  afterAll(async () => {
-    if (!installed) return;
-    try {
-      await handle.worker.dispose({ signal: AbortSignal.timeout(30_000) });
-    } finally {
-      await app.close();
-    }
-  });
-
-  it.skipIf(!installed)('reports each console message with its level and location, and each thrown error and rejection', async () => {
-    await screen.navigate('/console');
-    await screen.navigate('/page-errors');
-    const { primaryId } = await handle.screens.list(operation());
-    const entries = (): LogEvent[] => logsOf(events);
-
-    await expect.poll(() => errorsOf(entries())).toHaveLength(2);
-    expect(consoleOf(entries()).map((entry) => [entry.level, entry.text])).toEqual(expect.arrayContaining([
-      ['info', 'ready'],
-      ['warning', 'slow'],
-      ['error', 'broken 42'],
-      ['debug', 'details'],
-    ]));
-    expect(consoleOf(entries()).find((entry) => entry.text === 'ready')?.location).toMatchObject({ url: `${app.url}/console`, line: 5 });
-    expect(errorsOf(entries()).map((entry) => [entry.error?.name, entry.error?.message]).toSorted(([a], [b]) => (a ?? '').localeCompare(b ?? ''))).toEqual(name === 'webkit'
-      ? [['TypeError', 'thrown'], ['Unhandled Promise Rejection', 'Error: rejected']]
-      : [['Error', 'rejected'], ['TypeError', 'thrown']]);
-    expect(entries().every((entry) => entry.screenId === primaryId && entry.firstScreen === true)).toBe(true);
-  });
-
-  it.skipIf(!installed)('reports a thrown string with a colon as its whole text', async () => {
-    await screen.navigate('/thrown-values');
-
-    await expect.poll(() => messages(logsOf(events))).toContain('token:hunter2');
   });
 });

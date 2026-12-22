@@ -14,7 +14,7 @@ import { launchChromium, type LaunchedChromium } from '../../src/chromium/launch
 import { locate } from '../../src/chromium/locate.ts';
 import { CdpPage, type CdpDialog } from '../../src/chromium/page.ts';
 import { CdpRefRegistry, measureCdpViewportIntersection as measureViewportIntersection, observePage, ROOT_NODE_ID, walkFrames, type ReadSettings } from '../../src/chromium/read.ts';
-import { frameNode, selectorNode } from '../../src/locators.ts';
+import { frameNode, selectorNode } from '../helpers/locators.ts';
 import { blobBytes, decodePng } from '../helpers/png.ts';
 
 const MAIN = `<!doctype html><html><head><title>Chromium page</title></head><body>
@@ -629,7 +629,7 @@ describe('CdpPage on real Chromium', () => {
 
   it('uploads payloads, drags with HTML drag events, scrolls to an edge, and measures the viewport', async () => {
     const upload = await one(selectorNode('#upload'));
-    for (const [name, type] of [['june.csv', 'text/csv'], ['june.unknownext', 'application/octet-stream'], ['boundary.geojson', 'application/geo+json'], ['setup.exe', 'application/octet-stream']] as const) {
+    for (const [name, type] of [['june.csv', 'text/csv'], ['june.unknownext', 'application/octet-stream'], ['boundary.geojson', 'application/geo+json'], ['setup.exe', 'application/octet-stream'], ['notes.constructor', 'application/octet-stream']] as const) {
       await performOnNode(page, registry, upload.ref, { kind: 'setInputFilePayloads', files: [{ name, mimeType: '', buffer: new TextEncoder().encode('id') }] }, call());
       expect(await evaluate<string>('document.querySelector("#upload").files[0].type')).toBe(type);
     }

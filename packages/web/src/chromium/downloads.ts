@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { openAsBlob } from 'node:fs';
-import { copyFile, mkdtemp, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   EngineError, raceAbort, rejectUnknownOptions, TestError, timeoutOption, waitDeadline, withTimeout,
@@ -16,6 +16,7 @@ import type { Connection } from './cdp/connection.ts';
 
 interface Settings {
   readonly dir: string;
+  readonly downloadRoot?: string | undefined;
   readonly downloads?: LeaseDownloads | undefined;
   readonly unserved?: string | undefined;
   readonly emit: (event: EngineEvent) => void;
@@ -39,6 +40,7 @@ export interface DownloadWait {
 export class CdpDownloadManager {
   private readonly claimed = new Set<string>();
   private configured: Promise<string> | undefined;
+  private scratch: string | undefined;
 
   constructor(
     private readonly connection: Connection,
@@ -58,11 +60,16 @@ export class CdpDownloadManager {
   }
 
   private async enable(): Promise<string> {
-    const downloadPath = this.settings.downloads?.dir ?? await mkdtemp(path.join(this.settings.dir, 'browser-downloads-'));
+    const downloadPath = this.settings.downloads?.dir ?? this.scratch ?? await mkdtemp(path.join(this.settings.downloadRoot ?? this.settings.dir, 'browser-downloads-'));
+    if (this.settings.downloads === undefined) this.scratch = downloadPath;
     await this.connection.root.send('Browser.setDownloadBehavior', {
       ...this.context, behavior: 'allowAndName', downloadPath, eventsEnabled: true,
     });
     return downloadPath;
+  }
+
+  async dispose(): Promise<void> {
+    if (this.scratch !== undefined) await rm(this.scratch, { recursive: true, force: true }).catch(() => undefined);
   }
 
   async collectDownloads(

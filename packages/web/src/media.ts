@@ -1,6 +1,6 @@
 import { describe } from './support.ts';
 
-/** User preferences a page reads through `@media` rules and `matchMedia`, as Playwright's `emulateMedia` sets them. */
+/** User preferences a page reads through `@media` rules and `matchMedia`. */
 export interface WebMedia {
   /** `prefers-color-scheme`: `'light'`, `'dark'`, or `'no-preference'`. */
   readonly colorScheme?: 'light' | 'dark' | 'no-preference';

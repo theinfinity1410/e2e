@@ -1,6 +1,5 @@
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,7 +7,6 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { EngineError, TestError, withTimeout, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
 import { CLOSED_SHADOW_ROOTS_KEY, REGISTRY_KEY } from '@e2e-dev/dom';
-import { chromium, firefox, webkit } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CdpPageLogTracker, installCdpAppLog } from '../../src/chromium/app-log.ts';
 import type { Connection, Session } from '../../src/chromium/cdp/connection.ts';
@@ -26,10 +24,10 @@ import { TargetRouter } from '../../src/chromium/targets.ts';
 import { VideoRecorder } from '../../src/chromium/video.ts';
 import { web } from '../../src/index.ts';
 import * as install from '../../src/install.ts';
-import { selectorNode } from '../../src/locators.ts';
-import { parseStorageState, restoreStorage, serializeStorageState } from '../../src/storage-state.ts';
+import { selectorNode } from '../helpers/locators.ts';
+import { parseStorageState, serializeStorageState } from '../../src/storage-state.ts';
 import { BackgroundHandlers } from '../../src/support.ts';
-import { chromiumOf, driverOf, openHandle, startWorker, testPage } from '../helpers/harness.ts';
+import { chromiumOf, driverOf, fakeChromium, openHandle, startWorker, testPage } from '../helpers/harness.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { blobBytes, decodePng } from '../helpers/png.ts';
 
@@ -251,18 +249,16 @@ afterAll(async () => {
 });
 
 describe('direct Chromium services', () => {
-  it.each([false, '/headless-shell'] as const)('probes the build that failed to launch with shell %s', async (executable) => {
+  it('probes the headless build that failed to launch', async () => {
     const cause = new EngineError('ENGINE_FAILURE', 'Chromium exited before it answered', { retryable: false });
     using start = vi.spyOn(launch, 'launchChromium').mockRejectedValueOnce(cause);
-    using shell = vi.spyOn(install, 'installedExecutable').mockResolvedValue(executable);
     using probe = vi.spyOn(install, 'missingBrowserLibraries').mockResolvedValueOnce(['libnss3.so']);
     await expect(startWorker()).rejects.toMatchObject({
       cause, code: 'ENGINE_FAILURE',
       message: expect.stringMatching(/libnss3\.so.*npx @e2e-dev\/web install chromium --with-deps.*\nlaunch error: Chromium exited/),
     });
     expect(start).toHaveBeenCalledOnce();
-    expect(shell).toHaveBeenCalledWith('chromium', process.env, false);
-    expect(probe).toHaveBeenCalledWith('chromium', process.env, !executable, expect.anything());
+    expect(probe).toHaveBeenCalledWith('chromium', process.env, false, expect.anything());
   });
 
   it('closes the remaining tabs even when the first close fails', async () => {
@@ -542,6 +538,9 @@ describe('direct Chromium services', () => {
     await manager.removeRoutes('/fixture');
     await manager.addRoute('/fixture', (route) => route.fulfill({ path: 'fixture.json' }), call());
     expect(await evaluate("fetch('/fixture').then(async r=>[r.headers.get('content-type'),await r.json()])")).toEqual(['application/json', [2]]);
+    await writeFile(path.join(dir, 'setup.exe'), 'MZ');
+    await manager.addRoute('/setup', (route) => route.fulfill({ path: 'setup.exe' }), call());
+    expect(await evaluate("fetch('/setup').then(r=>r.headers.get('content-type'))")).toBe('application/x-msdownload');
     await manager.addRoute('/rewrite', (route) => route.continue({
       url: '/echo', method: 'PUT', headers: { 'X-Keep': 'yes', 'X-Gate': 'wrong', 'x-drop': undefined }, postData: 'body',
     }), call());
@@ -1168,77 +1167,6 @@ describe('direct Chromium services', () => {
     });
   });
 
-  it('restores Chromium-extended IndexedDB records (views, holes, invalid dates, literal hole entries) through Playwright restoreStorage()', async () => {
-    await navigate(session);
-    await evaluate(`new Promise((resolve, reject) => {
-      const open = indexedDB.open('pw-compat');
-      open.onupgradeneeded = () => {
-        const ab = new Uint8Array([10, 20, 30, 40]).buffer;
-        const slice = new Uint8Array(ab, 1, 2);
-        const sparse = new Array(3);
-        sparse[0] = 'a';
-        sparse[2] = 'c';
-        const when = new Date(1700000000000);
-        open.result.createObjectStore('views').add(
-          { ab, slice, same: slice, badDate: new Date(Number.NaN), status: 'hole', map: new Map([['kind', 'hole']]), sparse, when, byDate: new Map([[when, 'meeting']]) },
-          'key',
-        );
-      };
-      open.onsuccess = () => { open.result.close(); resolve(true); };
-      open.onerror = () => reject(open.error);
-    })`);
-    const pwSaved = await exportStorageState(connection, contextId, [session]);
-    const browserTypes = [
-      ...(existsSync(firefox.executablePath()) ? [firefox] : []),
-      ...(existsSync(webkit.executablePath()) ? [webkit] : []),
-      chromium,
-    ];
-    for (const browserType of browserTypes) {
-      const pwBrowser = await browserType.launch({ headless: true });
-      try {
-        const pwContext = await pwBrowser.newContext();
-        await restoreStorage(pwContext, parseStorageState(await serializeStorageState(pwSaved).text()));
-        const pwPage = await pwContext.newPage();
-        await pwPage.goto(app.origin);
-        const readBack = await pwPage.evaluate(() => new Promise((resolve, reject) => {
-          const open = indexedDB.open('pw-compat');
-          open.addEventListener('success', () => {
-            const req = open.result.transaction('views').objectStore('views').get('key');
-            req.addEventListener('success', () => {
-              const v = req.result;
-              resolve({
-                ab: [...new Uint8Array(v.ab)],
-                slice: [...v.slice],
-                same: [...v.same],
-                badDateIsNaN: v.badDate instanceof Date && Number.isNaN(v.badDate.getTime()),
-                status: v.status,
-                mapKind: v.map.get('kind'),
-                sparse: [v.sparse[0], v.sparse[1], v.sparse[2]],
-                sparseLen: v.sparse.length,
-                dateKey: [...v.byDate.keys()].map((key) => key instanceof Date && key.getTime() === v.when.getTime()),
-              });
-            });
-            req.addEventListener('error', () => reject(req.error));
-          });
-          open.addEventListener('error', () => reject(open.error));
-        }));
-        expect(readBack).toEqual({
-          ab: [10, 20, 30, 40],
-          slice: [20, 30],
-          same: [20, 30],
-          badDateIsNaN: true,
-          status: 'hole',
-          mapKind: 'hole',
-          sparse: ['a', undefined, 'c'],
-          sparseLen: 3,
-          dateKey: [true],
-        });
-      } finally {
-        await pwBrowser.close();
-      }
-    }
-  });
-
   it('rejects unsupported kinds without echoing snapshot text, invalid Base64, bad refs, null offsets, and misaligned lengths with SESSION_INVALID', async () => {
     const makeSnapshot = (valueEncoded: unknown) => parseStorageState(JSON.stringify({
       format: 'playwright-storage-state',
@@ -1276,24 +1204,10 @@ describe('direct Chromium services', () => {
     const target = await context();
     for (const snapshot of Object.values(cases)) {
       await expect(importStorageState(connection, target, snapshot)).rejects.toMatchObject({ code: 'SESSION_INVALID' });
-      const setStorageState = vi.fn();
-      await expect(restoreStorage({ setStorageState } as never, snapshot)).rejects.toMatchObject({ code: 'SESSION_INVALID' });
-      expect(setStorageState).not.toHaveBeenCalled();
     }
     const secretKind = makeSnapshot({ ta: { k: 'secret-kind-token', b: Buffer.from([1, 2]).toString('base64') } });
-    const dvSnap = makeSnapshot({ ta: { k: 'dv', b: Buffer.from([1, 2]).toString('base64') } });
-    const blobSnap = makeSnapshot({ id: 1, blob: { b: Buffer.from([1, 2]).toString('base64'), type: 'application/octet-stream' } });
-    for (const snapshot of [secretKind, dvSnap, blobSnap]) {
-      const setStorageState = vi.fn();
-      const err = await restoreStorage({ setStorageState } as never, snapshot).catch((caught: unknown) => caught);
-      expect(err).toMatchObject({ code: 'SESSION_INVALID' });
-      expect((err as Error).message).not.toContain('secret-kind-token');
-      expect(setStorageState).not.toHaveBeenCalled();
-    }
-    const largeSnapshot = makeSnapshot({ ab: { b: Buffer.alloc(8 * 1024 * 1024).toString('base64') } });
-    const forwardLarge = vi.fn(async () => undefined);
-    await expect(restoreStorage({ setStorageState: forwardLarge } as never, largeSnapshot)).resolves.toBeUndefined();
-    expect(forwardLarge).toHaveBeenCalledTimes(1);
+    const failure: unknown = await importStorageState(connection, target, secretKind).catch((caught: unknown) => caught);
+    expect(failure).toMatchObject({ code: 'SESSION_INVALID', message: expect.not.stringContaining('secret-kind-token') });
   });
 
   it('excludes third-party and unverified live frames from storage export while keeping first-party tabs', async () => {
@@ -1486,6 +1400,63 @@ process.stdin.on('end', () => {
       await surface.perform(input!.ref, { kind: 'setInputFiles', paths: [file] }, call());
       expect(send.mock.calls.some(([method]) => method === 'DOM.setFileInputFiles')).toBe(false);
       expect(await tab.evaluate("document.getElementById('file').files[0].text()")).toBe('uploaded');
+    } finally {
+      await worker.dispose({ signal: AbortSignal.timeout(10_000) });
+    }
+  });
+
+  it('uploads through the directory a sandboxed browser shares and empties it even when the context does not close', async () => {
+    const shared = await mkdtemp(path.join(dir, 'shared-'));
+    const browser = await launch.launchChromium({ headed: false, chromiumSandbox: false, timeoutMs: 20_000 });
+    using start = vi.spyOn(launch, 'launchChromium').mockResolvedValueOnce({ ...browser, downloadRoot: shared });
+    const { worker } = await startWorker({ app: { url: app.origin } });
+    expect(start).toHaveBeenCalledOnce();
+    try {
+      const opened = await openHandle(worker);
+      const surface = chromiumOf(opened.handle);
+      const tab = await testPage(surface);
+      await tab.setContent('<input id="files" type="file" multiple><input id="folder" type="file" webkitdirectory>');
+      const source = await mkdtemp(path.join(dir, 'source-'));
+      for (const name of ['a', 'b']) {
+        await mkdir(path.join(source, name));
+        await writeFile(path.join(source, name, 'same.txt'), name);
+      }
+      const posix = process.platform !== 'win32';
+      if (posix) {
+        await symlink(path.join(source, 'b', 'same.txt'), path.join(source, 'a', 'linked.txt'));
+        await symlink(path.join(source, 'b'), path.join(source, 'a', 'linked-dir'));
+      }
+      using send = vi.spyOn(surface.target(undefined).page.session, 'send');
+      const upload = async (selector: string, paths: string[]) => {
+        const [input] = await surface.locate(selectorNode(selector), call());
+        await surface.perform(input!.ref, { kind: 'setInputFiles', paths }, call());
+        return tab.evaluate<string[][]>(`Promise.all([...document.querySelector('${selector}').files].map(async (file) => [file.webkitRelativePath || file.name, await file.text()])).then((files) => files.sort())`);
+      };
+      expect(await upload('#files', ['a', 'b'].map((name) => path.join(source, name, 'same.txt')))).toEqual([['same.txt', 'a'], ['same.txt', 'b']]);
+      expect(await upload('#folder', [path.join(source, 'a')])).toEqual(posix ? [['a/linked.txt', 'b'], ['a/same.txt', 'a']] : [['a/same.txt', 'a']]);
+      const sent = send.mock.calls.flatMap(([method, params]) => (method === 'DOM.setFileInputFiles' ? (params as { files: string[] }).files : []));
+      expect(sent).toHaveLength(3);
+      expect(sent.filter((file) => !file.startsWith(`${shared}${path.sep}`))).toEqual([]);
+
+      expect(await readdir(shared)).toHaveLength(2);
+      const original = browser.connection.send.bind(browser.connection);
+      using commands = vi.spyOn(browser.connection, 'send').mockImplementation((method, params, sessionId) => (
+        method === 'Target.disposeBrowserContext' ? Promise.reject(new Error('the context is stuck')) : original(method, params, sessionId)
+      ));
+      await opened.close();
+      expect(commands).toHaveBeenCalledWith('Target.disposeBrowserContext', expect.anything(), '');
+      expect(await readdir(shared)).toEqual([]);
+    } finally {
+      await worker.dispose({ signal: AbortSignal.timeout(10_000) });
+    }
+  });
+
+  it('refuses touch emulation once the connected browser turns out not to be Chromium', async () => {
+    using connect = vi.spyOn(launch, 'connectChromium').mockResolvedValue({ ...fakeChromium('default'), browser: 'firefox' });
+    const { worker } = await startWorker({ app: { url: app.origin }, connect: { cdpEndpoint: () => 'ws://127.0.0.1:1' }, touchscreen: true });
+    try {
+      await expect(openHandle(worker)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('the connected browser is Firefox') });
+      expect(connect).toHaveBeenCalledOnce();
     } finally {
       await worker.dispose({ signal: AbortSignal.timeout(10_000) });
     }

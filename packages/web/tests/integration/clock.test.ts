@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineCall } from '@e2e-dev/core/engine';
 import { type BrowserClock, type WebEngine } from '../../src/index.ts';
-import { selectorNode } from '../../src/locators.ts';
+import { selectorNode } from '../helpers/locators.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { focusOpened, testPage, driverOf, call, openHandle, startWorker, type Driver, type AnySurface } from '../helpers/harness.ts';
 

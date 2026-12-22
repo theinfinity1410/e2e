@@ -1,139 +1,48 @@
-import type { Browser } from 'playwright-core';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { BrowserConnection, defaultChromiumSandbox, type BrowserAcquireOptions } from '../../src/browser-connection.ts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defaultChromiumSandbox } from '../../src/browser-connection.ts';
+import { launchChromium } from '../../src/chromium/launch.ts';
 import { web } from '../../src/engine.ts';
 
-const chromiumLaunch = vi.hoisted(() => vi.fn());
-const firefoxLaunch = vi.hoisted(() => vi.fn());
-const webkitLaunch = vi.hoisted(() => vi.fn());
-vi.mock('playwright-core', () => ({
-  chromium: { launch: chromiumLaunch },
-  firefox: { launch: firefoxLaunch },
-  webkit: { launch: webkitLaunch },
-  selectors: { register: vi.fn() },
+const executable = vi.hoisted(() => ({ path: '' }));
+vi.mock('../../src/install.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/install.ts')>()),
+  runnableExecutable: async () => ({ executable: executable.path, fullBuild: false }),
 }));
 
-function fakeBrowser(connected: () => boolean = () => true) {
-  const close = vi.fn(async () => undefined);
-  return { browser: { isConnected: connected, close } as unknown as Browser, close };
-}
-
-function launch(chromiumSandbox: boolean, overrides: Partial<BrowserAcquireOptions> = {}): BrowserAcquireOptions {
-  return { name: 'chromium', headed: false, timeoutMs: 1_000, chromiumSandbox, ...overrides };
-}
-
-function launchOf(type: ReturnType<typeof vi.fn>): Record<string, unknown> {
-  const calls = (type as unknown as { mock: { calls: unknown[][] } }).mock.calls;
-  expect(calls).toHaveLength(1);
-  return calls[0]![0] as Record<string, unknown>;
-}
-
-describe('BrowserConnection', () => {
-  beforeEach(() => {
-    chromiumLaunch.mockReset();
-    firefoxLaunch.mockReset();
-    webkitLaunch.mockReset();
+describe.skipIf(process.platform === 'win32')('a Chromium that exits at launch', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
-  it('launches chromium with the sandbox on when asked', async () => {
-    const { browser } = fakeBrowser();
-    chromiumLaunch.mockResolvedValue(browser);
-    const connection = new BrowserConnection();
-    await connection.acquire(launch(true));
-    expect(launchOf(chromiumLaunch)).toEqual({
-      headless: true,
-      timeout: 1_000,
-      handleSIGINT: false,
-      handleSIGTERM: false,
-      handleSIGHUP: false,
-      chromiumSandbox: true,
-    });
-    await connection.dispose();
-  });
-
-  it('launches chromium with the sandbox off when asked', async () => {
-    const { browser } = fakeBrowser();
-    chromiumLaunch.mockResolvedValue(browser);
-    const connection = new BrowserConnection();
-    await connection.acquire(launch(false));
-    expect(launchOf(chromiumLaunch)).toMatchObject({ chromiumSandbox: false });
-    await connection.dispose();
-  });
-
-  it('keeps the sandbox on when a waiter joins a relaunch that is still in flight', async () => {
-    let connected = true;
-    const { browser: first } = fakeBrowser(() => connected);
-    const { browser: third } = fakeBrowser();
-    chromiumLaunch
-      .mockResolvedValueOnce(first)
-      .mockImplementationOnce(
-        () =>
-          new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error('browserType.launch: Chromium sandboxing failed!')), 20);
-          }),
-      )
-      .mockResolvedValueOnce(third);
-    const connection = new BrowserConnection();
-    await connection.acquire(launch(true));
-    connected = false;
-    const relaunch = connection.acquire(launch(true));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const waiter = connection.acquire(launch(true));
-    const [relaunchResult, waiterResult] = await Promise.allSettled([relaunch, waiter]);
-    expect(relaunchResult.status).toBe('rejected');
-    expect(waiterResult.status).toBe('fulfilled');
-    expect(chromiumLaunch).toHaveBeenCalledTimes(3);
-    expect(chromiumLaunch.mock.calls.map((call) => (call[0] as { chromiumSandbox: unknown }).chromiumSandbox)).toEqual([true, true, true]);
-    await connection.dispose();
-  });
-
-  it('turns a sandbox launch failure into an error naming the option', async () => {
-    chromiumLaunch.mockRejectedValueOnce(
-      new Error(
-        'browserType.launch: Target page, context or browser has been closed\n' +
-          'Chromium sandboxing failed!\n' +
-          'Call log:\n' +
-          '  - launching Chromium with --no-sandbox --flag-a --flag-b',
-      ),
+  function launchPrinting(script: string, chromiumSandbox: boolean): Promise<unknown> {
+    const dir = mkdtempSync(path.join(tmpdir(), 'e2e-fake-chromium-'));
+    dirs.push(dir);
+    executable.path = path.join(dir, 'chromium');
+    writeFileSync(executable.path, `#!/bin/sh\n${script}\nexit 1\n`, { mode: 0o755 });
+    return launchChromium({ headed: false, chromiumSandbox, timeoutMs: 10_000 }).then(
+      async (browser) => {
+        await browser.close();
+        throw new Error('the fake browser launched');
+      },
+      (cause: unknown) => cause,
     );
-    const connection = new BrowserConnection();
-    let error: (Error & { code?: unknown; cause?: unknown; retryable?: unknown }) | undefined;
-    try {
-      await connection.acquire(launch(true));
-    } catch (caught) {
-      error = caught as Error & { code?: unknown; cause?: unknown; retryable?: unknown };
-    }
-    expect(error?.code).toBe('ENGINE_FAILURE');
-    expect(error?.retryable).toBe(false);
-    expect(error?.message).toContain('web({ chromiumSandbox: false })');
-    expect(error?.message).not.toContain('Call log');
-    expect(error?.message).not.toContain('--flag-a');
-    expect(error?.cause).toBeUndefined();
-    await connection.dispose();
+  }
+
+  it('turns a sandbox failure into an error naming the option, without the browser output', async () => {
+    const failure = await launchPrinting('echo "[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! secret-output" >&2', true);
+    expect(failure).toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringContaining('web({ chromiumSandbox: false })') });
+    expect((failure as Error).message).not.toContain('secret-output');
   });
 
-  it('passes any other launch failure through unchanged', async () => {
-    const failure = new Error('browserType.launch: executable does not exist');
-    chromiumLaunch.mockRejectedValueOnce(failure);
-    const connection = new BrowserConnection();
-    await expect(
-      connection.acquire(launch(true)),
-    ).rejects.toBe(failure);
-    await connection.dispose();
-  });
-
-  it('does not pass the chromium-only option to firefox or webkit', async () => {
-    const { browser } = fakeBrowser();
-    firefoxLaunch.mockResolvedValue(browser);
-    webkitLaunch.mockResolvedValue(browser);
-    const connection = new BrowserConnection();
-    await connection.acquire(launch(true, { name: 'firefox' }));
-    await connection.dispose();
-    expect(launchOf(firefoxLaunch)).not.toHaveProperty('chromiumSandbox');
-    const second = new BrowserConnection();
-    await second.acquire(launch(true, { name: 'webkit' }));
-    await second.dispose();
-    expect(launchOf(webkitLaunch)).not.toHaveProperty('chromiumSandbox');
+  it('passes --no-sandbox only when asked, and keeps what the browser printed for any other failure', async () => {
+    const [on, off] = await Promise.all([true, false].map((sandbox) => launchPrinting('echo "missing display" "$@" >&2', sandbox)));
+    for (const failure of [on, off]) expect(failure).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('missing display') });
+    expect((on as Error).message).not.toContain('--no-sandbox');
+    expect((off as Error).message).toContain('--no-sandbox');
   });
 });
 

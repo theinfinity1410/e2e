@@ -169,7 +169,6 @@ const STARTUP: readonly { readonly dir: string; readonly entry: string; readonly
   { dir: 'acp', entry: 'index.ts', lazy: ['@agentclientprotocol/sdk', '@modelcontextprotocol/server'] },
   { dir: 'limrun', entry: 'index.ts', lazy: ['@limrun/api'] },
   { dir: 'argent-cloud', entry: 'index.ts', lazy: ['agent-device'] },
-  { dir: 'web', entry: 'index.ts', lazy: ['playwright-core'] },
   { dir: 'core', entry: 'core/index.ts', lazy: ['@swc/anyfiles-image', 'ai', 'zod'] },
 ];
 

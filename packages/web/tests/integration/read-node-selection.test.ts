@@ -1,39 +1,25 @@
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { SemanticNode } from '@e2e-dev/core/engine';
-import { captureDocument } from '../../src/observation.ts';
-import { Published } from '../helpers/published.ts';
+import { testIdSelector, openDomPage, type DomPage } from '../helpers/dom-page.ts';
+import { call } from '../helpers/harness.ts';
+import { testIdNode } from '../helpers/locators.ts';
 
-let browser: Browser;
-let page: Page;
+let page: DomPage;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
-  page = await browser.newPage();
+  page = await openDomPage();
 });
 
 afterAll(async () => {
-  await browser.close();
+  await page?.close();
 });
 
-async function captureByTestId(): Promise<Map<string | undefined, SemanticNode>> {
-  let nextId = 1;
-  const published = new Published();
-  const { tree } = await captureDocument(
-    {
-      testIdAttribute: 'data-testid', base64Transfer: true,
-      site: undefined,
-      reserveIds: (count) => { const first = nextId; nextId += count; return first; },
-      commit: published.commit,
-    },
-    page,
-    { framePath: [], budget: 100, deadline: Date.now() + 10_000, signal: new AbortController().signal },
-  );
-  published.dispose();
-  const nodes: SemanticNode[] = [];
-  const walk = (node: SemanticNode) => { nodes.push(node); for (const child of node.children ?? []) walk(child); };
-  walk(tree);
-  return new Map(nodes.map((node) => [node.testId, node]));
+async function press(key: string): Promise<void> {
+  await page.handle.keyboard.press({ key }, call());
+}
+
+async function click(testId: string): Promise<void> {
+  const [node] = await page.locate(testIdNode(testId));
+  await page.handle.perform(node!.ref, { kind: 'tap' }, call());
 }
 
 describe('selection', () => {
@@ -45,32 +31,38 @@ describe('selection', () => {
       <input type="password" data-testid="secret" value="hunter2">
     `);
 
-    await page.getByTestId('field').focus();
-    await page.getByTestId('field').evaluate((el: HTMLInputElement) => el.setSelectionRange(8, 16));
-    let nodes = await captureByTestId();
+    await page.on(testIdSelector('field'), (el) => {
+      el.focus();
+      (el as HTMLInputElement).setSelectionRange(8, 16);
+    });
+    let nodes = await page.nodesByTestId();
     expect(nodes.get('field')).toMatchObject({ value: 'release approved', selection: 'approved', states: { focused: true } });
     expect(nodes.get('note')?.selection).toBeUndefined();
     expect(nodes.get('editor')?.selection).toBeUndefined();
 
-    await page.getByTestId('note').focus();
-    await page.getByTestId('note').evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 10));
-    nodes = await captureByTestId();
+    await page.on(testIdSelector('note'), (el) => {
+      el.focus();
+      (el as HTMLTextAreaElement).setSelectionRange(6, 10);
+    });
+    nodes = await page.nodesByTestId();
     expect(nodes.get('note')?.selection).toBe('line');
     expect(nodes.get('field')?.selection).toBeUndefined();
 
-    await page.getByTestId('editor').click();
-    await page.keyboard.press('End');
-    nodes = await captureByTestId();
+    await click('editor');
+    await press('End');
+    nodes = await page.nodesByTestId();
     expect(nodes.get('editor')).toMatchObject({ role: 'textbox', value: 'release approved', states: { focused: true } });
     expect(nodes.get('editor')?.selection).toBeUndefined();
 
-    for (let index = 0; index < 'approved'.length; index += 1) await page.keyboard.press('Shift+ArrowLeft');
-    nodes = await captureByTestId();
+    for (let index = 0; index < 'approved'.length; index += 1) await press('Shift+ArrowLeft');
+    nodes = await page.nodesByTestId();
     expect(nodes.get('editor')?.selection).toBe('approved');
 
-    await page.getByTestId('secret').focus();
-    await page.getByTestId('secret').evaluate((el: HTMLInputElement) => el.select());
-    nodes = await captureByTestId();
+    await page.on(testIdSelector('secret'), (el) => {
+      el.focus();
+      (el as HTMLInputElement).select();
+    });
+    nodes = await page.nodesByTestId();
     expect(nodes.get('secret')?.states?.secure).toBe(true);
     expect(nodes.get('secret')?.value).toBeUndefined();
     expect(nodes.get('secret')?.selection).toBeUndefined();
@@ -84,11 +76,11 @@ describe('selection', () => {
       </script>
     `);
 
-    await page.getByTestId('editor').click();
-    await page.keyboard.press('End');
-    expect((await captureByTestId()).get('editor')?.selection).toBeUndefined();
+    await click('editor');
+    await press('End');
+    expect((await page.nodesByTestId()).get('editor')?.selection).toBeUndefined();
 
-    await page.keyboard.press('ControlOrMeta+a');
-    expect((await captureByTestId()).get('editor')).toMatchObject({ value: 'Ocean blue', selection: 'Ocean blue', states: { focused: true } });
+    await press('ControlOrMeta+a');
+    expect((await page.nodesByTestId()).get('editor')).toMatchObject({ value: 'Ocean blue', selection: 'Ocean blue', states: { focused: true } });
   });
 });

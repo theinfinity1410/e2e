@@ -202,7 +202,7 @@ void describe('agentDevicePins', () => {
   });
 
   void it('ignores packages that do not drive agent-device', () => {
-    const { problems, pinned } = agentDevicePins([engine, { name: '@e2e-dev/web', dependencies: { 'playwright-core': '1.65.1' } }], history);
+    const { problems, pinned } = agentDevicePins([engine, { name: '@e2e-dev/web', dependencies: { '@e2e-dev/dom': 'workspace:*' } }], history);
     assert.deepEqual(problems, []);
     assert.deepEqual(pinned, ['@e2e-dev/mobile']);
   });

@@ -38,8 +38,7 @@ Redaction matches strings, and screenshots mask secure fields only:
 - **Request credentials.** `app.headers` are sent on every request that starts
   at the app's origin or one in `app.credentialOrigins` (even requests started
   by a third-party page), and stay on redirects to any origin. `app.basicAuth`
-  answers a `401` from those origins, and on WebKit from any origin when one
-  of them uses a default port or an IPv6 host. See
+  answers a `401` from those origins only. See
   [request credentials](/reference/security#request-credentials).
 - **Committed recordings.** Cache entries store typed values verbatim, except
   secret fills. They aren't signed and replay with your permissions, so
@@ -86,8 +85,11 @@ opt out, [telemetry](/telemetry) at `eu.i.posthog.com`. There is no crash
 reporting. A CLI command on a terminal checks `registry.npmjs.org` for a
 newer release at most once a day, `e2e feedback` checks before each
 report unless `--allow-outdated`, and `e2e upgrade` reads the versions of
-the e2e packages the project lists. Integrations such as Kernel, Expo Simulators, Limrun, and smol add
-their own destinations, listed with the rest under
+the e2e packages the project lists.
+
+The web engine downloads missing builds from Chrome for Testing (Chromium)
+and `downloads.e2e.com` (Firefox and WebKit). For those hosts and
+integration destinations, see
 [Outbound connections](/reference/security#outbound-connections).
 
 ## Report a vulnerability

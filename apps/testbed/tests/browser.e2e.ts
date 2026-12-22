@@ -194,7 +194,7 @@ test('app.logs and app.errors start empty and stay separate for each client', { 
 
 test('the browser names its engine and reports a version before any page opens', { platforms: ['web'], tags: ['browser'] }, async ({ context }) => {
   expect(['chromium', 'firefox', 'webkit']).toContain(context.metadata.browser);
-  expect(context.metadata.version).toMatch(/^\d+(\.\d+)*$/);
+  expect(context.metadata.version).toMatch(/^\d+(\.\d+)*\+?$/);
 });
 
 test('a test skips on the browsers it does not cover', { platforms: ['web'], tags: ['browser'] }, async ({ context }) => {

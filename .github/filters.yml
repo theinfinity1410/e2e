@@ -50,7 +50,8 @@ web:
 # names this file and the workflow.
 web-crosscheck:
   - 'packages/web/tests/crosscheck/**'
-  - 'packages/web/tests/helpers/published.ts'
+  - 'packages/web/tests/helpers/dom-page.ts'
+  - 'packages/web/tests/helpers/harness.ts'
   - 'packages/web/tests/integration/crosscheck.test.ts'
 
 mobile:

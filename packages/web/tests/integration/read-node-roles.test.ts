@@ -1,49 +1,22 @@
-import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
-import { captureDocument } from '../../src/observation.ts';
-import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
 import { call, openHandle, startWorker, testPage, type AnySurface, type AnyWorker, type OpenedHandle } from '../helpers/harness.ts';
-import { Published } from '../helpers/published.ts';
+import { flatten, openDomPage, testIdSelector, type DomPage } from '../helpers/dom-page.ts';
+import { roleNode, testIdNode } from '../helpers/locators.ts';
 
-let browser: Browser;
-let page: Page;
+let page: DomPage;
 
 beforeAll(async () => {
-  browser = await chromium.launch();
-  page = await browser.newPage();
+  page = await openDomPage();
 });
 
 afterAll(async () => {
-  await browser.close();
+  await page?.close();
 });
 
-async function capture() {
-  let nextId = 1;
-  const published = new Published();
-  const captured = await captureDocument(
-    {
-      testIdAttribute: 'data-testid', base64Transfer: true,
-      site: undefined,
-      reserveIds: (count) => { const first = nextId; nextId += count; return first; },
-      commit: published.commit,
-    },
-    page,
-    { framePath: [], budget: 200, deadline: Date.now() + 10_000, signal: new AbortController().signal },
-  );
-  published.dispose();
-  return captured;
-}
-
-function flatten(node: SemanticNode, out: SemanticNode[] = []): SemanticNode[] {
-  out.push(node);
-  for (const child of node.children ?? []) flatten(child, out);
-  return out;
-}
-
 async function rolesByTestId(): Promise<Map<string, SemanticNode>> {
-  const { tree } = await capture();
-  return new Map(flatten(tree).filter((node) => node.testId !== undefined).map((node) => [node.testId!, node]));
+  const { root } = await page.observe();
+  return new Map(flatten(root).filter((node) => node.testId !== undefined).map((node) => [node.testId!, node]));
 }
 
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAAAAAAALAAAAAABAAEAAAIBRAA7';
@@ -68,8 +41,8 @@ describe('role mapping', () => {
     expect(nodes.get('grid-cell')).toMatchObject({ role: 'gridcell', name: 'Cell' });
     expect(nodes.has('nbsp')).toBe(true);
     expect(nodes.get('nbsp')?.role).toBeUndefined();
-    expect(await page.getByRole('button').allTextContents()).toEqual(['Save', 'Submit', 'Continue']);
-    expect(await page.getByRole('gridcell').allTextContents()).toEqual(['Cell']);
+    expect(await page.testIds(roleNode('button'))).toEqual(['fallback', 'native', 'first']);
+    expect(await page.testIds(roleNode('gridcell'))).toEqual(['grid-cell']);
   });
 
   it('reads role, expanded, pressed, and disabled without case sensitivity', async () => {
@@ -100,16 +73,15 @@ describe('role mapping', () => {
     expect(nodes.get('tabpanel-header')?.role).toBe('banner');
     expect(nodes.get('tabpanel-footer')?.role).toBe('contentinfo');
     expect(nodes.get('page-header')?.role).toBe('banner');
-    expect(await page.getByRole('button', { name: 'Save' }).count()).toBe(1);
-    expect(await page.getByRole('menuitem', { name: 'File' }).count()).toBe(1);
-    expect(await page.getByRole('button', { expanded: true }).allTextContents()).toEqual(['Menu']);
-    expect(await page.getByRole('button', { pressed: true }).allTextContents()).toEqual(['Bold']);
-    expect(await page.getByRole('button', { name: 'Delete' }).isDisabled()).toBe(true);
+    expect(await page.locate(roleNode('button', 'Save'))).toHaveLength(1);
+    expect(await page.locate(roleNode('menuitem', 'File'))).toHaveLength(1);
+    expect((await page.locate(roleNode('button', undefined, { states: { expanded: true } }))).map((node) => node.name)).toEqual(['Menu']);
+    expect((await page.locate(roleNode('button', undefined, { states: { pressed: true } }))).map((node) => node.name)).toEqual(['Bold']);
+    expect((await page.locate(roleNode('button', 'Delete'))).map((node) => node.states?.disabled)).toEqual([true]);
   });
 
   it.each(['open', 'closed'] as const)('scopes nested shadow landmarks to their outer article (%s)', async (mode) => {
     await page.setContent('<article><div id="card"></div></article><div id="page"></div>');
-    await page.evaluate(CLOSED_SHADOW_ROOTS_INIT_SCRIPT);
     await page.evaluate((shadowMode) => {
       const card = document.querySelector('#card')!.attachShadow({ mode: shadowMode });
       card.innerHTML = '<div id="nested"></div>';
@@ -125,8 +97,8 @@ describe('role mapping', () => {
     expect(nodes.get('card-footer')?.role).toBeUndefined();
     expect(nodes.get('page-header')?.role).toBe('banner');
     expect(nodes.get('page-footer')?.role).toBe('contentinfo');
-    expect(await page.getByRole('banner').count()).toBe(mode === 'open' ? 1 : 0);
-    expect(await page.getByRole('contentinfo').count()).toBe(mode === 'open' ? 1 : 0);
+    expect(await page.testIds(roleNode('banner'))).toEqual(['page-header']);
+    expect(await page.testIds(roleNode('contentinfo'))).toEqual(['page-footer']);
   });
 
   it('reports ARIA img as image, alongside the img element', async () => {
@@ -141,9 +113,9 @@ describe('role mapping', () => {
     expect(nodes.get('picture')).toMatchObject({ role: 'image', name: 'Logo' });
     expect(nodes.get('drawn')).toMatchObject({ role: 'image', name: 'Chart' });
     expect(nodes.get('vector')).toMatchObject({ role: 'image', name: 'Icon' });
-    const { tree } = await capture();
-    expect(flatten(tree).filter((node) => node.role === 'image').map((node) => node.name)).toEqual(['Logo', 'Chart', 'Icon']);
-    expect(flatten(tree).some((node) => node.role === 'presentation')).toBe(false);
+    const { root } = await page.observe();
+    expect(flatten(root).filter((node) => node.role === 'image').map((node) => node.name)).toEqual(['Logo', 'Chart', 'Icon']);
+    expect(flatten(root).some((node) => node.role === 'presentation')).toBe(false);
   });
 
   it('infers row headers from data-cell neighbors and respects explicit scopes', async () => {
@@ -164,11 +136,11 @@ describe('role mapping', () => {
       'scoped-column': 'columnheader', 'scoped-row': 'rowheader', 'empty-data': 'columnheader',
       'child-data': 'rowheader', single: undefined, 'single-column': 'columnheader',
     });
-    expect(await page.getByRole('rowheader').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid'))))
+    expect(await page.testIds(roleNode('rowheader')))
       .toEqual(['row', 'last-row', 'scoped-row', 'child-data']);
   });
 
-  it('reports an inline svg as an image, named by its title child, as Playwright does', async () => {
+  it('reports an inline svg as an image, named by its title child', async () => {
     await page.setContent(`
       <input aria-label="Message">
       <div class="send-btn"><svg viewBox="0 0 24 24" width="24" height="24" data-testid="bare"><path d="M2 3 L22 12 L2 21 Z"/></svg></div>
@@ -186,14 +158,14 @@ describe('role mapping', () => {
     expect(nodes.has('decorative')).toBe(false);
     expect(nodes.get('home')).toMatchObject({ role: 'link' });
     expect(nodes.get('home')?.name).toBeUndefined();
-    const { tree } = await capture();
-    expect(flatten(tree).filter((node) => node.role === 'presentation' || node.role === 'none')).toEqual([]);
-    expect(await page.getByRole('img').evaluateAll((els) => els.map((el) => el.getAttribute('data-testid'))))
+    const { root } = await page.observe();
+    expect(flatten(root).filter((node) => node.role === 'presentation' || node.role === 'none')).toEqual([]);
+    expect(await page.testIds(roleNode('image')))
       .toEqual(['bare', 'titled', 'labelled']);
-    expect(await page.getByRole('img', { name: 'Close', exact: true }).getAttribute('data-testid')).toBe('titled');
+    expect(await page.testIds(roleNode('image', 'Close'))).toEqual(['titled']);
   });
 
-  it('lists the controls and text an inline svg draws under its image, as Playwright does', async () => {
+  it('lists the controls and text an inline svg draws under its image', async () => {
     await page.setContent(`
       <svg width="300" height="40" aria-label="Office map" data-testid="map">
         <circle cx="20" cy="20" r="14" role="button" aria-label="Berlin" tabindex="0" data-testid="berlin"/>
@@ -203,8 +175,8 @@ describe('role mapping', () => {
       </svg>
       <svg width="40" height="40" data-testid="marker"><circle cx="20" cy="20" r="14" data-testid="pin"/></svg>
     `);
-    const { tree } = await capture();
-    const nodes = flatten(tree);
+    const { root } = await page.observe();
+    const nodes = flatten(root);
     const map = nodes.find((node) => node.testId === 'map');
     expect(map?.children?.map((node) => [node.testId, node.role, node.name ?? node.text])).toEqual([
       ['berlin', 'button', 'Berlin'],
@@ -249,10 +221,10 @@ describe('role mapping', () => {
     expect(nodes.get('negative')?.role).toBe('heading');
     expect(nodes.get('disabled')?.role).toBe('none');
     expect(nodes.get('in-fieldset')?.role).toBe('none');
-    const testIds = (role: 'button' | 'heading' | 'img') =>
-      page.getByRole(role).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+    const testIds = (role: 'button' | 'heading' | 'image') =>
+      page.testIds(roleNode(role));
     expect(await testIds('heading')).toEqual(['nbsp', 'negative']);
-    expect(await testIds('img')).toEqual(['focusable', 'aria', 'titled']);
+    expect(await testIds('image')).toEqual(['focusable', 'aria', 'titled']);
     expect(await testIds('button')).toEqual(['button']);
   });
 
@@ -305,10 +277,10 @@ describe('role mapping', () => {
       'labelled-cell': 'cell',
     });
     const testIds = (role: 'rowgroup' | 'row' | 'cell' | 'columnheader' | 'rowheader' | 'listitem') =>
-      page.getByRole(role).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
-    expect(await testIds('rowgroup')).toEqual([null, null, null]);
+      page.testIds(roleNode(role));
+    expect(await testIds('rowgroup')).toEqual([undefined, undefined, undefined]);
     expect(await testIds('row')).toEqual(['explicit-row', 'conflict-row', 'focusable-row', 'labelled-row']);
-    expect(await testIds('cell')).toEqual(['conflict-cell', null, 'labelled-cell']);
+    expect(await testIds('cell')).toEqual(['conflict-cell', undefined, 'labelled-cell']);
     expect(await testIds('columnheader')).toEqual([]);
     expect(await testIds('rowheader')).toEqual([]);
     expect(await testIds('listitem')).toEqual(['explicit-item', 'nested', 'stray']);
@@ -325,7 +297,7 @@ describe('role mapping', () => {
     expect(nodes.get('editor')).toMatchObject({ role: 'textbox', name: 'Editor' });
     expect(nodes.get('editor-heading')?.role).toBe('presentation');
     expect(nodes.get('editor-image')?.role).toBe('presentation');
-    expect(await page.getByRole('heading').count()).toBe(0);
+    expect(await page.locate(roleNode('heading'))).toHaveLength(0);
   });
 
   it('passes the composite widget roles through from role attributes and names their items from content', async () => {
@@ -395,7 +367,7 @@ describe('role mapping', () => {
     expect(nodes.get('tooltip')?.name).toBe('Saves the draft');
   });
 
-  it('lists what aria-owns names under its owner the way Playwright ariaSnapshot() does', async () => {
+  it('lists what aria-owns names under its owner', async () => {
     await page.setContent(`
       <div role="tree" aria-label="Pinned guides" aria-owns="pinned" data-testid="tree"></div>
       <div role="group" aria-label="A" id="a" aria-owns="b" data-testid="a"><button>In A</button></div>
@@ -412,9 +384,9 @@ describe('role mapping', () => {
       <button id="early">Early</button>
       <div role="tree" aria-label="Late tree" aria-owns="early"></div>
     `);
-    const { tree } = await capture();
+    const { root } = await page.observe();
     const shape = (node: SemanticNode): unknown[] => [node.name, ...(node.children ?? []).map(shape)];
-    expect(tree.children?.map(shape)).toEqual([
+    expect(root.children?.map(shape)).toEqual([
       ['Pinned guides', ['Deployment']],
       ['A', ['In A'], ['B', ['In B']]],
       ['Actions', ['First'], ['Second']],
@@ -426,7 +398,7 @@ describe('role mapping', () => {
       ['Early'],
       ['Late tree'],
     ]);
-    expect(tree.children?.[0]?.states?.hidden).toBeUndefined();
+    expect(root.children?.[0]?.states?.hidden).toBeUndefined();
   });
 
   it('derives the vocabulary roles from HTML semantics the way HTML-AAM does', async () => {
@@ -526,7 +498,7 @@ describe('contenteditable editing hosts', () => {
     expect(nodes.get('outer')).toMatchObject({ role: 'textbox', name: 'Outer' });
     expect(nodes.get('island')?.role).toBeUndefined();
     expect(nodes.get('nested')).toMatchObject({ role: 'textbox', name: 'Nested', value: 'Inner' });
-    expect(await page.getByRole('textbox', { name: 'Message' }).getAttribute('data-testid')).toBe('explicit');
+    expect(await page.testIds(roleNode('textbox', 'Message'))).toEqual(['explicit']);
   });
 
   it('keeps the whitespace and blank lines an editor renders as its value, and reads an empty editor as an empty value', async () => {
@@ -594,7 +566,7 @@ describe('contenteditable editing hosts', () => {
         document.body.append(window.adoptedEditor);
       </script>
     `);
-    expect(await page.getByTestId('adopted').evaluate((el) => el instanceof HTMLElement)).toBe(false);
+    expect(await page.on(testIdSelector('adopted'), (el) => el instanceof HTMLElement)).toBe(false);
     const adopted = (await rolesByTestId()).get('adopted');
     expect(adopted).toMatchObject({ role: 'textbox', name: 'Draft', value: 'Ship the\n\nhandoff.', states: { readonly: false } });
   });
@@ -606,9 +578,8 @@ describe('contenteditable editing hosts', () => {
       <iframe contenteditable srcdoc="<p>Framed</p>" data-testid="frame"></iframe>
       <div contenteditable data-testid="host"><canvas width="20" height="20"></canvas><p>Caption</p></div>
     `);
-    await page.frames()[1]?.waitForLoadState('domcontentloaded');
-    const { tree } = await capture();
-    const roles = Object.fromEntries(flatten(tree).filter((node) => node.testId !== undefined).map((node) => [node.testId, node.role]));
+    const { root } = await page.observe();
+    const roles = Object.fromEntries(flatten(root).filter((node) => node.testId !== undefined).map((node) => [node.testId, node.role]));
     expect(roles).toEqual({ svg: 'image', frame: 'iframe', host: 'textbox' });
   });
 
@@ -631,7 +602,7 @@ describe('contenteditable editing hosts', () => {
     expect(before.get('labelled')).toMatchObject({ role: 'textbox', name: 'Notes', value: '' });
 
     for (const testId of ['tiptap', 'quill', 'aria-placeholder', 'labelled']) {
-      await page.getByTestId(testId).fill('Hello');
+      await page.act(testIdNode(testId), { kind: 'fill', value: 'Hello', sensitive: false });
     }
     await page.evaluate(() => {
       for (const block of document.querySelectorAll('.tiptap [data-placeholder]')) {
@@ -652,8 +623,8 @@ describe('contenteditable editing hosts', () => {
       <div contenteditable aria-label="Notes" data-testid="editor"><p><br></p></div>
       <textarea aria-label="Plain" data-testid="plain"></textarea>
     `);
-    await page.getByTestId('plain').fill('Typed');
-    await page.getByTestId('editor').fill('Typed');
+    await page.act(testIdNode('plain'), { kind: 'fill', value: 'Typed', sensitive: false });
+    await page.act(testIdNode('editor'), { kind: 'fill', value: 'Typed', sensitive: false });
     const nodes = await rolesByTestId();
     expect(nodes.get('editor')).toMatchObject({ role: 'textbox', name: 'Notes', value: 'Typed', states: { focused: true } });
     expect(nodes.get('plain')).toMatchObject({ role: 'textbox', name: 'Plain', value: 'Typed' });

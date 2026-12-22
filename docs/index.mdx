@@ -42,10 +42,10 @@ test('a member upgrades to Pro', async ({ agent, screen }) => {
 
 ## How it works
 
-- **Targets.** Write a test once and run it across Chromium, Firefox, WebKit,
-  iOS simulators, or Android emulators. The [web engine](/web) drives
-  Chromium over CDP (and Firefox and WebKit with Playwright), the [mobile engine](/mobile) drives devices with
-  agent-device, and you can [plug in your own engine](/writing-an-engine).
+- **Targets.** Run the same test across Chromium, Firefox, or WebKit with
+  the [web engine](/web), or across iOS simulators and Android emulators
+  with the [mobile engine](/mobile). You can also
+  [plug in your own engine](/writing-an-engine).
 - **Agent steps.** `agent.act` completes a goal; `agent.assert`,
   `agent.waitFor`, and `agent.extract` inspect the screen. Bring your own
   [subscription](/subscriptions), [API key, or local model](/models).

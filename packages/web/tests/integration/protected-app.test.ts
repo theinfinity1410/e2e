@@ -187,13 +187,13 @@ describe('app.headers and app.basicAuth', () => {
   });
 
   it('reports the configured user agent to the page, after a context reset too', async () => {
-    await withContext({ userAgent: 'Mozilla/5.0 e2e-probe playwright' }, app, async (context) => {
+    await withContext({ userAgent: 'Mozilla/5.0 e2e-probe agent' }, app, async (context) => {
       await context.handle.navigate({ url: app.url }, operation());
       const userAgent = async () => (await testPage(context.handle)).evaluate(() => navigator.userAgent);
-      expect(await userAgent()).toBe('Mozilla/5.0 e2e-probe playwright');
+      expect(await userAgent()).toBe('Mozilla/5.0 e2e-probe agent');
       await context.handle.reset(operation());
       await context.handle.navigate({ url: app.url }, operation());
-      expect(await userAgent()).toBe('Mozilla/5.0 e2e-probe playwright');
+      expect(await userAgent()).toBe('Mozilla/5.0 e2e-probe agent');
     });
   });
 

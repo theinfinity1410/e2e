@@ -9,7 +9,7 @@ import { launchChromium, type LaunchedChromium } from '../../src/chromium/launch
 import { locate } from '../../src/chromium/locate.ts';
 import { CdpPage } from '../../src/chromium/page.ts';
 import { CdpRefRegistry, type ReadSettings } from '../../src/chromium/read.ts';
-import { selectorNode } from '../../src/locators.ts';
+import { selectorNode } from '../helpers/locators.ts';
 import { blobBytes, decodePng } from '../helpers/png.ts';
 
 function call(timeoutMs = 15_000): EngineCall {

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { installedExecutable } from '../../src/install.ts';
 
 export interface RemoteChrome {
   readonly endpoint: string;
@@ -18,8 +18,10 @@ export async function closeRemoteChrome(chrome: Omit<RemoteChrome, 'endpoint'>):
 }
 
 export async function launchRemoteChrome(extraArgs: readonly string[] = []): Promise<RemoteChrome> {
+  const executable = await installedExecutable('chromium', process.env, true);
+  if (executable === false) throw new Error('Chromium is not installed; run "npx @e2e-dev/web install chromium"');
   const userDataDir = mkdtempSync(path.join(tmpdir(), 'e2e-cdp-host-'));
-  const proc = spawn(chromium.executablePath(), [
+  const proc = spawn(executable, [
     '--headless=new',
     '--remote-debugging-port=0',
     '--no-first-run',
