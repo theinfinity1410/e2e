@@ -1,5 +1,5 @@
 import type { EngineCall } from '@e2e-dev/core/engine';
-import { decodeJsonTransfer } from '@e2e-dev/dom';
+import { decodeJsonTransfer, type JsonTransfer } from '@e2e-dev/dom';
 import { defaultChromiumSandbox } from '../../../packages/web/src/browser-connection.ts';
 import { launchChromium } from '../../../packages/web/src/chromium/launch.ts';
 import { CdpPage } from '../../../packages/web/src/chromium/page.ts';
@@ -17,10 +17,10 @@ function listenToReads(page: CdpPage): RawNode[][] {
   page.callFunction = async (frameId, source, args, options) => {
     const result = await callFunction(frameId, source, args, options);
     if (options?.returnByValue === false) {
-      const payload: unknown = result.objectId === undefined
-        ? result.value
-        : await page.callOn(frameId, result.objectId, 'function () { return this[0]; }');
-      if (typeof payload === 'string') documents.push(decodeJsonTransfer<{ nodes: RawNode[] }>(payload).nodes);
+      const payload = result.objectId === undefined
+        ? result.value as JsonTransfer<{ nodes: RawNode[] }> | undefined
+        : await page.callOn<JsonTransfer<{ nodes: RawNode[] }>>(frameId, result.objectId, 'function () { return Array.isArray(this) ? this[0] : this; }');
+      if (payload != null) documents.push(decodeJsonTransfer(payload).nodes);
     }
     return result;
   };

@@ -673,6 +673,7 @@ async function carryPaths(step: Step, upload: Upload & { readonly kind: 'paths' 
   try {
     return { ...upload, paths: await step.stageUpload(upload.paths) };
   } catch (cause) {
+    if (cause instanceof EngineError) throw cause;
     throw new TestError('INVALID_ARGUMENT', `setInputFiles could not copy the files for the browser: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
 }

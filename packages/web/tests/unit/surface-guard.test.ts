@@ -29,12 +29,15 @@ describe('ChromiumSurface.guard', () => {
   it('stops waiting on a call once the operation aborts mid-flight', async () => {
     const surface = unopened();
     const controller = new AbortController();
-    const pending = surface.guard(
-      operation(controller.signal),
-      'step',
-      () => new Promise<never>(() => undefined),
-    );
+    let enter!: () => void;
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const pending = surface.guard(operation(controller.signal), 'step', () => {
+      enter();
+      return new Promise<never>(() => undefined);
+    });
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    await entered;
     controller.abort();
-    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    await rejected;
   });
 });

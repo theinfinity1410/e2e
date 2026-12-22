@@ -49,6 +49,14 @@ async function expectReadAndActed(override: Override): Promise<void> {
     expect(JSON.stringify(root)).not.toContain('withheld-secret');
     await page.handle.perform(root.children![0]!.ref, { kind: 'tap' }, call());
     expect(await page.on('button', (button) => button.textContent)).toBe('Clicked');
+
+    await page.evaluate(() => new Promise((resolve) => {
+      const frame = document.createElement('iframe');
+      frame.srcdoc = '<button>Inside</button>';
+      frame.addEventListener('load', resolve, { once: true });
+      document.body.append(frame);
+    }).then(() => undefined));
+    expect((await page.nodes()).map((node) => node.name)).toEqual(expect.arrayContaining(['Clicked', 'Inside']));
   } finally {
     await page.close();
   }
@@ -63,7 +71,7 @@ it.each<Override>([
   'throwing-toBase64',
 ])('reads the page and acts on it when the app overrides %s', expectReadAndActed);
 
-it.fails.each<Override>([
+it.each<Override>([
   'stringify',
   'bound-stringify',
   'object-toJSON',

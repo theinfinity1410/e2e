@@ -906,7 +906,7 @@ target's engine can grant.
 - A `web()` target takes `'grant'` only and grants it to every page of the
   attempt, on any origin. Headless Chromium refuses a permission left out. See
   [Granting browser permissions](/web#granting-browser-permissions). `'all'`
-  grants every name listed for the selected browser.
+  grants every name listed for the launched or connected browser.
 
 | Browser | Names |
 | --- | --- |
@@ -914,7 +914,8 @@ target's engine can grant.
 | `firefox` | `camera`, `clipboard-read`, `clipboard-write`, `geolocation`, `microphone`, `notifications`, `persistent-storage` |
 | `webkit` | `camera`, `clipboard-read`, `clipboard-write`, `geolocation`, `microphone`, `notifications`, `screen-wake-lock` |
 
-A browser provider or `connect` uses the Chromium list, including with Lightpanda.
+With a browser provider or `connect`, individual names must be on the Chromium
+list, and `'all'` uses the list of the connected browser.
 `local-network-access` also grants the
 `local-network` and `loopback-network` permissions when the browser has them.
 
