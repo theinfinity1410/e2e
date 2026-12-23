@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: scroll down to the Accept terms button under the sticky footer, accept the terms, then tap Continue in the footer"
 summary: Scrolled to Accept terms, accepted the agreement, and tapped Continue. The screen now shows “Terms accepted.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -47,4 +47,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: c2c8035d4cefc5439461d4d4b3bdd3a161ed75bef24492081e75bcca85d06f96
+# e2e-checksum: ee3b820f3690efe1af12199673b8492fcbb456059d8b9bf04fbe356583425158

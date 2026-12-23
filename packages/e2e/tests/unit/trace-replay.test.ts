@@ -128,6 +128,12 @@ describe('replayTrace', () => {
     const result = await replayTrace(host, recorded, { initial: current });
     expect(result.completed).toBe(true);
     expect(taps).toEqual([{ id: 'n1' }]);
+
+    screens.push(current, previous);
+    const explicit = trace([{ name: 'navigate', summary: 'open account 41', url: '/accounts/41' }, { ...tapUpgrade, onPath: '/accounts/41' }]);
+    const redirected = await replayTrace(host, { ...explicit, startPath: '/accounts/41' }, { initial: current });
+    expect(redirected.completed).toBe(true);
+    expect(taps).toEqual([{ id: 'n1' }, { id: 'other' }]);
   });
 
   it("settles each look as far as the previous action's policy asks: held still after a tap, after the change after a fill", async () => {

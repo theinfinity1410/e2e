@@ -1,15 +1,3 @@
-/**
- * `e2e cache`: what is in the replay cache, and how to get rid of it.
- *
- * The store is a directory of YAML recordings, one per step: `ls` prints each
- * one's test, target, age, step count, and file, marking the ones a person
- * edited; `stats` sizes the store; and `clear` empties it, edited recordings
- * and JSON entries from earlier releases included.
- *
- * Every command works on files only. A project that configures `cache.store`
- * replaced the filesystem with its own store, and this CLI has no way to
- * enumerate it, so it says so instead of listing an empty directory.
- */
 
 import { readdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -27,7 +15,6 @@ interface CacheOptions {
   readonly cwd?: string;
 }
 
-/** One readable recording as `ls` prints it. */
 interface CacheEntrySummary {
   readonly name: string;
   readonly bytes: number;
@@ -42,21 +29,12 @@ interface CacheEntrySummary {
 interface CacheContents {
   readonly directory: string;
   readonly entries: readonly CacheEntrySummary[];
-  /** Recordings the store could not read: a miss to the runner, which never overwrites them. */
   readonly unreadable: readonly { readonly name: string; readonly bytes: number }[];
-  /** JSON entries an earlier release wrote: they no longer replay. */
   readonly legacy: readonly string[];
-  /** Files in the directory that are not cache-shaped; never touched. */
   readonly foreign: readonly string[];
-  /** Physical names include both sides of an interrupted replacement. */
   readonly removable: readonly string[];
 }
 
-/**
- * Runs one `e2e cache` command against the configured store directory.
- * Returns the process exit code: 2 for a config or filesystem error, 0
- * otherwise — an empty or absent cache is a fact, not a failure.
- */
 export async function runCacheCommand(command: CacheCommand, options: CacheOptions = {}): Promise<number> {
   let directory: string;
   try {
@@ -156,11 +134,6 @@ async function readContents(directory: string): Promise<CacheContents> {
   return { directory, entries, unreadable, legacy, foreign, removable };
 }
 
-/**
- * Prints one row per entry, newest last within a test, so a reviewer reads a
- * committed cache test by test. Provenance an entry does not carry prints as
- * `-`.
- */
 function list(contents: CacheContents): number {
   if (contents.entries.length === 0) {
     process.stdout.write(`no replay cache entries in ${contents.directory}\n`);
@@ -216,12 +189,6 @@ function stats(contents: CacheContents): number {
   return 0;
 }
 
-/**
- * Deletes the store's own files, edited recordings included, and the
- * directory when nothing else is left in it. Files the store never wrote
- * stay: `cache.dir` can point anywhere, and a mistyped one must not take a
- * project's files with it.
- */
 async function clear(contents: CacheContents): Promise<number> {
   let removed = 0;
   for (const name of contents.removable) {
@@ -243,7 +210,6 @@ async function clear(contents: CacheContents): Promise<number> {
   return 0;
 }
 
-/** Names what was left alone, so a surprising count has an explanation. */
 function warnAboutSkipped(contents: CacheContents): void {
   if (contents.unreadable.length > 0) {
     process.stderr.write(

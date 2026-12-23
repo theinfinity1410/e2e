@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: log in with the given username and password"
 summary: Logged in as tester@tester.army with the supplied password and declined to save it. The app shows “Logged in successfully” and a Log out control.
 
-startPath: dev.e2e.benchmark-ios / Login Form
-endPath: dev.e2e.benchmark-ios / Login Form
+startPath: app / Login Form
+endPath: app / Login Form
 
 verify:
   - testId: success-message

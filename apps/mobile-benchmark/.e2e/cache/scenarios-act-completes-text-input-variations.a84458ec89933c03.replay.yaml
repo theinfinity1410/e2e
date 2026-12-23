@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: fill the username, the 4-digit PIN, and at least ten characters of notes, then submit"
 summary: Entered username testuser, a 4-digit PIN, and notes exceeding 10 characters, then submitted. The screen confirms “Form submitted.”
 
-startPath: dev.e2e.benchmark-ios / Text Input Variations
-endPath: dev.e2e.benchmark-ios / Text Input Variations
+startPath: app / Text Input Variations
+endPath: app / Text Input Variations
 
 verify:
   - testId: success-message
@@ -58,4 +58,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 3be16dc23b7970acf870c9db9ff9902273633c93a5f649bcf80ba39219bcb656
+# e2e-checksum: 18bff9e4504f9a4488d05c0577e17ee9b9b72de7d4e3e87cdf1fe8964e45fd4e

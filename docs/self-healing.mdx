@@ -62,7 +62,7 @@ The prompt tells the agent not to repeat those actions, such as a submit
 that already went through. Two stop reasons add a warning:
 
 - `end-mismatch`: the result already showed before an action, an unexpected
-  alert appeared, or a final [replay check](/cache#replay-checks) failed. The agent only reads the screen to decide whether the step
+  alert appeared, or a final [replay check](/cache#replay-checks) failed. Before replay starts, an automatic recording lets the agent run live. With an edited recording or after a replayed action the agent only reads the screen to decide whether the step
   took effect. It cannot submit a second payment during this handoff.
 - `action-uncertain`: an action failed, and it may have reached the app.
   The agent is told to check the current state before it tries anything

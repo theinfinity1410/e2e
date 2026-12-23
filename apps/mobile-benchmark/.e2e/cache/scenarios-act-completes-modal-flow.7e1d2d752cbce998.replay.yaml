@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: open the modal, continue, and confirm the alert that follows"
 summary: Opened the modal, continued, and confirmed the native alert. The screen now shows “Flow completed.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -51,4 +51,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 5700149d9211f0b9d59a848888da6e82ea8e1f45f6696b2fe62ef469e80b136e
+# e2e-checksum: 86dd0a8827c5a697368a3df5631840dc4012e524a1e80cac87a62336342c42c3

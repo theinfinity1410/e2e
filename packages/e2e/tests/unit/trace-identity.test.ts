@@ -1,5 +1,3 @@
-/** trace-2 key identity. */
-
 import { describe, expect, it } from 'vitest';
 import {
   buildTraceCacheKey,

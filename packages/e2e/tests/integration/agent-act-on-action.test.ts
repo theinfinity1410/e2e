@@ -1,10 +1,3 @@
-/**
- * `agent.act({ onAction })` end to end: the hook runs after each action on
- * the settled screen, for model-chosen and replayed actions alike; a throw
- * from it fails the step without touching the step's recording. Steps with
- * verified outcomes can replay without a later assertion.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
@@ -134,11 +127,6 @@ function screenshotLabels(outcome: RunOutcome, title: string): string[] {
   return attempt.steps.filter((step) => step.api === 'screen.screenshot').map((step) => step.label);
 }
 
-/**
- * Runs one suite twice against the read-write cache with the two-tap
- * executor, recording and then replaying; `between` edits the recording
- * before the replay.
- */
 async function recordThenReplay(app: FixtureApp, suite: string, between?: (project: FixtureProject) => Promise<void>): Promise<{
   project: FixtureProject;
   recorded: RunOutcome;
@@ -296,8 +284,6 @@ test('checks the committed count', async ({ app, agent, screen }) => {
 
   it('keeps the recording when it throws after a replay handed the step over', async () => {
     let recording = '';
-    // The second recorded tap no longer finds its button: the replay taps
-    // once and hands the step to the executor, whose tap the hook rejects.
     const { project, replayed } = await withAcceleratedClock(() => recordThenReplay(app, THROW_AFTER_HAND_OFF_SUITE, async (recorded) => {
       const entries = await readEntries(recorded);
       expect(entries).toHaveLength(1);

@@ -18,16 +18,13 @@ The rules below are for each step. A step ends when you call complete_step; then
 
 const RULES = `${SESSION_RULES}\n\n${BASE_RULES}\n\n${VERDICT_RULES}`;
 
-/** Opens a step that only judges whether its actions, which may already have run, reached the outcome. */
 const VERIFY_ONLY =
   'Verify only: this step\'s actions may already have run, and the runner could not confirm their outcome. Do not act: no tap, type, press, scroll, navigation, or tool that changes anything. ' +
   'Judge from the current screen alone whether it shows the outcome the step asks for: call complete_step with passed when it does, and failed when it does not or when you cannot tell.';
 
-/** Asks a step whose actions are recorded for replay for the checks that replay runs. */
 const RECORDING =
   'This step is recorded for replay: with a passed verdict, send verify as complete_step describes it, written from a screen you saw after your last action.';
 
-/** How long a step waits for the turn of a step the runner gave up on to stop. */
 const LAST_TURN_GRACE_MS = 5_000;
 
 interface Held {
@@ -223,7 +220,7 @@ async function stepMessage(active: ActiveStep, tools: readonly ServedTool[], int
   parts.push(`${step.kind === 'assert' ? 'Assertion' : label}: ${step.instruction}`);
   if (verifyOnly) {
     parts.push(VERIFY_ONLY);
-    if (!ctx.replayedPrefix) parts.push('No action ran in this step. Its checks already passed on arrival. Fail if the goal requires a new action or a fresh result.');
+    if (!ctx.replayedPrefix) parts.push('No action ran in this step. Fail if the goal requires a new action or a fresh result.');
   } else if (ctx.recordChecks !== undefined && step.kind === 'act') {
     parts.push(RECORDING);
   }

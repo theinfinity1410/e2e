@@ -1,13 +1,3 @@
-/**
- * Record and replay of `agent.act()` steps through the real browser engine,
- * driven by a scripted tool-calling model: the first run records each flow,
- * the second replays it with no model call, and every promise `docs/cache.mdx`
- * makes about what replays, what relocates, what invalidates an entry, and what
- * an entry may hold is checked against the report and the entry files. The
- * suites about cache keys, targets, and repeats run the counter flow on the
- * fake engine's counter scene.
- */
-
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -39,7 +29,6 @@ import {
 
 const FLOWS_FILE = 'tests/flows.e2e.ts';
 
-/** The counter flow's entry file: its bytes and modification time, to prove a replay left it alone. */
 async function counterEntryFile(project: FixtureProject): Promise<{ bytes: string; mtimeMs: number }> {
   const counter = (await readEntries(project)).filter(({ entry }) => entry.payload.recordedFor?.testId.endsWith('::increments the counter'));
   expect(counter).toHaveLength(1);
@@ -160,7 +149,7 @@ describe('trace cache: every flow records on the first run and replays without a
 
   it('keeps the two entries of the mixed test apart and re-stages both after the replay', async () => {
     const entries = await entriesFor(project, 'mixes deterministic and agent steps');
-    const expected = entries.map((entry) => entry.payload.verify.find((check) => check.name === 'Counter')?.expected).toSorted();
+    const expected = entries.map((entry) => entry.payload.verify.find((check) => check.name === 'Counter')?.expected).toSorted((a, b) => String(a).localeCompare(String(b)));
     expect(expected).toEqual(['1', '3']);
   });
 });
@@ -266,7 +255,6 @@ describe('trace cache: --strict-cache fails a step whose key changed under its r
     const { keyHash, entry } = entries[0]!;
     const recordedFor = entry.payload.recordedFor!;
     expect(recordedFor).toMatchObject({ callDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), callIndex: 0 });
-    // A read-write replay can fill missing diagnostic metadata without replaying a different call.
     const { testId, targetId } = recordedFor;
     await replaceRecording(entries[0]!, { ...entry.payload, recordedFor: { testId, targetId, callDigest: null } });
     const replayed = await runExisting(project, { config: counterConfig() });
@@ -287,7 +275,6 @@ describe('trace cache: --strict-cache fails a step whose key changed under its r
     const step = onlyActStep(outcome, 'increments the counter');
     expect(step.error?.code).toBe('REPLAY_STALE');
     expect(step.error?.message).toContain(`the store holds it under another cache key (key ${oldKey})`);
-    // The entry recorded its key's context, so the message names what changed.
     expect(step.error?.message).toContain("since the agent's context (its context, or the test's agentContext) changed after it was recorded");
     expect(step.error?.message).toMatch(/commit the changed entry under \.e2e\/cache$/u);
     expect(step.cache?.reason).toBe('no-entry');
@@ -345,7 +332,7 @@ describe('trace cache: two targets keep separate entries', () => {
     expectPassed(outcome);
     expect(outcome.results.map((result) => result.target.name).toSorted()).toEqual(['web', 'web-b']);
     const entries = await readEntries(project);
-    expect(entries.map(({ entry }) => entry.payload.recordedFor?.targetId).toSorted()).toEqual(['web', 'web-b']);
+    expect(entries.map(({ entry }) => entry.payload.recordedFor?.targetId).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual(['web', 'web-b']);
     const listing = await cacheCli(project, 'ls');
     expect(listing).toMatch(/increments the counter\s+web\s+/u);
     expect(listing).toMatch(/increments the counter\s+web-b\s+/u);

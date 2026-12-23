@@ -1,20 +1,3 @@
-/**
- * Step trace recording.
- *
- * Records every grammar action a step commits, capturing a durable target
- * descriptor at commit time — the moment the harness resolved the node — so
- * replay can re-find it against a fresh observation. Recording is
- * defense-in-depth on secrets: callers already hand secret-free input
- * (`typeSecret` contributes only the secret's stable name), and every string
- * that could carry screen content is additionally passed through the run's
- * redactor before it can reach disk.
- *
- * Replay inputs are verbatim or nothing. A value the redactor would alter, or
- * one over the input cap, poisons the trace (`truncated`) instead of being
- * bent to fit: a trimmed URL or half a typed value would replay a different
- * action than the one recorded, and could self-finalize a step on the wrong
- * state. A poisoned trace still documents what happened; it never replays.
- */
 
 import { canVerify, readChecks, resemblesCredential, type ReplayCheck } from './checks.ts';
 import { describeAction, type DescribedAction, type PlacedPoint, type RecordableAction } from '../agent/actions.ts';
@@ -74,32 +57,25 @@ export class TraceRecorder {
     this.maxActions = Math.min(options.maxActions ?? MAX_TRACE_ACTIONS, MAX_TRACE_ACTIONS);
   }
 
-  /** A form value can prove typing, but cannot prove a subsequent submission. */
   canVerify(checks: readonly ReplayCheck[]): boolean {
-    return this.truncated || this.endsAtGap || canVerify(checks, this.actions.at(-1));
+    return this.truncated || this.endsAtGap || canVerify(checks, this.actions);
   }
 
   get recordedCount(): number {
     return this.actions.length;
   }
 
-  /**
-   * Whether the recording ends at a gap. Replay always stops at one, so
-   * nothing after it is recorded: it would never replay, and a value it
-   * could not keep would only mark the trace truncated.
-   */
   private get endsAtGap(): boolean {
     return this.actions.at(-1)?.name === 'tool';
   }
 
-  /** Records one committed grammar action. */
-  record(action: RecordableAction, path?: string): void {
+  record(action: RecordableAction, path?: string, alertDigest?: string): void {
     if (!this.endsAtGap) {
       const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
       if (described.unsafeTarget === true) this.truncated = true;
       const recorded = this.toRecorded(action, described);
       const onPath = this.anchorPath(path);
-      this.push(onPath === undefined ? recorded : { ...recorded, onPath });
+      this.push({ ...recorded, ...(onPath !== undefined && { onPath }), ...(alertDigest && { alertDigest }) });
     }
   }
 
@@ -135,28 +111,20 @@ export class TraceRecorder {
     readonly startPath?: string;
     readonly endPath?: string;
     readonly verify?: readonly ReplayCheck[];
-    /** The key's context as this run derived it; see `ActionTrace.keyedBy`. */
     readonly keyedBy?: TraceKeyContext;
   }): ActionTrace | undefined {
     if (this.actions.length === 0) return undefined;
     const source = conclusion.recordedBy;
     const recordedBy = source === undefined ? undefined : readRecordedModel({ provider: this.redact(source.provider), model: this.redact(source.model) }, MAX_TRACE_DESCRIPTOR_CHARS);
-    // A verdict can quote a tool result or a one-time code that the
-    // recorder deliberately omitted at a gap.
     const calledTool = this.actions.some((action) => action.name === 'callTool' || action.name === 'tool');
     const omitSummary = calledTool || this.truncated || resemblesCredential(conclusion.summary);
     const summary = omitSummary ? '' : bound(this.redact(conclusion.summary), MAX_TRACE_SUMMARY_CHARS);
-    // Locations are replay preconditions, so they follow the input rule: a
-    // path the redactor alters carried a secret (a token in a query string),
-    // and one too long to keep whole cannot be compared, so either marks the
-    // trace non-replayable rather than storing it bent.
     const startPath = this.anchorPath(conclusion.startPath);
     const endPath = this.endsAtGap ? undefined : this.anchorPath(conclusion.endPath);
-    // A prefix never reaches the final screen. Its checks could quote the omitted runtime value.
     const prefix = this.truncated || this.endsAtGap;
     const verify = prefix ? [] : readChecks(conclusion.verify);
     if (!verify || !this.canVerify(verify)) return undefined;
-    if (verify.some((check) => Object.values(check).some((value) => this.redact(value) !== value))) return undefined;
+    if (verify.some((check) => Object.values({ ...check }).some((value) => this.redact(value) !== value))) return undefined;
     return {
       actions: [...this.actions],
       executor: {
@@ -178,24 +146,12 @@ export class TraceRecorder {
     return value === undefined || value === '' ? undefined : this.verbatim(value);
   }
 
-  /**
-   * Builds the stored variant for one action. The descriptor and the prose
-   * come from `describeAction` — already redacted and bounded, and the same
-   * text the live event carried. Stored inputs still go through `verbatim`,
-   * whose poisoning marks the trace non-replayable when a value cannot be
-   * kept whole.
-   */
   private toRecorded(action: RecordableAction, described: DescribedAction): RecordedAction {
-    // Oversized scopes already make the trace non-replayable. Keep its diagnostic readable.
     const bounded = (end: TraceTargetDescriptor | undefined) => end?.within && end.within.length > MAX_TRACE_DESCRIPTOR_CHARS
       ? { ...end, within: bound(end.within, MAX_TRACE_DESCRIPTOR_CHARS) } : end;
     const target = bounded(described.target);
     const destination = bounded(described.destination);
     const { summary } = described;
-    // A targeted commit whose node yields no descriptor a replay could
-    // re-find it by (none at all, or an unnamed twin with no named row to
-    // tell it apart) cannot replay; the trace stays honest by poisoning
-    // instead of guessing.
     const require = (descriptor: TraceTargetDescriptor | undefined): TraceTargetDescriptor => {
       if (descriptor !== undefined && isRelocatableDescriptor(descriptor)) return descriptor;
       this.truncated = true;
@@ -337,7 +293,7 @@ function fraction(value: number): number {
 }
 
 function sameScroll(a: ScrollAction, b: ScrollAction): boolean {
-  return a.onPath === b.onPath && a.direction === b.direction && sameTarget(a.target, b.target);
+  return a.alertDigest === b.alertDigest && a.onPath === b.onPath && a.direction === b.direction && sameTarget(a.target, b.target);
 }
 
 function sameTarget(a: TraceTargetDescriptor | undefined, b: TraceTargetDescriptor | undefined): boolean {

@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: long-press the first target, swipe the card left, then double-tap the last target"
 summary: Long-pressed the first target, swiped the card left, and double-tapped the last target. The screen confirms “All gestures completed.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -63,4 +63,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 0733b0c8979a4dc82f4796a71f9502971ab521f23e66cec3212fe501c6b35dc7
+# e2e-checksum: d78f793bb3574a4c0c58d7aa5c254c8fa751f9cbbd518c75e88d62e6ff4ea78d

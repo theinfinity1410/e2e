@@ -1,5 +1,3 @@
-/** StepTraceSession: store resilience, staging checks, replay postconditions, the write-side decision. */
-
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,7 +91,6 @@ function makeHost(
     actions: { navigate: async () => undefined } as unknown as ExecutorActions,
     callTool: async () => ({ status: 'failed', why: 'no project tools' }),
     signal: new AbortController().signal,
-    // Short enough that a missing outcome is not waited for across the backoff.
     remainingMs: () => 50,
     traceEligible: true,
     replaying: () => undefined,
@@ -137,14 +134,12 @@ const noEntry = fakeContext(async () => {
   throw new Error('no entry');
 });
 
-/** The recording a staged entry would write; an entry staged to keep fails the test. */
 function stagedTrace(context: AgentCacheContext, index = 0): ActionTrace {
   const staged = context.staged[index];
   if (staged?.kind !== 'write') throw new Error(`expected a staged write at ${String(index)}, got ${staged?.kind ?? 'nothing'}`);
   return staged.trace;
 }
 
-/** Read through the store so assertions cover the on-disk round trip. */
 async function storedTrace(store: FileCacheStore, keyHash: string): Promise<ActionTrace> {
   const result = await store.read(keyHash);
   if (result.status !== 'hit') throw new Error(`expected a recording, got ${result.status}`);
@@ -373,7 +368,7 @@ describe('StepTraceSession', () => {
     const removedSession = makeSession(removed, makeHost(['/items', '/items'], [[{ ...list, children: [item] }, item, del], [list, del, savedMarker]]));
     await removedSession.begin();
     removedSession.record({ name: 'tap', node: redacted(del) });
-    const hidden = { within: 'items', role: 'listitem', name: 'Item A', check: 'hidden' } as const;
+    const hidden = { withinTestId: 'items', role: 'listitem', name: 'Item A', check: 'hidden' } as const;
     await removedSession.conclude('passed', 'deleted', undefined, [hidden, savedCheck]);
     expect(stagedTrace(removed).verify).toEqual([hidden, savedCheck]);
   });
@@ -535,7 +530,7 @@ describe('StepTraceSession', () => {
   it('requires generated checks that uniquely identify the result within the requested section', async () => {
     const other = { ...savedMarker, ref: { id: 'other', revision: 'r1' } };
     const section: SemanticNode = { role: 'region', ref: { id: 'r', revision: 'r1' }, testId: 'billing', children: [savedMarker] };
-    const scoped = { ...savedCheck, within: 'billing' };
+    const scoped = { ...savedCheck, withinTestId: 'billing' };
     const record = async (verify?: ActionTrace['verify']) => {
       const context = fakeContext(async () => ({ status: 'miss' }));
       const session = makeSession(context, makeHost(['/start', '/settings'], [[], [section, savedMarker, other]]));
@@ -689,7 +684,7 @@ describe('StepTraceSession', () => {
     const draft: SemanticNode = { ref: { id: 'd', revision: 'r1' }, role: 'status', name: 'Marker', text: 'draft' };
     const switched = makeSession(entryContext({
       startPath: '/form', endPath: '/form',
-      verify: [{ ...savedCheck, within: 'panel', withinLabel: 'Billing' }],
+      verify: [{ ...savedCheck, withinTestId: 'panel', withinLabel: 'Billing' }],
       actions: [
         { name: 'tap', summary: 'select billing', target: { role: 'button', name: 'Billing' } },
         { name: 'tap', summary: 'save', target: { role: 'button', name: 'Save' } },
@@ -786,6 +781,33 @@ describe('StepTraceSession', () => {
     expect(writes.size).toBe(0);
   });
 
+  it('accepts a recorded intermediate toast and stops before checkout when the message changes', async () => {
+    const toast = (text: string): SemanticNode => ({ ref: { id: 'a', revision: '1' }, role: 'alert', text });
+    const added = toast('Added to cart');
+    const cache = fakeContext(noEntry.store.read);
+    const host = makeHost(['/cart', '/cart', '/receipt'], [[], [added], [savedMarker]]);
+    let latest: Awaited<ReturnType<typeof host.observe>> | undefined;
+    const session = makeSession(cache, { ...host, latest: () => latest });
+    await session.begin();
+    session.record({ name: 'pressKey', key: 'Enter' });
+    latest = await host.observe('raw');
+    session.beforeDispatch();
+    session.record({ name: 'pressKey', key: 'Enter' });
+    latest = undefined;
+    await session.conclude('passed', 'checked out', undefined, [savedCheck]);
+    const trace = stagedTrace(cache);
+    for (const alert of [added, toast('Out of stock')]) {
+      const pressKey = vi.fn();
+      const replay = makeSession(entryContext(trace), {
+        ...makeHost(['/cart', '/cart', '/receipt'], [[], [alert], [savedMarker]]),
+        actions: { pressKey } as unknown as ExecutorActions,
+      });
+      const verdict = await replay.begin();
+      expect(pressKey).toHaveBeenCalledTimes(alert === added ? 2 : 1);
+      expect(verdict?.status).toBe(alert === added ? 'passed' : undefined);
+    }
+  });
+
   it('stages nothing when a step changes nothing, and keeps a recording preflight did not exercise', async () => {
     const button: SemanticNode = { ref: { id: 'b', revision: 'r1' }, role: 'button', name: 'Copy link' };
     const missCtx = fakeContext(noEntry.store.read);
@@ -802,8 +824,8 @@ describe('StepTraceSession', () => {
     const hitHost = makeHost(['/form', '/form', '/form'], [[save, savedMarker]]);
     const hitSession = makeSession(hitCtx, { ...hitHost, actions: { tap: async () => undefined } as unknown as ExecutorActions });
     expect(await hitSession.begin()).toBeUndefined();
-    expect(hitSession.verifyOnly).toBe(true);
-    expect(hitSession.recording).toBe(false);
+    expect(hitSession.verifyOnly).toBe(false);
+    expect(hitSession.recording).toBe(true);
     await hitSession.conclude('passed', 'already saved', undefined, [savedCheck]);
     expect(hitCtx.staged.filter((entry) => entry.kind !== 'decided')).toHaveLength(0);
     expect(deleted).toBe(0);
@@ -857,7 +879,7 @@ describe('StepTraceSession', () => {
     const taps: string[] = [];
     const location = 'https://fixture.test/settings';
     const engine = defineEngine({
-      name: 'fake', version: '1', platform: 'custom',
+      name: 'fake', version: '1', platform: 'custom', appIdentity: () => 'fake',
       start: startWith({
         actions: { kinds: LOCATOR_ACTION_KINDS },
         observe: async () => {
@@ -1104,7 +1126,6 @@ describe('StepTraceSession', () => {
         remainingMs: () => 1_000,
         actions: { ...host.actions, navigate: async () => { path = destination; } },
         observe: async () => {
-          // Polling the same page must keep the same progress owner until hand-off.
           if (log.at(-1) !== path) log.push(path);
           return { kind: 'semantic', nodes: nodeMap(path === '/customers' ? [savedMarker] : []), viewport: { width: 1280, height: 720 }, path };
         },
@@ -1246,7 +1267,6 @@ describe('settleStagedTraces and a re-recorded flow', () => {
     expect(replaced.bytes).not.toBe(written.bytes);
     expect((await storedTrace(store, 'c'.repeat(64))).actions).toHaveLength(2);
 
-    // Changing only `derived` on a tool gap keeps the existing entry untouched.
     const gapTrace = (derived?: DerivedReason): ActionTrace => ({
       actions: [
         { name: 'tool', summary: 'tool type (run-time value)', ...(derived === undefined ? {} : { derived }) },

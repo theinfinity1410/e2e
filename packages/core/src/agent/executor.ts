@@ -1,21 +1,3 @@
-/**
- * The step-executor socket.
- *
- * The harness owns each `agent.act()` step — observation, action dispatch,
- * budgets, recording, and verdict mapping — and delegates only the thinking to
- * a pluggable executor. Swapping executors changes the thinking, never safety,
- * budgets, or the report.
- *
- * This module never imports the AI SDK: a hand-rolled executor with no AI SDK
- * is a valid implementation. The AI-SDK golden path lives in
- * `default-agent.ts` behind the same interface.
- *
- * Trust model: an executor is trusted project code, in the same trust domain
- * as the config module that constructed it — it may hold its own model and
- * credentials. What the harness enforces against it is not secrecy but
- * accounting: budgets, deadlines, recording, and the verdict grammar hold no
- * matter whose brain runs the step.
- */
 
 import type { ReplayCheck } from '../cache/checks.ts';
 import type { ScreenPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';

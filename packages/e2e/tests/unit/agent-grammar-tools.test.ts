@@ -255,7 +255,6 @@ describe('a same-turn pass on a step recorded for replay', () => {
   const viewport = { width: 800, height: 600 };
   const guessed = [{ role: 'status', name: 'Counter', check: 'exact', expected: '5' }];
 
-  /** A counter screen whose Increment the built-in loop can tap, and how many taps landed. */
   const counter = (budgets: Partial<StepExecutorContext['budgets']> = {}) => {
     const { context } = fakeExecutorContext({ secrets: [] });
     let count = 0;

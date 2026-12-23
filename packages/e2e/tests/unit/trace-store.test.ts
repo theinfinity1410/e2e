@@ -1,5 +1,3 @@
-/** YAML recording file store: atomic writes, fail-to-miss reads, hand edits kept. */
-
 import fs, { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -160,6 +158,7 @@ steps:
     const other = path.join(directory, 'another-' + FILE);
     await fs.copyFile(file, other);
     expect((await store.read(KEY)).status).toBe('invalid');
+    expect((await store.recordings()).map(({ read }) => read.status)).toEqual(['invalid', 'invalid']);
     await fs.unlink(other);
     const lock = path.join(directory, `.${KEY.slice(0, 16)}.lock`);
     await fs.link(file, lock);

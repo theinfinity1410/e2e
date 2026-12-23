@@ -1,10 +1,3 @@
-/**
- * What the trace-cache suites share: the flows a scripted model records and
- * replays through the real browser engine, the model that acts them out, the
- * config they run under, and the readers of what a run reported and what the
- * store holds.
- */
-
 import path from 'node:path';
 import { expect } from 'vitest';
 import { FileCacheStore, MAX_CACHE_WIRE_BYTES } from '@e2e-dev/core/lib/cache/store';
@@ -274,7 +267,6 @@ interface StoredEntry {
   readonly entry: TraceEntry;
 }
 
-/** Read recordings through the same decoder as replay, preserving the path for byte-level assertions. */
 export async function readEntries(project: FixtureProject | string): Promise<StoredEntry[]> {
   const directory = typeof project === 'string' ? project : path.join(project.dir, '.e2e', 'cache');
   const store = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: false });
@@ -284,14 +276,12 @@ export async function readEntries(project: FixtureProject | string): Promise<Sto
   });
 }
 
-/** Seed an older recording through the store so it can be replaced by a successful run. */
 export async function replaceRecording(recording: StoredEntry, payload: ActionTrace): Promise<void> {
   const directory = path.dirname(recording.file);
   const store = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: true });
   if (!await store.write(recording.keyHash, payload)) throw new Error('Cannot replace ' + recording.file);
 }
 
-/** The entries recorded for one test, by the title its id carries, in file order. */
 export async function entriesFor(project: FixtureProject, title: string): Promise<TraceEntry[]> {
   return (await readEntries(project))
     .map(({ entry }) => entry)

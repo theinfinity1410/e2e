@@ -16,10 +16,14 @@ describe('replay checks', () => {
   it('rejects the entire recording when a clause would lose a constraint', () => {
     const count = { role: 'row', check: 'count', expected: '2' };
     expect(readChecks([saved, count])).toEqual([saved, count]);
-    const invoice = { testId: 'order1Status', within: 'step2Summary', check: 'exact', expected: 'Invoice-1042' };
-    expect(readChecks([invoice])).toEqual([invoice]);
+    const invoice = { testId: 'order1Status', withinTestId: 'step2Summary', check: 'exact', expected: 'Invoice-1042' };
+    for (const expected of ['Invoice-1042', 'qa+1@example.com', 'Invoice-2024-Q1 paid', 'Plan: $1,299.00/year']) {
+      expect(readChecks([{ ...invoice, expected }])).toEqual([{ ...invoice, expected }]);
+    }
+    expect(readChecks([{ ...invoice, check: 'value', expected: '' }])).toBeDefined();
     for (const clause of [
       { ...saved, role: 'status' },
+      { ...saved, expected: '' },
       { ...saved, selector: '.success' },
       { ...saved, check: 'visible' },
       { ...saved, expected: '<secret:token>' },
@@ -58,7 +62,7 @@ describe('replay checks', () => {
     const checks = [{ ...locator, check: 'exact', expected: 'Paid' }] as const;
     const before = [...invoice('invoice-427', 'Pending'), ...other];
     expect(checkFailure(checks, before, [...other, ...paid])).toBeUndefined();
-    const byText = [{ within: 'invoice-427', withinLabel: 'invoice-427', text: 'Paid', check: 'visible' }] as const;
+    const byText = [{ withinTestId: 'invoice-427', withinLabel: 'invoice-427', text: 'Paid', check: 'visible' }] as const;
     expect(checkFailure(byText, before, [...other, ...paid])).toBeUndefined();
     expect(checkFailure(byText, invoice('invoice-427', 'Pending', 'Other'), paid)).toBe('ambiguous-baseline');
     expect(checkFailure(checks, before, [...other, ...invoice('invoice-427', 'Declined')])).toBeDefined();
@@ -88,7 +92,7 @@ describe('replay checks', () => {
   });
 
   it('resolves a named control inside one visible parent and requires an explicit unchecked state', () => {
-    const checks = [{ within: 'cart', role: 'checkbox', name: 'Gift', check: 'unchecked' }] as const;
+    const checks = [{ withinTestId: 'cart', role: 'checkbox', name: 'Gift', check: 'unchecked' }] as const;
     const gift = { role: 'checkbox', name: 'Gift' };
     const off = node('off', { ...gift, states: { checked: false } });
     const cart = (...children: RedactedNode[]) => node('section', { testId: 'cart', children });
@@ -118,7 +122,7 @@ describe('replay checks', () => {
   });
 
   it('cannot prove removal from a paged list or a missing scope', () => {
-    const checks = [{ within: 'list', text: 'Plan', check: 'hidden' }] as const;
+    const checks = [{ withinTestId: 'list', text: 'Plan', check: 'hidden' }] as const;
     const row = node('row', { text: 'Plan' });
     const before = [node('list', { testId: 'list', children: [row] }), row];
     const empty = node('list', { testId: 'list' });

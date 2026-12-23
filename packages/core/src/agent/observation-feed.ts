@@ -1,12 +1,3 @@
-/**
- * What one step has seen of the screen, and how it looks again.
- *
- * The feed owns every capture of a step: the settle that reads an action's
- * result after its effect, the ring of recent observations an id is resolved
- * against, the pixel decision (masking proven), and the executor's redacted
- * view of a capture. Nothing else in the step observes
- * the engine; the dispatcher and the pixel tier ask the feed.
- */
 
 import { diagnosticCall, EngineError, type SemanticNode } from '../engine/surface.ts';
 import { hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
@@ -118,15 +109,8 @@ export class ObservationFeed {
     return this.newest;
   }
 
-  /**
-   * Captures cache evidence in queue order, settled as far as `mode` asks.
-   * Before any action, its completed capture can serve the executor's first
-   * look once. Every later capture clears that handoff before starting, even
-   * when the later capture fails.
-   */
   probe(mode: SettleMode, clock?: SettleClock): Promise<AgentObservation> {
     return this.queue.run(async () => {
-      // Cache probes swallow non-hard-stop errors as cache misses, so preserve pending session errors for the step itself.
       const observation = await this.observeNow(mode, false, true, clock);
       if (this.accounting.metrics.actionSteps === 0) this.opening = observation;
       return observation;
@@ -240,7 +224,6 @@ export class ObservationFeed {
     const wasUniqueGlobal =
       relocateDescriptor(base, previous.nodes).kind === 'found' && matchedTierRank(base, previous.nodes) === 0;
     const rawWithin = placement?.within;
-    // Reject bare positional row labels ("1", "2") as a container discriminator: they stay put when rows reorder.
     const within = rawWithin !== undefined && !POSITIONAL_CONTAINER_KEY.test(rawWithin) ? rawWithin : undefined;
     const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
     const wasUniqueScoped =
@@ -257,13 +240,11 @@ export class ObservationFeed {
     );
     this.publish(observation);
     if (observation.kind === 'pixels') return undefined;
-    // A retry during replay must stay on the same record even when the old ID is still unique.
     if (this.accounting.replayingTrace) {
       const scope = placement?.idScope;
       if (!this.traceEligible || observation.path !== previous.path || scope === 'ambiguous') return undefined;
       const target = recordingTarget(scopedBase, scope, this.runtime);
       if (!target || (scope?.within !== undefined && !target.within)) return undefined;
-      // The original match below enforces the explicit counter pattern on the new node.
       const { actionLabel: _label, ...identity } = target;
       const retry = original?.actionLabelPattern ? identity : target;
       const match = relocateDescriptor(retry, observation.nodes);
@@ -271,8 +252,6 @@ export class ObservationFeed {
       const node = observation.nodes.get(match.id);
       return node && { node, observation };
     }
-    // A globally unique testId checks strict matches across the screen first: a unique match follows the control across
-    // container labels, and an ambiguous strict match stops instead of falling back to a semantic neighbor in the old container.
     if (base.testId !== undefined && wasUniqueGlobal) {
       const globalRank = matchedTierRank(base, observation.nodes);
       if (globalRank === 0) {
@@ -333,7 +312,6 @@ export class ObservationFeed {
     };
   }
 
-  /** One recorded observation, settled as far as `mode` asks. */
   private async observeNow(mode: SettleMode, pixels: boolean, diagnostic = false, clock?: SettleClock): Promise<AgentObservation> {
     this.opening = undefined;
     this.accounting.checkpoint();
@@ -406,7 +384,6 @@ export class ObservationFeed {
     }
   }
 
-  /** One raw observation capture: retried at the engine, then redacted and bounded. */
   private async capture(pixels: boolean, diagnostic = false, clock?: SettleClock): Promise<AgentObservation> {
     this.opening = undefined;
     const raw = await retryingObserve({
@@ -421,7 +398,6 @@ export class ObservationFeed {
       guard: (cause) => this.accounting.checkpoint(cause),
       signal: clock?.signal ?? this.runtime.engine.signal,
     });
-    // An engine cut can hide a second match or an alert. Prompt clipping keeps the full tree.
     if (raw.kind === 'semantic' && raw.truncated) this.semanticHistory = false;
     if (raw.kind === 'pixels') {
       this.semanticHistory = false;

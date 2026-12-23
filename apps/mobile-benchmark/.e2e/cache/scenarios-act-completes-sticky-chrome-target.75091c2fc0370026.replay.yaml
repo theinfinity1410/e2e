@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: scroll down to the Accept terms button under the sticky footer, accept the terms, then tap Continue in the footer"
 summary: Scrolled to the Accept terms control, accepted the terms, and tapped Continue. The screen now confirms “Terms accepted.”
 
-startPath: dev.e2e.benchmark-ios / Sticky Chrome Target
-endPath: dev.e2e.benchmark-ios / Sticky Chrome Target
+startPath: app / Sticky Chrome Target
+endPath: app / Sticky Chrome Target
 
 verify:
   - testId: success-message
@@ -60,4 +60,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 6e3646c9b112f7df1caf6fd374eb0ea12556fe0d28c0d47a8c340759bf0fa92c
+# e2e-checksum: 6503a44ed26f39812e5dc59a26da477089251b4f4800f00c1c5bd15516fba41e

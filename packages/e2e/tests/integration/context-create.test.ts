@@ -338,7 +338,7 @@ describe('launch() inside a test', { timeout: 120_000 }, () => {
     ]);
     expect(callsOfFirstRun).toBe(3);
     const recorded = (await readEntries(project)).map(({ entry }) => entry.payload.recordedFor);
-    expect(recorded.map((step) => [step?.actor, step?.callIndex]).toSorted()).toEqual([['reviewer', 0], ['reviewer', 1], [undefined, 0]].toSorted());
+    expect(recorded.map((step) => [step?.actor, step?.callIndex]).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual([['reviewer', 0], ['reviewer', 1], [undefined, 0]].toSorted((a, b) => String(a).localeCompare(String(b))));
   });
 
   it('replays each context\'s recordings on the next run, with no executor call', () => {
@@ -656,7 +656,7 @@ describe('the checks and recordings of named clients', { timeout: 60_000 }, () =
     const title = 'opens two named clients in sequence';
     expect(actsOf(title)).toEqual([['CON', 'saved'], ['visitor', 'saved']]);
     const recorded = (await readEntries(project)).map(({ entry }) => entry.payload.recordedFor);
-    expect(recorded.map((step) => [step?.actor, step?.callIndex]).toSorted()).toEqual([['CON', 0], ['visitor', 0], ['reviewer', 0], ['reviewer', 0]].toSorted());
+    expect(recorded.map((step) => [step?.actor, step?.callIndex]).toSorted((a, b) => String(a).localeCompare(String(b)))).toEqual([['CON', 0], ['visitor', 0], ['reviewer', 0], ['reviewer', 0]].toSorted((a, b) => String(a).localeCompare(String(b))));
     const videos = resultByTitle(outcome, title).attempts[0]!.artifacts.filter((artifact) => artifact.kind === 'video' && artifact.actor !== undefined);
     expect(videos.map((video) => [video.actor, path.basename(video.path!)])).toEqual([['CON', '~CON.webm'], ['visitor', 'visitor.webm']]);
   });

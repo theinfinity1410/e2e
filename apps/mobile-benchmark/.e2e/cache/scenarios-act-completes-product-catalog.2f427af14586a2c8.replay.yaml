@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: open Trail Mix 500 g (not a look-alike), set the quantity to 2, add it to the cart, then open the cart"
 summary: Selected Trail Mix 500 g, set the quantity to 2, added it to the cart, and opened the cart. The cart shows “2 × Trail Mix 500 g” and confirms the order is ready.
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - text: 2 × Trail Mix 500 g
@@ -62,4 +62,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6.3-astra
 
-# e2e-checksum: a3d22fae50f56becc510291f96e3d8e53ad93b8faced8e3dffa91271589f4918
+# e2e-checksum: 1a1e0c394f5600bee9b445985f499be52e428407172c76bbba05ec17fbecd074

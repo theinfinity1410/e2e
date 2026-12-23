@@ -1,3 +1,4 @@
+import { canonicalDigest } from '../internal/ids.ts';
 import type { JsonValue } from '../types.ts';
 import { isLiteral } from '../agent/derived.ts';
 import type { RecordedAction } from './trace.ts';
@@ -9,21 +10,20 @@ import { normalizeText } from '../internal/text.ts';
 
 export const REPLAY_PREDICATES = ['visible', 'hidden', 'checked', 'unchecked', 'exact', 'contains', 'pattern', 'value', 'count'] as const;
 export const MAX_VERIFY_CHECKS = 6;
-const fields = new Set(['testId', 'role', 'name', 'text', 'within', 'withinLabel', 'beforeLabel', 'check', 'expected']);
+const fields = new Set(['testId', 'role', 'name', 'text', 'withinTestId', 'withinLabel', 'beforeLabel', 'check', 'expected']);
 
 export interface ReplayCheck {
   readonly testId?: string;
   readonly role?: string;
   readonly name?: string;
   readonly text?: string;
-  readonly within?: string;
+  readonly withinTestId?: string;
   readonly withinLabel?: string;
   readonly beforeLabel?: string;
   readonly check: (typeof REPLAY_PREDICATES)[number];
   readonly expected?: string;
 }
 
-/** A single numeric slot with literal context. The model cannot supply a regular expression. */
 function numericSlot(pattern: string): { prefix: string; suffix: string; positive: boolean } | undefined {
   const [prefix, slot, suffix, extra] = normalizeText(pattern).split(/\{(positive|integer)\}/u);
   if (prefix === undefined || suffix === undefined || extra !== undefined || !/\p{L}/u.test(prefix + suffix)) return undefined;
@@ -31,7 +31,6 @@ function numericSlot(pattern: string): { prefix: string; suffix: string; positiv
   return { prefix, suffix, positive: slot === 'positive' };
 }
 
-/** Match the entire label, keeping the units and any surrounding result wording exact. */
 export function matchesPattern(expected: string, text: string): boolean {
   const slot = numericSlot(expected);
   const actual = normalizeText(text);
@@ -40,26 +39,28 @@ export function matchesPattern(expected: string, text: string): boolean {
   return slot.positive ? /^\d+(?:[.,]\d+)?$/u.test(number) && /[1-9]/u.test(number) : /^\d+$/u.test(number);
 }
 
-/** An unregistered generated password can be quoted in the verdict as well as in a check. */
 export function resemblesCredential(text: string): boolean {
   return text.split(/\s+/u).some((word) =>
-    word.length >= 12 && /[0-9]/u.test(word) && /[a-z]/iu.test(word)
+    word.length >= 12 && !/^[\w.+-]+@[\w.-]+\.[a-z]+$/iu.test(word)
+    && !/^\$[\d,.]+\/[a-z]+$/iu.test(word) && !/^[a-z]+-\d{4}-Q[1-4]$/iu.test(word)
+    && /[0-9]/u.test(word) && /[a-z]/iu.test(word)
     && (/[!#$%&*+?]/u.test(word) || (/\d\D+\d/u.test(word) && /[A-Z]/u.test(word) && /[a-z]/u.test(word) && /^[\w-]+$/u.test(word))),
   );
 }
 
-/** Accept only literal checks from the executor or an untrusted cache entry. */
 function isCheck(value: unknown): value is ReplayCheck {
   if (!isPlainObject(value)) return false;
   for (const [key, field] of Object.entries(value)) {
-    if (!fields.has(key) || typeof field !== 'string' || field.length > 240 || !field.trim()) return false;
+    if (!fields.has(key) || typeof field !== 'string' || field.length > 240) return false;
+    const cleared = key === 'expected' && value['check'] === 'value' && field === '';
+    if (!cleared && !field.trim()) return false;
     if (field.includes('<secret:')) return false;
-    if (key !== 'testId' && key !== 'within' && resemblesCredential(field)) return false;
+    if (key !== 'testId' && key !== 'withinTestId' && resemblesCredential(field)) return false;
     for (const char of field) {
       if (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) return false;
     }
   }
-  if (value['withinLabel'] !== undefined && value['within'] === undefined) return false;
+  if (value['withinLabel'] !== undefined && value['withinTestId'] === undefined) return false;
   if (value['beforeLabel'] !== undefined && value['withinLabel'] === undefined) return false;
   const { testId, role, name, text, check, expected } = value;
   if ([testId, role, text].filter(Boolean).length !== 1 || (name !== undefined && role === undefined)) return false;
@@ -73,7 +74,6 @@ function isCheck(value: unknown): value is ReplayCheck {
   return (check === 'exact' || check === 'contains' || check === 'value') === (expected !== undefined);
 }
 
-/** Never discard an invalid clause and silently weaken the result. */
 export function readChecks(value: unknown): readonly ReplayCheck[] | undefined {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_VERIFY_CHECKS) return undefined;
   const checks = Array.from<unknown>(value);
@@ -86,7 +86,6 @@ export interface RowTap {
   readonly path: string | undefined;
 }
 
-/** Compare the row at the tap even if a subsequent modal hides it completely. */
 export function bindRowChecks(
   checks: readonly ReplayCheck[],
   taps: ReadonlyMap<string, RowTap>,
@@ -96,11 +95,11 @@ export function bindRowChecks(
 ): readonly ReplayCheck[] | undefined {
   const bound: ReplayCheck[] = [];
   for (const { beforeLabel: _old, ...check } of checks) {
-    const tap = check.within && taps.get(check.within);
+    const tap = check.withinTestId && taps.get(check.withinTestId);
     const single = check.check !== 'hidden' && check.check !== 'count';
     if (tap && tap.path === path && single && check.withinLabel) {
       const row = redactNode(tap.row, redaction);
-      const next = after.find((node) => node.testId === check.within && !node.states?.hidden);
+      const next = after.find((node) => node.testId === check.withinTestId && !node.states?.hidden);
       const result = candidates(check, after)?.[0];
       if (next && result && !candidates(check, [row])) {
         const { withinLabel: _label, ...locator } = check;
@@ -117,13 +116,12 @@ export function bindRowChecks(
   return bound;
 }
 
-/** A missing scope cannot prove that a child disappeared. */
 function candidates(check: ReplayCheck, nodes: readonly RedactedNode[], before = false): RedactedNode[] | undefined {
   let scope = nodes;
   let parent: RedactedNode | undefined;
   const exhaustive = check.check === 'hidden' || check.check === 'count';
-  if (check.within !== undefined) {
-    const parents = nodes.filter((node) => node.testId === check.within && !node.states?.hidden);
+  if (check.withinTestId !== undefined) {
+    const parents = nodes.filter((node) => node.testId === check.withinTestId && !node.states?.hidden);
     if (parents.length === 0 && !exhaustive) return [];
     if (parents.length !== 1 || (exhaustive && parents[0]?.childrenOutOfView)) return undefined;
     parent = parents[0];
@@ -150,10 +148,6 @@ function candidates(check: ReplayCheck, nodes: readonly RedactedNode[], before =
   return matches;
 }
 
-/**
- * Some engines expose a list's text only on its items. Keep their order
- * and compare the whole list so a single surviving item cannot mask extras.
- */
 export function resultText(node: RedactedNode): string {
   if (node.states?.hidden || node.states?.secure) return '';
   if (node.text?.trim()) return node.text;
@@ -161,13 +155,11 @@ export function resultText(node: RedactedNode): string {
   return contents || shownText(node) || '';
 }
 
-/** Text assembled from descendants is unreliable when the engine omitted some of them. */
 function incompleteText(node: RedactedNode): boolean {
   if (node.states?.hidden || node.states?.secure || node.text?.trim()) return false;
   return !!node.childrenOutOfView || !!node.children?.some(incompleteText);
 }
 
-/** Ambiguity cannot establish a change, even if only one match has the expected state. */
 function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting = false, phase: 'before' | 'after' = 'after'): boolean | undefined {
   const matches = candidates(check, nodes, phase === 'before');
   if (!matches || matches.some((node) => node.states?.secure || (node.inputPurpose && node.inputPurpose !== 'none'))) return undefined;
@@ -179,12 +171,9 @@ function evaluate(check: ReplayCheck, nodes: readonly RedactedNode[], supporting
   if (check.check !== 'checked' && check.check !== 'unchecked' && check.check !== 'value' && incompleteText(node)) return undefined;
   switch (check.check) {
     case 'visible':
-      // A stable id alone cannot distinguish a success label from an error in the same slot.
       if (check.testId) return supporting || !(resultText(node) || node.value);
       if (!check.name) return true;
       if (node.text?.trim()) return normalizeText(node.text) === normalizeText(check.name);
-      // The full accessible name matched. Engines can omit inline text
-      // from the children, but extra wording there can contradict the name.
       return normalizeText(check.name).includes(normalizeText(resultText(node)));
     case 'checked':
       return node.states?.checked === true;
@@ -207,10 +196,11 @@ function isInput({ check }: ReplayCheck): boolean {
   return check === 'value' || check === 'checked' || check === 'unchecked';
 }
 
-// The file reader and recorder must reject impossible plans before any cached action can run.
-export function canVerify(checks: readonly ReplayCheck[], last: RecordedAction | undefined): boolean {
-  if (!last || !outcomeChecks(checks).length) return false;
+export function canVerify(checks: readonly ReplayCheck[], actions: readonly RecordedAction[]): boolean {
+  if (!actions.length || !outcomeChecks(checks).length) return false;
   if (!checks.every(isInput)) return true;
+  const last = actions.findLast((action) => action.name !== 'callTool');
+  if (!last) return false;
   if (last.name === 'type' || last.name === 'typeText' || last.name === 'select') return checks.some((clause) => clause.check === 'value');
   if (last.name === 'check' || (last.name === 'tap' && ['checkbox', 'radio', 'switch'].includes(last.target.role ?? ''))) {
     return checks.some((clause) => clause.check === 'checked' || clause.check === 'unchecked');
@@ -218,17 +208,14 @@ export function canVerify(checks: readonly ReplayCheck[], last: RecordedAction |
   return false;
 }
 
-/** Use the same proof before dispatch and after replay. An input echo
- * cannot prove a separate outcome, and a spinner can empty even a scoped list. */
 function outcomeChecks(checks: readonly ReplayCheck[]): readonly ReplayCheck[] {
   const outcomes = checks.filter((check) => !isInput(check));
   if (!outcomes.length) return checks;
-  const positive = outcomes.filter(({ check, expected, within }) => check !== 'hidden' && check !== 'contains' && (check !== 'count' || (within && expected !== '0')));
+  const positive = outcomes.filter(({ check, expected, withinTestId }) => check !== 'hidden' && check !== 'contains' && (check !== 'count' || (withinTestId && expected !== '0')));
   const specific = positive.filter(({ check, testId }) => check !== 'visible' || !testId);
   return specific.length ? specific : positive;
 }
 
-/** A page heading identifies a destination only when the step actually names it. */
 export function unrelatedHeading(
   checks: readonly ReplayCheck[],
   instruction: string,
@@ -244,19 +231,27 @@ export function unrelatedHeading(
   });
 }
 
-/** Preflight for outcomes already present before dispatch. */
 export function checksHold(checks: readonly ReplayCheck[], nodes: readonly RedactedNode[]): boolean {
   const outcomes = outcomeChecks(checks);
   return outcomes.length > 0 && outcomes.every((check) => evaluate(check, nodes, false, 'before') === true);
 }
 
-/** Compare alert contents and multiplicity without relying on revision-local refs. */
+function alerts(nodes: readonly RedactedNode[]) {
+  return nodes.filter((node) => !node.states?.hidden && (node.role === 'alert' || node.role === 'alertdialog'));
+}
+
+function alertKey(node: RedactedNode): string {
+  return JSON.stringify([node.role, node.testId, node.name, resultText(node), node.value]);
+}
+
+export function alertDigest(nodes: readonly RedactedNode[]): string | undefined {
+  const keys = alerts(nodes).map(alertKey);
+  return keys.length ? canonicalDigest(keys.toSorted()) : undefined;
+}
+
 export function unexpectedAlert(checks: readonly ReplayCheck[], before: readonly RedactedNode[], after: readonly RedactedNode[], targeted?: RedactedNode): boolean {
-  const alerts = (nodes: readonly RedactedNode[]) =>
-    nodes.filter((node) => !node.states?.hidden && (node.role === 'alert' || node.role === 'alertdialog'));
-  const key = (node: RedactedNode) => JSON.stringify([node.role, node.testId, node.name, resultText(node), node.value]);
   const remaining = new Map<string, number>();
-  for (const node of alerts(before)) remaining.set(key(node), (remaining.get(key(node)) ?? 0) + 1);
+  for (const node of alerts(before)) remaining.set(alertKey(node), (remaining.get(alertKey(node)) ?? 0) + 1);
   const expected = new Set(
     checks
       .filter((check) => check.check === 'exact' || check.check === 'pattern' || (check.check === 'visible' && check.text !== undefined))
@@ -264,18 +259,16 @@ export function unexpectedAlert(checks: readonly ReplayCheck[], before: readonly
       .map((check) => candidates(check, after)?.[0]),
   );
   return alerts(after).some((node) => {
-    const count = remaining.get(key(node)) ?? 0;
-    remaining.set(key(node), count - 1);
+    const count = remaining.get(alertKey(node)) ?? 0;
+    remaining.set(alertKey(node), count - 1);
     return count <= 0 && node !== targeted && !expected.has(node);
   });
 }
 
-// An assertion describes the current screen, so it needs no before/after transition.
 export function assertionHolds(checks: readonly ReplayCheck[], nodes: readonly RedactedNode[]): boolean {
   return checks.length > 0 && checks.every((check) => evaluate(check, nodes) === true);
 }
 
-/** A changed input alone cannot prove a separate outcome, such as submitting the form. */
 export function checkFailure(
   checks: readonly ReplayCheck[],
   before: readonly RedactedNode[],

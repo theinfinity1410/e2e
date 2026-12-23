@@ -34,6 +34,9 @@ because the agent couldn't name a check that proves the step worked.
 If the engine can't confirm whether an action took effect, e2e also leaves
 the step uncached, even when the agent finishes it successfully.
 
+The decision executor can record a step when the model selects a visible
+status or alert that proves the result. Steps that need other evidence run live.
+
 ## Assertion checks
 
 `agent.assert()` always reads the current screen. On a passing assertion,
@@ -218,8 +221,7 @@ model calls:
    loading (hidden, without a box, or out of view). A source not on screen
    yet still waits.
 3. **Run the replay checks.** If the result already shows before the next
-   action, e2e stops before dispatching it. An unexpected alert also stops
-   replay. After the final action, every check must pass.
+   action, e2e stops before dispatching it. An alert seen during recording can appear again before the same action. A new or changed alert stops replay. After the final action, every check must pass.
 4. **Finish with zero model calls**, or hand off to the live agent with a
    summary of what already ran.
 
@@ -274,7 +276,7 @@ also says so on the step's line, on every run until the step changes:
 | `action-failed` | An action failed, or replay couldn't read the full screen before the next action. | Check the trace. In a normal run, the agent can finish the remaining actions. |
 | `action-uncertain` | A replayed action failed and may have taken effect; the agent checks the screen before acting. | Check the app. |
 | `viewport-changed` | A coordinate tap/hover/drag was recorded at a different viewport size. | Keep the viewport size consistent. |
-| `end-mismatch` | The result was already present, an unexpected alert appeared, or the final checks failed. The agent can only inspect the outcome during this handoff. | Check for leftover data, flaky banners, or a real regression. |
+| `end-mismatch` | The result was already present, an unexpected alert appeared, or the final checks failed. When the result is visible before replay begins, an automatic recording lets the agent run live. After a replayed action or with an edited recording, the agent can only inspect the outcome. | Check for leftover data, flaky banners, or a real regression. |
 
 To rule out the cache when debugging a failure, run once with `--no-cache`:
 
@@ -379,7 +381,7 @@ verify:
 
   - role: button
     name: Checkout
-    within: cart-panel
+    withinTestId: cart-panel
     check: visible
 ```
 
@@ -387,7 +389,7 @@ verify:
 | --- | --- |
 | `testId`, `role`, or `text` | How to find the element. Use exactly one. |
 | `name` | Accessible name, only together with `role`. Required for a `visible` role check. |
-| `within` | Test ID of a parent to search inside. |
+| `withinTestId` | Test ID of a parent to search inside. |
 | `withinLabel` | Identifying text of that parent. This protects results in rows whose IDs get reused. |
 | `beforeLabel` | The same row before its button changed. Replay uses this label only to detect an outcome that already happened. |
 | `check` | `visible`, `hidden`, `checked`, `unchecked`, `exact`, `contains`, `pattern`, `value`, or `count`. |
@@ -411,7 +413,7 @@ only alongside a positive result. A heading by itself can verify that you
 opened a named screen, but cannot establish that a payment succeeded.
 
 A check that matches more than one element fails, except for `hidden` and
-`count`. Use `within` for a count. Pair a disappearance or a count of zero
+`count`. Use `withinTestId` for a count. Pair a disappearance or a count of zero
 with a positive change, such as a deletion confirmation. An empty screen
 alone cannot prove a deletion. A field value or checkbox state can verify
 the edit itself. If the step also submits the form, check the result of

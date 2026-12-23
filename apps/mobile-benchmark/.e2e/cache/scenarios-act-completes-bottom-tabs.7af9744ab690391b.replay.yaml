@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: go to the Actions tab and complete the action there"
 summary: Opened the Actions tab and pressed its button; the screen now shows “Action completed.”
 
-startPath: dev.e2e.benchmark-ios
-endPath: dev.e2e.benchmark-ios
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -41,4 +41,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: f76c7b0810028d171867599c354aa3a7d339267315d9dd59ea379e3177b4d44b
+# e2e-checksum: e81891f71b13284e5e46db3819c79c682fbbb6f939b4358600607a584b9e1690

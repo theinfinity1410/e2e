@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: order a Medium pizza with exactly Cheese and Olives, enable rush delivery, dismiss the keyboard, and place the order"
 summary: "Selected Medium with exactly Cheese and Olives, enabled rush delivery, focused then dismissed the keyboard, and placed the order. The screen confirms: “Order placed: Medium with Cheese, Olives (rush).”"
 
-startPath: dev.e2e.benchmark-ios / Choice Controls
-endPath: dev.e2e.benchmark-ios / Choice Controls
+startPath: app / Choice Controls
+endPath: app / Choice Controls
 
 verify:
   - testId: success-message
@@ -75,4 +75,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: e34ab4e3f8953e630e18e8f87101c25941b434b956499a85af13f586d3859b77
+# e2e-checksum: 0d09c8583df1d70830510fe58fd488535805a7edf92561e641686cdee4275236

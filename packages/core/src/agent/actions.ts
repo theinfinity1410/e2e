@@ -56,9 +56,7 @@ export type RecordableAction =
   | { readonly name: PointPathActionName; readonly from: PlacedPoint; readonly to: PlacedPoint; readonly viewport: ViewportSize };
 
 export interface Placement {
-  /** The scope where the test ID alone identified this control on the original screen. */
   readonly idScope?: Pick<TraceTargetDescriptor, 'within' | 'withinTestId'> | 'ambiguous';
-  /** Keep the full scope until redaction, including secrets learned after this look. */
   readonly within?: string;
   readonly position?: TracePosition;
   readonly twinsWithoutTestId?: true;
@@ -71,7 +69,6 @@ export interface PlacedPoint extends Placement {
 }
 
 
-/** Roles whose first text names the thing a control belongs to: a row's key, a list item's title. */
 const CONTAINER_ROLES: ReadonlySet<string> = new Set(['row', 'listitem', 'article', 'group', 'region', 'dialog', 'alert', 'alertdialog', 'tabpanel']);
 
 export function containerKey(
@@ -92,10 +89,8 @@ export function containerKey(
       if (group) groups.push(group);
     }
     if (container !== undefined && (!record || container === record) && CONTAINER_ROLES.has(container.role ?? '')) {
-      // Repeated action labels and icons identify the button, never its row.
       const row = container.role === 'row' || container.role === 'listitem' || container.role === 'article';
       const leaf = namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container, row || container.role === 'dialog');
-      // Native alerts can list Cancel before the title. Scope their buttons by the alert itself.
       const alert = container.role === 'alert' || container.role === 'alertdialog';
       const label = ownLabel(container);
       if (row) {
@@ -104,7 +99,7 @@ export function containerKey(
       }
       const section = container.role === 'region' || container.role === 'group';
       if (section) {
-        const heading = sectionHeading(container);
+        const heading = sectionHeading(container) ?? (label && firstLeafText(container, true, id));
         if (heading) return collapseText(label && label !== heading ? JSON.stringify([label, heading]) : heading);
       }
       const key = alert || (section && label) ? label : leaf ?? label;
@@ -143,7 +138,6 @@ export interface DescribedAction {
   readonly target: TraceTargetDescriptor | undefined;
   readonly summary: string;
   readonly destination?: TraceTargetDescriptor;
-  /** Redaction changed a scope, or identical controls shared the same scoped ID. */
   readonly unsafeTarget?: true;
 }
 
@@ -279,7 +273,6 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
   };
 }
 
-/** A reused ID can point at a different operation even when the role is unchanged. */
 export function recordingTarget(
   target: TraceTargetDescriptor | undefined,
   scope: Placement['idScope'],

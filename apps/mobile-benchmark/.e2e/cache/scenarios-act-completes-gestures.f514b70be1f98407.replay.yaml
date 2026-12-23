@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: long-press the first target, swipe the card left, then double-tap the last target"
 summary: Long-pressed the first target, swiped the card left, and double-tapped the last target. The screen confirms “All gestures completed.”
 
-startPath: dev.e2e.benchmark-ios / Gestures
-endPath: dev.e2e.benchmark-ios / Gestures
+startPath: app / Gestures
+endPath: app / Gestures
 
 verify:
   - testId: success-message

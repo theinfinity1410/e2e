@@ -1,26 +1,3 @@
-/**
- * Slots for `unique()` values in recorded traces.
- *
- * A goal like `act('create a company named {name}', { params: { name } })`
- * usually carries a run-unique value — a timestamped name, a fresh email —
- * so that the record it makes never collides with the last run's. Recorded
- * verbatim, such a value would defeat the cache twice over: the key would
- * change with the value, and the recorded inputs and target descriptors
- * ("tap option 'E2E 4f3 Company'") would never re-find their nodes.
- *
- * So a value the test marked with `unique()` is a slot. The key digests the
- * params with a placeholder naming the parameter where the value was, the
- * recording carries the same placeholder wherever the value appeared in its
- * text, and at replay the placeholders are filled from the current call, so
- * the same flow replays with this run's values and the checks verify
- * this run's outcome. Everything not marked is literal, in the key and in
- * the recording alike.
- *
- * Templating is fail-closed like the rest of replay: a placeholder that names
- * a parameter the current call did not mark, or recorded text that already
- * spelled a placeholder, makes the entry unusable, which the caller reports
- * as a miss.
- */
 
 import { canonicalDigest } from '../internal/ids.ts';
 import { isReadonlyArray } from '../internal/objects.ts';
@@ -40,12 +17,6 @@ export function paramPointer(parent: string, key: string | number): string {
 const PLACEHOLDER_PREFIX = '{{param:';
 const PLACEHOLDER = /\{\{param:(.*?)\}\}/gsu;
 
-/**
- * How a value may be spelled in recorded text: as given, percent-encoded,
- * form-encoded with `+` for spaces, as the slug an app derives for a
- * record's path (`/companies/e2e-abc-company`), or on one line, the way the
- * screen and the checks use a multi-line value.
- */
 type Encoding = 'uri' | 'form' | 'slug' | 'flat';
 
 const ENCODERS: Readonly<Record<Encoding, (value: string) => string>> = {
@@ -199,18 +170,6 @@ export function expandText(text: string, values: ReadonlyMap<string, string>): s
   return missing ? undefined : expanded;
 }
 
-/**
- * The recording as stored: each template's value replaced by its placeholder
- * wherever the recorded text spelled it, or undefined when the recording
- * cannot be templated safely: the text already spelled a placeholder, which
- * could not be told from a written one at replay, or two marked params
- * share a spelling, so the text cannot say which one it came from.
- *
- * The verdict summary is kept as recorded. It is the model's prose about
- * the recording run, not a replay input or a check, and a value spelled
- * inside a word of it (`Daily` in "kept the Daily plan") would come back
- * rewritten as this run's value, which the run never said.
- */
 export function templateTrace(trace: ActionTrace, templates: readonly ParamTemplate[]): ActionTrace | undefined {
   if (!spellingsDistinct(templates)) return undefined;
   let literalPlaceholder = false;

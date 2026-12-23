@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: wait for the screen to load, scroll up on the reward area to refresh it, then claim the reward"
 summary: Waited for the screen to load, scrolled up on the reward area to refresh it, and claimed the reward. The screen now displays “Reward claimed.”
 
-startPath: dev.e2e.benchmark-ios / Async States
-endPath: dev.e2e.benchmark-ios / Async States
+startPath: app / Async States
+endPath: app / Async States
 
 verify:
   - testId: success-message
@@ -42,4 +42,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 780516c272d1d61611215eb2745c810cb0342ac605022010c4245c56a1993f14
+# e2e-checksum: ae598b97caf95537b5a9c0974845c32d47ecdf56337591330a26fa08cd1453e4

@@ -105,10 +105,10 @@ describe('container keys', () => {
     expect(relocateDescriptor(key, page('Budget', 'Actions for Forecast'))).toMatchObject({ kind: 'failed' });
   });
 
-  it.each(['region', 'group'])('keeps the document heading in a %s with a shared label', (role) => {
+  it.each([['region', 'heading'], ['group', 'heading'], ['region', 'text'], ['group', 'text']])('keeps the document title in a %s with a shared label and %s', (role, titleRole) => {
     const button = redacted({ ref: { id: 'b', revision: 'r' }, role: 'button', name: 'Archive', testId: 'archive' });
     const page = (name: string) => {
-      const title = redacted({ ref: { id: 'h', revision: 'r' }, role: 'heading', name });
+      const title = redacted({ ref: { id: 'h', revision: 'r' }, role: titleRole, name });
       const section = redacted({ ref: { id: 's', revision: 'r' }, role, name: 'Documents', children: [title, button] });
       return new Map([button, title, section].map((node) => [node.ref.id, node]));
     };
@@ -200,7 +200,6 @@ describe('container keys', () => {
       const tree: SemanticNode = { ref: { id: 'row', revision: 'r' }, role: 'row', children: [cell, button] };
       return new Map([cell, button, tree].map((node) => [node.ref.id, redacted(node, redaction)]));
     };
-    // Observed before the secret resolved: the tree holds it as the app shows it, even beyond the first 80 characters.
     const seen = row();
     const within = containerKey('d', seen, parentsOf(seen));
     expect(within).toContain(token);
@@ -208,7 +207,6 @@ describe('container keys', () => {
     const ledger = new SecretLedger([['deployToken', token]]);
     const described = describeAction({ name: 'tap', node: seen.get('d')!, within: within! }, ledger);
     expect(described.target?.within).toBe(`Deploy key ${'x'.repeat(61)} <secret:deployToken> rotated`);
-    // The twins were counted on the key as seen, so the recording that keeps this cannot replay (TraceRecorder).
     expect(described.unsafeTarget).toBe(true);
     expect(JSON.stringify(described)).not.toContain(token.slice(0, 6));
     const live = row(ledger);

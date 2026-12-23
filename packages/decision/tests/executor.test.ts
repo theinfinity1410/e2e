@@ -635,7 +635,15 @@ describe('context', () => {
     ] };
     const { model, requests } = scriptedDecision(choose('done'));
     const fixture = context({ tree });
-    await decisionExecutor({ model }).runStep(fixture.ctx);
+    const verify = [{ role: 'status', name: 'Greeting', check: 'exact', expected: 'Welcome back, admin!' }] as const;
+    const verdict = await decisionExecutor({ model }).runStep({
+      ...fixture.ctx,
+      recordChecks(proposal) {
+        expect(proposal).toEqual([{ node: 'greeting', check: 'exact', expected: 'Welcome back, admin!' }]);
+        return verify;
+      },
+    });
+    expect(verdict.verify).toEqual(verify);
     const check = requests.find((request) => 'verdict' in request.questions);
     const state = check?.state as { page: { text: string } } | undefined;
     expect(state?.page.text).toContain('Greeting text="Welcome back, admin!"');

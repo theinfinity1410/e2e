@@ -70,7 +70,6 @@ describe('acp tools', () => {
     expect(listed.map((tool) => tool.name)).toEqual(expect.arrayContaining(['tap', 'type', 'navigate', 'complete_step']));
     expect(await run('tap', { target: 'n2' })).toMatchObject({ isError: true, text: expect.stringContaining('only verifies') });
     expect(step.tap).not.toHaveBeenCalled();
-    // A later step of the session that records takes the checks the listed complete_step carries.
     const verify = [{ role: 'button', name: 'Add', check: 'visible' }] as const;
     slot.active = activeStep({ ...step.ctx, recordChecks: () => verify } as StepExecutorContext, {});
     await run('complete_step', { status: 'passed', summary: 'added', verify });

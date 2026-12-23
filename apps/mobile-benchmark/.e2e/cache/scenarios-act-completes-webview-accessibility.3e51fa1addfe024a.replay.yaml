@@ -7,7 +7,7 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: read the coupon code inside the web view, enter it in the web form, accept the terms, and apply it"
 summary: step passed
 
-startPath: dev.e2e.benchmark-ios / WebView Accessibility
+startPath: app / WebView Accessibility
 
 verify: []
 
@@ -25,4 +25,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: a3003d953774980485c9c7c283429b2813cfa6b3a518803c085d23908203dadf
+# e2e-checksum: 65681415ebcf72de9baabf45c2897f54f09c6a661c4c6830f5ee3c271891d222

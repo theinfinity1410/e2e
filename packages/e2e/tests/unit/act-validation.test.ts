@@ -197,7 +197,6 @@ describe('verdict checks', () => {
     let read = false;
     const getter = { testId: 'status', check: 'visible', get expected() { read = true; return 'Saved'; } };
     for (const verify of [
-      // One check that spells a secret, one key outside the grammar, one getter: each drops the whole set, never the verdict.
       [saved, { text: 'hunter2', check: 'visible' }],
       [saved, { ...saved, selector: '.ok' }],
       [saved, getter],

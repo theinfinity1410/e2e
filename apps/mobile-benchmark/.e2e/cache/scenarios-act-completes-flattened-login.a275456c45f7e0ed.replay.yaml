@@ -7,7 +7,7 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: log in with the email and password the screen shows as a hint. The screen lists nothing useful; take a screenshot and work from it."
 summary: step passed
 
-startPath: dev.e2e.benchmark-android
+startPath: app
 
 verify: []
 
@@ -25,4 +25,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 3fc8f8091f3abfc05cf2b3ffa80c03911638e20bf14969a53d1ba7abcada4039
+# e2e-checksum: 796bd5870f176720989609c9352a681134e62aef9ac9b9a0119b3f924dc19804

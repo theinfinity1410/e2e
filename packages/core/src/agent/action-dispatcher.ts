@@ -390,7 +390,6 @@ export class ActionDispatcher {
   }
 
   private get session() {
-    // A concurrent verdict can switch the step to inspection while input waits for a fresh node.
     this.assertMutable('input');
     return this.runtime.engine.session;
   }
@@ -682,7 +681,6 @@ export class ActionDispatcher {
     }
   }
 
-  /** Assertions may move the viewport but cannot interact with application state. */
   private assertAllowed(name: string): void {
     this.assertMutable(name);
     if (this.options.readOnly === true && !ASSERTION_ACTIONS.has(name)) {
@@ -708,7 +706,6 @@ export class ActionDispatcher {
         ),
       );
     } catch (cause) {
-      // A driver can lose the acknowledgement after the app accepted the input.
       if (hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED' || code === 'ENGINE_FAILURE')) {
         this.options.trace()?.markUnconfirmedAction();
       }
@@ -725,12 +722,6 @@ export class ActionDispatcher {
   private recordTrace(action: RecordableAction): void {
     const trace = this.options.trace();
     if (trace === undefined) return;
-    // A typed value the step read off the screen (its tree, or a screenshot
-    // it was shown) or reckoned from the date is this run's data, not the
-    // flow's: it is recorded as a gap so replay hands over before it rather
-    // than typing a value the app may not issue again. A value a replay
-    // types is the recording's own data and stays: an app that kept the last
-    // run's value shows it on the first screen, and no model chose it.
     let input: string | undefined;
     if (action.name === 'type' || action.name === 'typeText') input = action.value;
     if ((action.name === 'press' || action.name === 'pressKey') && [...action.key].length === 1) input = action.key;

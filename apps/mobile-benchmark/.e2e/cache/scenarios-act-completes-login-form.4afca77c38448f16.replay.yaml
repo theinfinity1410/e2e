@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: log in with the given username and password"
 summary: Entered tester@tester.army and the provided password, then logged in successfully. The screen shows “Logged in successfully” and a Log out control.
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -57,4 +57,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 92ad89cac91b67340a2079bb0e117e80273855baee15eab96ddd63f47fc7e398
+# e2e-checksum: 21107851d2f70d4173448906f771d6936145b27c6094968a793770dd3614c8d4

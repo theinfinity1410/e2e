@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: request microphone access and allow it in the system dialog"
 summary: Requested microphone access and allowed it using “While using the app.” The app now displays “Microphone enabled.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -42,4 +42,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: f6f0277cbf848d3d44cd64ce90708d2f966aa76d557719d1f93bbde294e1c505
+# e2e-checksum: fcad749154b7148d71adc1f49289447e1ea1d6f0f8bf3b46b8253419ab95eaa4

@@ -1,14 +1,3 @@
-/**
- * The grammar verbs beyond tap and type: hover (by id and at a point), the
- * tap variants, drag, check, upload, scroll_to, back, and resize_viewport.
- * Each flow is one row: the instruction, the scripted model that answers it,
- * and the check that pins its outcome. The scripted model calls each tool once against the
- * gestures page; under test is the runner half: each verb reaches the engine
- * as its own action, is recorded with a readable summary, an upload is
- * authorized against the project root before anything runs, and a recorded
- * flow of these verbs replays zero-turn from the trace cache on the next run.
- */
-
 import type { ActionTrace } from '@e2e-dev/core/lib/cache/trace';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -19,10 +8,8 @@ interface Flow {
   readonly title: string;
   readonly instruction: string;
   readonly check: string;
-  /** The checks to offer when recording this flow for the second pass. */
   readonly verify?: ActionTrace['verify'];
   readonly liveOnly?: boolean;
-  /** The tool calls for the turn with `calls` results so far; undefined concludes the step. */
   readonly script: (calls: number, call: LoopCall) => readonly LoopToolCall[] | undefined;
   readonly verdict?: 'failed';
 }
@@ -78,7 +65,6 @@ const FLOWS: readonly Flow[] = [
     check: `await expect(screen.getByLabel('Agree to terms')).toBeChecked();
   await expect(screen.getByRole('status', { name: 'Gesture state' })).toHaveText('agreed: true');`,
     verify: [{ role: 'checkbox', name: 'Agree to terms', check: 'checked' }],
-    // The same check twice: the second finds the box already checked and flips nothing.
     script: (calls, call) =>
       calls <= 1 ? [{ toolName: 'check', input: { target: nodeIdFor(call.prompt, /checkbox "Agree to terms"/), checked: true } }] : undefined,
   },
@@ -415,8 +401,6 @@ describe('agent.act grammar verbs: record then zero-turn replay', () => {
   it('replays hover, drag, check, upload, and scroll into view without a model call, and runs a round trip that changed nothing live', () => {
     expect(secondRun.exitCode).toBe(0);
     expect(secondRun.results.filter((result) => result.status !== 'skipped').map((result) => result.test.title).toSorted()).toEqual(flows.map((flow) => flow.title).toSorted());
-    // The round trip changes nothing. The second checkbox call and
-    // viewport resize happen after the result they would claim as fresh.
     let expectedLiveCalls = 0;
     for (const flow of flows.filter((entry) => entry.liveOnly)) {
       const step = actStepOf(secondRun, flow.title);

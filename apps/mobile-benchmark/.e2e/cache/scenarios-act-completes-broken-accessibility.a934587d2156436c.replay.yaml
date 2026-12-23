@@ -7,7 +7,7 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: complete the flow the screen describes until it says Access granted. The screen lists nothing useful; take a screenshot and work from it."
 summary: step passed
 
-startPath: dev.e2e.benchmark-android
+startPath: app
 
 verify: []
 
@@ -43,4 +43,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 7e39eca567a7de10853c60923878d61b186215565ef190a7994b4e51ca453d49
+# e2e-checksum: 8ceb0edddbeb7d4102186fd1fd34d8d99249f28e6cf88d14e7bdd30c09f3d2f3

@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: open the modal, continue, and confirm the alert that follows"
 summary: Opened the modal, continued, and confirmed the alert. The screen now shows “Flow completed.”
 
-startPath: dev.e2e.benchmark-ios / Modal Flow
-endPath: dev.e2e.benchmark-ios / Modal Flow
+startPath: app / Modal Flow
+endPath: app / Modal Flow
 
 verify:
   - testId: success-message
@@ -48,4 +48,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 5cca6e06fd6ec6d5981e8e87276cd9f6f104160315c8fcf7ff4c0b9857331edf
+# e2e-checksum: 2a149f103a4589abd74666a584ace86ce400234e664afa5f9dca47156467cd76

@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: search for Benchmark Target and select exactly that result once it loads"
 summary: Searched for “Benchmark Target,” waited for the debounced result to load, and selected it once. The screen confirms “Selected Benchmark Target.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -44,4 +44,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 3560e265c3b431abbc2dded3e26a2f757f67502f5580441c6007d3f3fc2772f2
+# e2e-checksum: 856cac7be56e5b47fbb7406a0c5b5f6d38a10de36a02e0a6f7d4b78ee0163f54

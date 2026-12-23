@@ -266,7 +266,6 @@ describe('templateTrace and expandTrace', () => {
     expect(recorded.actions[1]).toMatchObject({ value: '{{param:/name}}', summary: 'type "{{param:/name}}" into textbox "Name"' });
     expect(recorded.actions[3]).toMatchObject({ target: { role: 'option', name: '{{param:/name}}', within: '{{param:/name}}' } });
     expect(recorded.verify).toEqual([{ testId: 'company', check: 'exact', expected: '{{param:/name}}' }]);
-    // Secrets and keys are never text a parameter produced.
     expect(recorded.actions[2]).toEqual(trace('E2E abc Company').actions[2]);
     expect(recorded.actions[4]).toEqual(trace('E2E abc Company').actions[4]);
 

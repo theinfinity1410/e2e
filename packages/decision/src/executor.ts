@@ -297,7 +297,15 @@ class Step {
     if (answers === undefined) return blocked(this.budgetMessage());
     const evidence = describe(need(answers.verdict, 'verdict'));
     const settled = verdictOf(answers.verdict, this.gates);
-    if (claim === 'done' && settled === 'holds') return { status: 'passed', summary: `The screen shows the step is done (${evidence}).` };
+    if (claim === 'done' && settled === 'holds') {
+      const answer = answers.result;
+      const result = answer?.choice && gated(answer, this.gates) ? space.results.get(answer.choice) : undefined;
+      const checks = result && this.ctx.recordChecks?.([{ ...result, check: 'exact' }]);
+      return {
+        status: 'passed', summary: `The screen shows the step is done (${evidence}).`,
+        ...(checks && typeof checks !== 'string' && { verify: checks }),
+      };
+    }
     if (claim === 'failed' && settled === 'fails') {
       return { status: 'failed', errorCode: 'ACTION_FAILED', summary: `The screen shows the step failed (${evidence}).` };
     }

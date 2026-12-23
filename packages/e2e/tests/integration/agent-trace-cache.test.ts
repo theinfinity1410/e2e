@@ -77,29 +77,27 @@ function cacheDir(project: FixtureProject): string {
   return path.join(project.dir, '.e2e', 'cache');
 }
 
-/** The single entry the suite wrote, as (path, parsed entry). */
 async function readOnlyEntry(project: FixtureProject) {
   const entries = await readEntries(project);
   expect(entries).toHaveLength(1);
   return entries[0]!;
 }
 
-/** Rewrites the single entry's payload in place: the shape of a store holding a stale or damaged recording. */
 async function rewriteOnlyEntry(project: FixtureProject, edit: (payload: ActionTrace) => ActionTrace): Promise<void> {
   const recording = await readOnlyEntry(project);
   await replaceRecording(recording, edit(recording.entry.payload));
 }
 
-/** The one entry file's bytes and modification time, to prove a replay left it alone. */
 async function entryFileState(project: FixtureProject): Promise<{ bytes: string; mtimeMs: number }> {
   const { file } = await readOnlyEntry(project);
   return { bytes: readFileSync(file, 'utf8'), mtimeMs: statSync(file).mtimeMs };
 }
 
-it('keeps assertions with unique parameters live without accumulating one recording per value', async () => {
+it('keeps unique values and registered secrets out of assertion recordings', async () => {
   const project = createProject({ 'tests/counter.e2e.ts': `import { test, expect, unique } from 'e2e';
     test('counter', async ({ app, agent, screen }) => {
       await app.open();
+      await agent.assert('The Increment button is visible for account private-token-987');
       await agent.assert('The {control} button is visible', { params: { control: unique('Increment') } });
       await expect(screen.getByRole('button', { name: 'Increment' })).toBeVisible();
     });` });
@@ -109,7 +107,7 @@ it('keeps assertions with unique parameters live without accumulating one record
   }));
   try {
     const result = await runExisting(project, {
-      config: { targets: [counterTarget('counter')], agents: { default: { model } }, cache: 'read-write' },
+      config: { targets: [counterTarget('counter')], secrets: { account: 'private-token-987' }, agents: { default: { model } }, cache: 'read-write' },
     });
     expect(result.exitCode).toBe(0);
     expect(await readEntries(project)).toHaveLength(0);
@@ -182,8 +180,6 @@ describe('trace cache: divergence hands the step over mid-step', () => {
       },
     });
     await runExisting(project, options(first));
-    // Sabotage the second recorded action's descriptor: relocation must fail
-    // there, after the first action already replayed against the live page.
     await rewriteOnlyEntry(project, (payload) => {
       const [firstTap, secondTap] = payload.actions;
       if (firstTap === undefined || secondTap?.name !== 'tap') throw new Error(`expected two taps, got ${JSON.stringify(payload.actions)}`);
@@ -364,8 +360,6 @@ describe('trace cache: unconfirmed traces are withheld and poisoned entries evic
     project = createProject({ 'tests/act.e2e.ts': SUITE });
     await runExisting(project, options());
     expect(await readEntries(project)).toHaveLength(1);
-    // Same instruction, stricter assertion: the replay self-finalizes, the
-    // assertion fails, and the entry must be evicted rather than kept.
     writeFileSync(path.join(project.dir, 'tests', 'act.e2e.ts'), WRONG_EXPECT_SUITE, 'utf8');
     const outcome = await runExisting(project, options());
     expect(outcome.exitCode).not.toBe(0);
@@ -686,7 +680,6 @@ describe('trace cache: modes', () => {
       expect(first.exitCode).toBe(0);
       expect(readdirSync(cacheDir(project))).toHaveLength(1);
 
-      // An entry from before the occurrence fields: a read-write replay would complete and rewrite it.
       await rewriteOnlyEntry(project, (payload) => {
         const { testId, targetId } = payload.recordedFor!;
         return { ...payload, recordedFor: { testId, targetId, callDigest: null } };
@@ -1110,8 +1103,6 @@ describe('trace cache: a composed word that appears on screen is not a run-time 
     const first = await runExisting(project, options());
     expect(first.exitCode).toBe(0);
     const { entry } = await readOnlyEntry(project);
-    // "one" sits inside "Row one" on screen, and is still the model's own
-    // word: neither fill is recorded as a run-time value gap.
     expect(entry.payload.actions.map((action) => action.name)).toEqual(['type', 'type']);
     expect(entry.payload.actions.map((action) => ('value' in action ? action.value : undefined))).toEqual(['one', 'two']);
     expect(entry.payload.verify).toContainEqual({ role: 'status', name: 'Filled', check: 'exact', expected: 'one+two' });

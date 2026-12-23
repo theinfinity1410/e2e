@@ -19,12 +19,6 @@ export type ProtocolValidation<T> =
 
 const EXPLANATION_MAX_LENGTH = 8192;
 
-/**
- * The explanation comes before the verdict on purpose: providers that emit
- * structured output in schema order then make the model reason before it
- * decides, and a verdict written first was seen to contradict the reasoning
- * that followed it.
- */
 export const LIVE_JUDGMENT_SCHEMA: JSONSchema7 = {
   type: 'object',
   additionalProperties: false,
@@ -57,7 +51,7 @@ export const JUDGMENT_SCHEMA: JSONSchema7 = {
 function validPicks(value: unknown): value is NonNullable<JudgmentResponse['verify']> {
   return Array.isArray(value) && value.length <= 6 && value.every((item: unknown) => {
     const pick = asClosedRecord(item, ['node', 'check']);
-    return pick !== null && asBoundedString(pick['node'], 1, 240) !== null && ASSERT_PROPERTIES.some((name) => name === pick['check']);
+    return pick !== null && typeof pick['node'] === 'string' && pick['node'].length > 0 && pick['node'].length <= 240 && ASSERT_PROPERTIES.some((name) => name === pick['check']);
   });
 }
 

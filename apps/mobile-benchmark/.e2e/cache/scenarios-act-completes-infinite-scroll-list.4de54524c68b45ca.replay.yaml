@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: scroll the paginated list until Item 137 appears, then tap it"
 summary: Scrolled the paginated list until Item 137 appeared and tapped it. The screen shows “Found item 137.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -38,4 +38,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 5269b19edf85162ddd22502b84b506ef73e31577f6ce191e248d6a831cd42f68
+# e2e-checksum: e298fb2bf2aadd4a1c18be2234de0723edb33f7796d7c0a5c0062fbc37d2ce6d

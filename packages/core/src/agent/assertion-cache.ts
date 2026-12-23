@@ -10,7 +10,6 @@ import type { AgentContext, Invocation } from './invocation.ts';
 import type { AgentObservation, SemanticAgentObservation } from './observation.ts';
 import type { JudgmentResponse } from './protocol.ts';
 
-/** A selected total cannot rule out a contradicting total elsewhere. Reuse only the same judge evidence. */
 function evidenceDigest(screen: SemanticAgentObservation): string {
   const text = screen.text.replace(/^( *)#\S+/gmu, '$1#');
   return sha256Hex(JSON.stringify([screen.judgedLocation?.text, screen.viewport.width, screen.viewport.height, text]));
@@ -25,7 +24,6 @@ function resolveChecks(screen: SemanticAgentObservation, picks: NonNullable<Judg
   }));
 }
 
-/** Recheck a fresh observation without executing any recorded action. A miss still gets a live judge. */
 export async function judgeAssertion(
   runtime: AgentContext,
   invocation: Invocation,
@@ -38,16 +36,23 @@ export async function judgeAssertion(
   if (!cache || vision || request.hasUniqueParams || screen.kind !== 'semantic') return judge(false);
   if (screen.truncated || screen.pixels) return judge(false);
   const { name, agentContext } = invocation.agent;
-  const claim = cache.claimKey('assert', instruction, params, { name, context: agentContext });
+  const prompt = runtime.redact(instruction);
+  if (prompt !== instruction) return judge(false);
+  const claim = cache.claimKey('assert', prompt, params, { name, context: agentContext });
   const { keyHash } = claim;
   const assertionDigest = evidenceDigest(screen);
   const nodes = [...screen.nodes.values()];
   invocation.checkDeadline();
+  const timeout = new Error('assertion recording lookup timed out');
   const read = cache.replayEligible ? await withTimeout(
     withAbort(() => readRecording(cache.store, keyHash), runtime.engine.signal, () => new AgentError('CANCELLED', 'agent.assert was cancelled')),
-    invocation.deadline.remaining(),
-    () => new AgentError('STEP_TIMEOUT', 'agent.assert timed out reading the replay cache'),
-  ) : undefined;
+    Math.min(1_000, invocation.deadline.remaining() / 2),
+    () => timeout,
+  ).catch((cause: unknown) => {
+    if (cause !== timeout) throw cause;
+    return undefined;
+  }) : undefined;
+  if (cache.replayEligible && !read) return judge(false);
   invocation.checkDeadline();
   const saved = read?.status === 'hit' ? read.entry.payload : undefined;
   const details = { entry: keyHash, replayedActions: 0, totalActions: 0, ...(read?.locked && { detail: lockNotice(keyHash) }) };
@@ -70,7 +75,7 @@ export async function judgeAssertion(
   if (judgment.verdict !== 'holds' || !judgment.verify?.length) return judgment;
   const verify = resolveChecks(screen, judgment.verify);
   if (!verify || !assertionHolds(verify, nodes)) return judgment;
-  if (verify.some((check) => Object.values(check).some((value) => runtime.redact(value) !== value))) return judgment;
+  if (verify.some((check) => Object.values({ ...check }).some((value) => runtime.redact(value) !== value))) return judgment;
   const step = runtime.steps.trackCompletion();
   if (!step) return judgment;
   if (!saved) runtime.steps.attachAgentDetails({ cache: { ...details, mode: 'missed', reason: 'no-entry' } });

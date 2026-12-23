@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: choose a photo and pick the most recent one from the library so it is attached as the receipt"
 summary: "Selected the most recent library photo (October 15, 10:27 AM). The expense screen confirms “Receipt attached: icon.png.”"
 
-startPath: dev.e2e.benchmark-ios / Photo Picker
-endPath: dev.e2e.benchmark-ios / Photo Picker
+startPath: app / Photo Picker
+endPath: app / Photo Picker
 
 verify:
   - testId: success-message
@@ -41,4 +41,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 179f30592bfa3d7b8e18bb9db74ad5dbcbd1bfd3bece44d94f350aaceba7d624
+# e2e-checksum: fe3efa49aef3f6ca26022287c63bd289007e2e4e0410da06e22385edc518347f

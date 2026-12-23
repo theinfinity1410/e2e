@@ -1,5 +1,3 @@
-/** trace-2 entry format and the replay decision. */
-
 import { describe, expect, it } from 'vitest';
 import { decideTraceReplay } from '@e2e-dev/core/lib/cache/decide';
 import {

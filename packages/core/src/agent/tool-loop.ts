@@ -212,9 +212,7 @@ class LoopRun {
   private readonly looks = new Map<string, boolean>();
   private noticedLowClock = false;
   private noticedWindDown = false;
-  /** Signed reasoning is only reusable under the same tool list. */
   private offeredTools: 'full' | 'verify' | 'forced' = 'full';
-  /** Every turn that ran, oldest first: the debug transcript is rendered from it, the report keeps the tail. */
   private readonly turns: LoopTurn[] = [];
   private readonly preamble: string[] = [];
   private turnsUsed = 0;
@@ -443,7 +441,6 @@ class LoopRun {
           return `Rejected: ${name} ${problem} in this turn, so the verdict sent with it was not taken. ` +
             'Read its result above, then act again or call complete_step.';
         }
-        // This verdict predates the results of the calls batched with it.
         return execute(withoutVerify(input), options);
       },
     } as Tool;
@@ -854,20 +851,12 @@ async function* relayOutputs(
   }
 }
 
-/** A `complete_step` input without its checks. */
 function withoutVerify(input: never): never {
   if (typeof input !== 'object' || input === null || !('verify' in input)) return input;
   const { verify: _verify, ...rest } = input as Record<string, unknown>;
   return rest as never;
 }
 
-/**
- * Why a verdict sent after this call in the same turn is refused, read off
- * the result the model would read: `failed` for a failure the loop guards
- * count as one, `had no visible effect` for an action whose screen did not
- * change though it should have. A structured result is a project tool's own
- * shape and says nothing either way.
- */
 function callProblem(name: string, output: unknown): string | undefined {
   const text = isScreenOutput(output) ? output.text : output;
   if (typeof text !== 'string') return undefined;

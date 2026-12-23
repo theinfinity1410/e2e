@@ -7,7 +7,7 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: log in with the email and password the screen shows as a hint. The screen lists nothing useful; take a screenshot and work from it."
 summary: step passed
 
-startPath: dev.e2e.benchmark-ios / Flattened Login
+startPath: app / Flattened Login
 
 verify: []
 
@@ -40,4 +40,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6.3-astra
 
-# e2e-checksum: da48f3d800c884abab2f278099a3febe8eed6ba0d9c5bd46b868d679b0f781c1
+# e2e-checksum: ef0c715522f1963e7fdd2b3ea8d94157caad82dd25a304bb45c0bd9f5ac0857f

@@ -1,16 +1,3 @@
-/**
- * `trace-2` entry format.
- *
- * A trace stores a passing step's replayable actions, its verified checks
- * and provenance. The YAML file also stores the full key so a truncated
- * file name can never select a different entry.
- *
- * Actions are a discriminated union: each variant carries exactly the typed
- * input its grammar action needs, so validation in `trace-read.ts` is the
- * one owner of replayability — a document that reads back as an entry
- * replays verbatim, and a document this runner cannot replay verbatim comes
- * back as `undefined`, never as a repaired or partially trusted entry.
- */
 
 import { readChecks, type ReplayCheck } from './checks.ts';
 import type { KeyModifier } from '../engine/contract.ts';
@@ -36,7 +23,6 @@ export function targetLabel(target: Pick<TraceTargetDescriptor, 'role' | 'name' 
   return label === '' ? role : `${role} ${JSON.stringify(bound(label, 40))}`;
 }
 
-/** A membership test over a closed list of names, typed as the names themselves: the read sites need no cast. */
 export function oneOf<T extends string>(values: readonly T[]): (value: unknown) => value is T {
   const set: ReadonlySet<unknown> = new Set(values);
   return (value): value is T => set.has(value);
@@ -139,6 +125,7 @@ export interface TraceTargetDescriptor {
 interface ActionBase {
   /** Exact location observed after navigation within the step, before dispatch. */
   readonly onPath?: string;
+  readonly alertDigest?: string;
   /** One-line prose summary — the only view a mid-step hand-off notice shows. */
   readonly summary: string;
 }
@@ -487,11 +474,6 @@ export const DESCRIPTOR_FIELDS = [
   'alertText',
 ] as const;
 
-/**
- * The descriptor fields that carry text read off the screen, where a value
- * a test supplied can reappear. `role`, `selector`, and `inputPurpose` are
- * vocabulary, never screen text.
- */
 const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId', 'actionLabel', 'actionLabelPattern', 'alertText'] as const;
 
 export type TraceTextMap = (text: string) => string | undefined;
@@ -607,14 +589,6 @@ function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedActio
   }
 }
 
-/**
- * Applies `map` to every recorded string a screen value can appear in: typed
- * and selected values, navigated URLs, project-tool inputs, both location
- * paths, target and check text, and the prose summaries. Keys (`press`), secret names,
- * executor identity, and provenance are vocabulary and are left alone. The
- * one list of text-bearing fields lives here, beside the union it walks;
- * `undefined` from `map` makes the whole result `undefined`.
- */
 export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace | undefined {
   const actions = each(trace.actions, (action) => {
     const mapped = mapActionText(action, map);
@@ -643,10 +617,9 @@ export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace
   };
 }
 
-/** Rewrite locator text and expected values together so both refer to this run. */
 function mapCheckText(check: ReplayCheck, map: TraceTextMap): ReplayCheck | undefined {
   const mapped = { ...check };
-  for (const field of ['testId', 'name', 'text', 'within', 'withinLabel', 'beforeLabel', 'expected'] as const) {
+  for (const field of ['testId', 'name', 'text', 'withinTestId', 'withinLabel', 'beforeLabel', 'expected'] as const) {
     const value = check[field];
     if (value === undefined) continue;
     const next = map(value);

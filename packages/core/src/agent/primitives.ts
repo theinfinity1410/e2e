@@ -108,36 +108,29 @@ export interface VerdictTool {
   concluded(): boolean;
 }
 
-/**
- * How the model writes `verify` on a step recorded for replay, in the
- * field's description: the one place every executor that offers the
- * verdict tool, ACP's included, shows its model.
- */
 const CHECKS_RULE =
   'This step is recorded for replay. With a passed verdict, send verify: one to six checks a replay runs on the screen to confirm it reached the same outcome. ' +
   'Write each check from a screen you have seen after the step\'s last action, never from what you expect it to show. ' +
   'Check what this step changed, on its own subject and with its exact amount (the row of the item it added, the total after the change, the box it ticked), not the page chrome or anything already true before the step. ' +
-  'For a result on screen, send its current node id and the property to check, e.g. {"node":"n42","check":"exact","expected":"Order confirmed"}. The runner builds a locator. For hidden or count use a locator instead, scoped by a parent testId in within. ' +
-  'Use the smallest set that proves the result. Check exact result text, including the subject and amount. A heading alone cannot prove a submission. Use contains only alongside a positive result. Never quote passwords, tokens or codes in a check or summary. Include the exact content of any new alert. Use within for count and pair any disappearance with a fresh positive result such as the deletion confirmation. ' +
+  'For a result on screen, send its current node id and the property to check, e.g. {"node":"n42","check":"exact","expected":"Order confirmed"}. The runner builds a locator. For hidden or count use a locator instead, scoped by a parent testId in withinTestId. ' +
+  'Use the smallest set that proves the result. Check exact result text, including the subject and amount. A heading alone cannot prove a submission. Use contains only alongside a positive result. Never quote passwords, tokens or codes in a check or summary. Include the exact content of any new alert. Use withinTestId for count and pair any disappearance with a fresh positive result such as the deletion confirmation. ' +
   'Avoid values the app generates on each run (ids, timestamps, order numbers) unless the step is about them. ' +
   'For a changing measurement required to be greater than zero use pattern with one {positive} slot, e.g. "Download {positive} Mbps". For a new generated number use "Order #{integer}". Keep requested values, amounts, counts and existing record IDs exact. ' +
   'Leave verify out when the screen offers nothing stable and specific to check: the step is then not cached, which is safe.';
 
-/** A node reference lives only until the verdict. The cache stores its locator. */
 function verifySchema() {
   const field = z.string().min(1).max(240);
-  // Strict: a key outside the check's grammar invalidates the checks rather than being stripped from them.
   const check = z.strictObject({
     node: field.optional().describe('Observation id such as n42. Use alone with check and expected, never with locator fields.'),
     testId: field.optional().describe('The node\'s testid, as the screen lists it.'),
     role: field.optional().describe('The node\'s role, as the screen lists it; include name for visible.'),
     name: field.optional().describe('With role only: the node\'s whole accessible name.'),
     text: field.optional().describe('The node\'s whole visible text, when it has no testId and no distinct role and name.'),
-    within: field.optional().describe('The testId of one parent the node sits inside.'),
+    withinTestId: field.optional().describe('The testId of one parent the node sits inside.'),
     check: z.enum(REPLAY_PREDICATES).describe(
       'visible or hidden: the node is shown or gone. checked or unchecked: a checkbox, switch, or radio state. exact or contains: the node\'s text equals or contains expected. pattern: the node\'s whole text equals expected, where one {positive} or {integer} stands for a number. value: an input holds expected. count: exactly expected nodes match.',
     ),
-    expected: field.optional().describe('Only with exact, contains, pattern, value (the text) or count (a whole number such as "3").'),
+    expected: z.string().max(240).optional().describe('Only with exact, contains, pattern, value (the text) or count (a whole number such as "3").'),
   });
   return z
     .array(check)
@@ -666,7 +659,6 @@ export function grammarTools(
   }
   for (const tool of Object.values(tools)) Object.assign(tool, { [RECORDED_BY_HARNESS]: tool.execute });
   if (context.verifyOnly === true) {
-    // Judging what a replay did takes the screen as it stands: no scroll either, which the dispatcher refuses on such a step.
     return Object.fromEntries(Object.entries(tools).filter(([name]) => name === 'observe' || name === 'screenshot'));
   }
   if (context.step.kind !== 'assert') return tools;

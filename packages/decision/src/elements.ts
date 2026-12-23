@@ -57,6 +57,7 @@ export interface ActionSpace {
   readonly omitted: number;
   readonly pageText: string;
   readonly statuses: readonly string[];
+  readonly results: ReadonlyMap<string, { node: string; expected: string }>;
   readonly fingerprint: string;
 }
 
@@ -118,12 +119,18 @@ export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservat
   const rows: Row[] = [];
   const pageText: string[] = [];
   const statuses: string[] = [];
+  const results = new Map<string, { node: string; expected: string }>();
   const collectText = (node: ExecutorNode, role: string, checkedRadio: boolean): void => {
     const line = pageLine(node);
     if (line !== '') pageText.push(checkedRadio ? `${line} (checked)` : line);
     if (liveRegions.has(role) && statuses.length < MAX_STATUSES) {
       const text = (node.text ?? '').replace(/\s+/g, ' ').trim();
-      if (text !== '') statuses.push(clip(`${(node.name ?? '').trim() || role}: ${text}`, MAX_STATUS_LENGTH));
+      if (text !== '') {
+        statuses.push(clip(`${(node.name ?? '').trim() || role}: ${text}`, MAX_STATUS_LENGTH));
+        if (ctx.recordChecks && text.length <= 240 && !node.states?.secure) {
+          results.set(String(statuses.length), { node: node.id, expected: text });
+        }
+      }
     }
   };
   const visit = (node: ExecutorNode, underNativeSelect: boolean): void => {
@@ -259,6 +266,7 @@ export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservat
     omitted,
     pageText: clip(pageText.join('\n'), 6000),
     statuses,
+    results,
     fingerprint: fingerprint(observation),
   };
 }

@@ -5,23 +5,12 @@ import type { ActionTrace, TraceProvenance } from './trace.ts';
 
 export class StoredRecordings {
   private readonly store: FileCacheStore;
-  /** Key hashes by the call digest of the step each entry was recorded for. */
   private listing: Promise<ReadonlyMap<string, readonly string[]>> | undefined;
 
   constructor(store: FileCacheStore) {
     this.store = store;
   }
 
-  /**
-   * The key hash of an entry recorded for `step` under a key other than
-   * `keyHash`, with the key context it recorded, undefined when there is
-   * none, or `unlisted` when the store cannot be listed. `step` is in the form an entry stores it (`recordedProvenance`).
-   * Only an entry that records the whole step counts: one written before the
-   * params, occurrence, and agent were recorded could belong to another call
-   * of the same instruction, and a read-write run that replays it completes
-   * it (`settleStagedTraces`). A truncated entry never replays under any key,
-   * so it is never the reason a step is stale.
-   */
   async underAnotherKey(keyHash: string, step: TraceProvenance): Promise<{ readonly keyHash: string; readonly keyedBy?: ActionTrace['keyedBy'] } | 'unlisted' | undefined> {
     const key = callDigest(step);
     if (key === undefined) return undefined;

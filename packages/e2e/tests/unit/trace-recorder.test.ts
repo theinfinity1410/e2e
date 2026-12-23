@@ -43,10 +43,24 @@ describe('TraceRecorder', () => {
   it('keeps numbered locator IDs but refuses credentials in results and known secrets in IDs', () => {
     const recorder = makeRecorder({ secrets: new Map([['token', 'secret-locator']]) });
     recorder.record({ name: 'tap', node: upgradeButton });
-    const result = { testId: 'step1Item2Status', within: 'order1Section2', check: 'exact', expected: 'Saved' } as const;
+    const result = { testId: 'step1Item2Status', withinTestId: 'order1Section2', check: 'exact', expected: 'Saved' } as const;
     expect(recorder.finalize({ ...conclusion, verify: [result] })?.verify).toEqual([result]);
     expect(recorder.finalize({ ...conclusion, verify: [{ ...result, expected: 'Xk7q-R2p_Lm9Tz4w' }] })).toBeUndefined();
     expect(recorder.finalize({ ...conclusion, verify: [{ ...result, testId: 'secret-locator' }] })).toBeUndefined();
+  });
+
+  it('checks a cleared field through a trailing read-only call without crediting a submit', () => {
+    const recorder = makeRecorder();
+    const node = redacted({ ref: { id: 'search', revision: 'r1' }, role: 'textbox', name: 'Search' });
+    const verify = [{ role: 'textbox', name: 'Search', check: 'value', expected: '' }] as const;
+    const lookup = { tool: 'lookup', input: {}, output: 'ok' };
+    recorder.record({ name: 'type', node, value: '' });
+    recorder.recordToolCall('lookup', lookup);
+    const trace = recorder.finalize({ ...conclusion, verify });
+    expect(trace && readTraceEntry(buildTraceEntry(trace))?.payload.verify).toEqual(verify);
+    recorder.record({ name: 'tap', node: upgradeButton });
+    recorder.recordToolCall('lookup', lookup);
+    expect(recorder.finalize({ ...conclusion, verify })).toBeUndefined();
   });
 
   it('omits oversized or blank recordedBy identities', () => {

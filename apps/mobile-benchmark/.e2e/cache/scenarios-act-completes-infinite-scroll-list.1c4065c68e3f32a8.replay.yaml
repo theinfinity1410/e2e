@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: scroll the paginated list until Item 137 appears, then tap it"
 summary: Scrolled the paginated list to Item 137 and tapped it; the screen confirms “Found item 137.”
 
-startPath: dev.e2e.benchmark-ios / Infinite Scroll List
-endPath: dev.e2e.benchmark-ios / Infinite Scroll List
+startPath: app / Infinite Scroll List
+endPath: app / Infinite Scroll List
 
 verify:
   - testId: success-message
@@ -38,4 +38,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 247abb6f14e7ebfbfda1dc0e60a787e4bf188df2ea77d04596e15ff040e08660
+# e2e-checksum: 55bf4b9718a2a5fbf3c87770ddadb7db69fa14353442360a09ccfe45e0409b2a

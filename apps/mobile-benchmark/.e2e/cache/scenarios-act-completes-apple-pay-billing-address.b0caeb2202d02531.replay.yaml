@@ -7,7 +7,7 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: start the Apple Pay payment, fill the billing address the sheet asks for, and pay; the sheet is not in the tree, use the screenshot"
 summary: step passed
 
-startPath: dev.e2e.benchmark-ios / Apple Pay Billing Address
+startPath: app / Apple Pay Billing Address
 
 verify: []
 
@@ -42,4 +42,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 745b05afa3133e1d23cfa20d0e4609a7df9d46fc0436906037be1505b745a230
+# e2e-checksum: 6a6bdbdedc8f994d6b2218b6dc75e5f7c3360c2864a0ca95c7b04c24de1648fe

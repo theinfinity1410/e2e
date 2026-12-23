@@ -1,9 +1,3 @@
-/**
- * The trace cache on a canvas whose nodes have only a random test id: the
- * first run records the step without that id in its checks and the click
- * target by its shape, and the second replays both with no executor call.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';

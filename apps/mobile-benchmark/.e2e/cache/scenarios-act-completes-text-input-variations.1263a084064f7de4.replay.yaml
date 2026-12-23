@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: fill the username, the 4-digit PIN, and at least ten characters of notes, then submit"
 summary: Filled username as testuser, PIN as 1234, and notes with more than ten characters, then submitted. The screen confirms “Form submitted.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -62,4 +62,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 1ba80502d1b85633eef1937ff4b66990262045cefee41b3608a8bf4ff18fb9ff
+# e2e-checksum: aa0cf324b314ecfec194aaa070a514d34300644d15241935ef483310af3df2de

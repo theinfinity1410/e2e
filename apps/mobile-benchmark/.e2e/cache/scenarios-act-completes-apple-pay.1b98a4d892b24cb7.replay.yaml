@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: start the Apple Pay payment and authorize it in the sheet that appears; the sheet is not in the tree, use the screenshot"
 summary: "Started Apple Pay, authorized the payment with Pay with Passcode, and the screen confirms Payment complete: $8.99."
 
-startPath: dev.e2e.benchmark-ios / Apple Pay
-endPath: dev.e2e.benchmark-ios / Apple Pay
+startPath: app / Apple Pay
+endPath: app / Apple Pay
 
 verify:
   - testId: success-message
@@ -41,4 +41,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 42f37cb9df4eb1972f2623bd31c8e29536aef9fc0122bd558d352a04fb09325c
+# e2e-checksum: 215af36b55fb18ee534fa4c565f6aa60bcacf531df3174849fb3d8f7441c3646

@@ -7,7 +7,7 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: read the coupon code inside the web view, enter it in the web form, accept the terms, and apply it"
 summary: step passed
 
-startPath: dev.e2e.benchmark-android
+startPath: app
 
 verify: []
 
@@ -25,4 +25,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 959d55a1382af06defcf948d537246ce04924ec7c5ba18cd66f57e96ce96747d
+# e2e-checksum: f5152c672848f25532093412fac2eab01e4490126c8d7c80814049236e185214

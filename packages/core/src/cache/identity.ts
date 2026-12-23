@@ -122,7 +122,6 @@ export function keyContext(key: TraceKeyContext): TraceKeyContext {
   return Object.fromEntries(KEY_CONTEXT_FIELDS.map((field) => [field, key[field]])) as TraceKeyContext;
 }
 
-/** Same call across configuration changes. Never used to authorize replay. */
 export function callDigest(step: ActionTrace['recordedFor']): string | undefined {
   if (!step) return undefined;
   if ('callDigest' in step) return step.callDigest ?? undefined;
@@ -131,13 +130,11 @@ export function callDigest(step: ActionTrace['recordedFor']): string | undefined
   return canonicalDigest([testId, targetId, step.instructionDigest, step.paramsDigest, callIndex, agent, identityDigest ?? null, actor ?? null]);
 }
 
-/** Short per-field fingerprints only explain misses. The full cache key still gates every hit. */
 export function contextFingerprint(context: ActionTrace['keyedBy']): string | undefined {
   if (typeof context !== 'object') return context;
   return KEY_CONTEXT_FIELDS.map((field) => sha256Hex(context[field]).slice(0, 8)).join('');
 }
 
-/** How each part of a key's context reads in a sentence, and whether its value means anything to a reader. */
 const KEY_CONTEXT_WORDS: Readonly<Record<keyof TraceKeyContext, { readonly name: string; readonly shown: boolean }>> = {
   cacheSchema: { name: 'the cache format', shown: true },
   policyVersion: { name: 'the replay policy', shown: true },
@@ -148,11 +145,6 @@ const KEY_CONTEXT_WORDS: Readonly<Record<keyof TraceKeyContext, { readonly name:
   agentContextDigest: { name: "the agent's context (its context, or the test's agentContext)", shown: false },
 };
 
-/**
- * What differs between the context an entry was recorded under and this
- * run's: `the engine (web -> mobile)`, `the app's identity ...`. Empty
- * when nothing differs or the entry recorded no context.
- */
 export function keyContextChanges(recorded: ActionTrace['keyedBy'], now: TraceKeyContext): string[] {
   if (recorded === undefined) return [];
   if (typeof recorded === 'string') {

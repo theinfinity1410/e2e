@@ -13,7 +13,7 @@ endPath: /e/saved-addresses
 verify:
   - role: listitem
     name: "{{param:/label}} 7 Pine Way, Bend Delete"
-    within: address-list
+    withinTestId: address-list
     check: visible
 
 steps:
@@ -51,4 +51,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6.3-astra
 
-# e2e-checksum: d6deea0c77a2678e0c89273116ce4974ed90ad69038226e6abdf57de508b55ca
+# e2e-checksum: 4426dc55447a4e956457ec8a5e3d3783d83da5b6bec38c0ec3a1fdca056929ad

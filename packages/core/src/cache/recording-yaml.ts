@@ -1,16 +1,3 @@
-/**
- * The on-disk form of one replay recording: a flat, reviewable YAML file.
- *
- * Only the prompt, steps, checks and their scope belong in the reviewable
- * part. Lookup and diagnostic keys live in the footer. Its last line is a
- * checksum of everything above it. A mismatch protects hand edits, comments and
- * whitespace included. The file still replays but is never replaced automatically.
- *
- * Parsing is fail-closed: aliases, custom tags, duplicate keys, more than
- * one document, or any parser warning make the file unreadable rather than
- * leniently interpreted. Validation of the entry itself stays with
- * `readTraceEntry`.
- */
 
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -19,10 +6,8 @@ import { callDigest, contextFingerprint } from './identity.ts';
 import { readRecordedModel } from './trace-fields.ts';
 import { MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type TraceEntry } from './trace.ts';
 
-/** File name suffix of a recording. */
 export const RECORDING_SUFFIX = '.replay.yaml';
 
-/** Hex characters of the key digest a file name carries; the full digest is inside the file. */
 export const RECORDING_NAME_HASH_CHARS = 16;
 
 const MAX_SLUG_CHARS = 60;
@@ -35,17 +20,12 @@ const SECTION_STARTS = new Set(['prompt', 'startPath', 'verify', 'steps', 'metad
 const FIELDS = new Set(['format', 'test', 'target', 'actor', 'prompt', 'summary', 'startPath', 'endPath', 'truncated', 'steps', 'verify', 'metadata']);
 const METADATA = new Set(['key', 'recordedAt', 'evidence', 'call', 'context', 'repeat', 'recordedBy']);
 
-/** One parsed recording file, before `readTraceEntry` validates the entry. */
 export interface ParsedRecording {
-  /** The full key digest the file says it was recorded under. */
   readonly keyHash: unknown;
-  /** The stored entry shape, for `readTraceEntry`. */
   readonly entry: unknown;
-  /** True when the file is not byte-for-byte what e2e wrote. */
   readonly edited: boolean;
 }
 
-/** Write only the reviewable fields and compact metadata. Refuse a lossy YAML round trip. */
 export function serializeRecording(keyHash: string, entry: TraceEntry, prompt?: string): string | undefined {
   const { recordedFor, recordedBy, keyedBy, assertionDigest, summary, actions, startPath, endPath, truncated, verify, executor: _executor, ...unknown } = entry.payload;
   if (Object.keys(unknown).length) return undefined;
@@ -73,7 +53,6 @@ export function serializeRecording(keyHash: string, entry: TraceEntry, prompt?: 
       recordedBy,
     },
   };
-  // Drops undefined fields the way the JSON store did, so the round trip below compares like with like.
   const plain: unknown = JSON.parse(JSON.stringify(document));
 
   const yaml = new Document(plain, { aliasDuplicateObjects: false, version: '1.2' });
@@ -93,11 +72,6 @@ export function serializeRecording(keyHash: string, entry: TraceEntry, prompt?: 
   return text;
 }
 
-/**
- * Parses one recording file, or returns undefined when it is not a single
- * plain YAML mapping. Line endings are normalized first, so a checkout that
- * converts them does not count as an edit.
- */
 export function parseRecording(source: string): ParsedRecording | undefined {
   const text = normalizeLineEndings(source);
   const data = parseYaml(text);
@@ -105,7 +79,6 @@ export function parseRecording(source: string): ParsedRecording | undefined {
   return readDocument(data as Record<string, unknown>, isEdited(text));
 }
 
-/** The prompt is display-only. A recording cannot change the instruction the agent receives. */
 function readDocument(data: Record<string, unknown>, edited: boolean): ParsedRecording | undefined {
   if (Object.keys(data).some((field) => !FIELDS.has(field))) return undefined;
   const { format, test, target, actor, prompt, summary, steps, metadata, ...checks } = data;
@@ -144,11 +117,6 @@ function readDocument(data: Record<string, unknown>, edited: boolean): ParsedRec
   };
 }
 
-/**
- * A readable, path-safe file name stem for a test id: the test file's base
- * name without extensions, then the title path, as lowercase ASCII words
- * joined by `-`. Never empty, never longer than 60 characters.
- */
 export function recordingSlug(source: ActionTrace['recordedFor']): string {
   const [file = '', ...titles] = recordingTitle(source)?.split('::') ?? [];
   const base = file.slice(file.lastIndexOf('/') + 1).split('.')[0] ?? '';
@@ -172,7 +140,6 @@ function parseYaml(text: string): unknown {
   const document = parseDocument(text, { version: '1.2', schema: 'core', merge: false, uniqueKeys: true, strict: true, prettyErrors: false });
   if (document.errors.length > 0 || document.warnings.length > 0) return undefined;
   try {
-    // Zero aliases: e2e never writes one, and refusing them rules out expansion bombs.
     return document.toJS({ maxAliasCount: 0 });
   } catch {
     return undefined;
@@ -193,7 +160,6 @@ function normalizeLineEndings(text: string): string {
   return text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
 }
 
-/** Only title segments are percent-encoded. Keep decoded control characters out of terminal output. */
 export function recordingTitle(source: ActionTrace['recordedFor']): string | undefined {
   if (!source) return undefined;
   if ('callDigest' in source) return source.testId.replace(/\p{Cc}/gu, ' ');

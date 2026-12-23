@@ -203,13 +203,6 @@ function projectParams(value: unknown, pointer: string, found: FoundParams, ance
   return projected;
 }
 
-/**
- * Closes the verdict grammar: the executor cannot invent statuses or codes.
- * The summary is redacted here, before it is cut to its limit. `verify` is
- * kept only on a passed verdict and only when every check is valid once its
- * strings are redacted, so a check that spells a secret drops them all;
- * invalid checks never fail the verdict, they leave the step uncached.
- */
 export function validateVerdict(verdict: unknown, executorName: string, redact: (text: string) => string): StepVerdict {
   const invalid = (issue: string): never => {
     throw new AgentError(
@@ -249,13 +242,6 @@ export function validateVerdict(verdict: unknown, executorName: string, redact: 
   };
 }
 
-/**
- * Copies of the executor's checks with every string field redacted, read
- * off own data properties only: a check with a getter becomes invalid
- * instead of running code, and the copy cannot change after `readChecks`
- * accepts it. A key or value it does not take is kept for `readChecks` to
- * refuse, never dropped.
- */
 function redactChecks(value: unknown, redact: (text: string) => string): unknown {
   if (!Array.isArray(value)) return undefined;
   return Array.from(value as unknown[], (check) => {
@@ -264,7 +250,6 @@ function redactChecks(value: unknown, redact: (text: string) => string): unknown
     for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(check))) {
       if (!('value' in descriptor)) return undefined;
       const field: unknown = descriptor.value;
-      // Defined, not assigned, so a `__proto__` key stays an own property that `readChecks` refuses.
       Object.defineProperty(out, key, { value: typeof field === 'string' ? redact(field) : field, enumerable: true, writable: true, configurable: true });
     }
     return out;

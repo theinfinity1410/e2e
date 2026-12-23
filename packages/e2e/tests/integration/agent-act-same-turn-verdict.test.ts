@@ -1,11 +1,3 @@
-/**
- * A `complete_step` the model sends in the same turn as the step's last
- * action waits for that action and is refused if it failed or had no
- * visible effect. A verdict sent before seeing the result is never cached.
- * A call after the verdict in the same turn never runs.
- * Real Playwright observations and actions on the fixture app.
- */
-
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

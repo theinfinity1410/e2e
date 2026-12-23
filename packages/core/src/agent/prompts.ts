@@ -158,7 +158,6 @@ export const RECORD_ASSERTION = [
   'Use [] for "fails", "inconclusive", a subjective judgment, absence, sensitive data, or when those properties alone cannot establish every part. Never change the verdict to make it cacheable.',
 ].join('\n');
 
-/** A plan can propose a check whose outcome the current screen cannot show yet. */
 export const PLAN_REQUEST = [
   'Choose the next step or conclude the exploration using the goal, the run so far, and the current observation.',
   'You can plan a check before its outcome is visible. Base any assessment on what was actually observed.',

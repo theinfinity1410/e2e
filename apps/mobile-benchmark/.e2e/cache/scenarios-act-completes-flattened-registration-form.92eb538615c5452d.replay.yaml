@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: fill the registration form with first name Ada, last name Lovelace, email ada@example.com, and password Lovelace1815, then sign up until it says Account created. The screen lists nothing useful; take a screenshot and work from it."
 summary: Submitted the registration for Ada Lovelace (ada@example.com) with the supplied password and declined to save it. The app displays “Account created”.
 
-startPath: dev.e2e.benchmark-ios / Flattened Registration Form
-endPath: dev.e2e.benchmark-ios / Flattened Registration Form
+startPath: app / Flattened Registration Form
+endPath: app / Flattened Registration Form
 
 verify:
   - role: other
@@ -130,4 +130,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6.3-astra
 
-# e2e-checksum: 686630221113668df51f208185db8653bba86746d4d769d565d975692ee3f503
+# e2e-checksum: 394d33870ebfd412f2ddce270289b3d2b42b3ccd7705f01988d1faef3fc79255

@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: wait for the screen to load, scroll up on the reward area to refresh it, then claim the reward"
 summary: Waited for the reward screen to load, scrolled up on the reward area to refresh it, then claimed the reward. The screen now shows “Reward claimed.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -43,4 +43,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 35342237791e77c8eda306b7fcb38db8535271341c95e56fae1da663df562a71
+# e2e-checksum: 9eba1226241101add3f57dcb215a1caf324752dbb9ae124a9b8ef9a09da5e723

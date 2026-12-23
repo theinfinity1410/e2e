@@ -313,7 +313,6 @@ describe('prepareObservation', () => {
     expect(prepared.nodes.get('n5')?.text).toBe(cutText('plain-control-plain'));
     expect(prepared.nodes.get('n6')).toEqual(tree.children?.[4]);
     expect(prepared.nodes.get('n7')).toEqual(tree.children?.[5]);
-    // Collapsed cut secret and widened-whitespace secret leave no fragment in text, projected tree, or the replay node index.
     expect(prepared.nodes.get('n9')).toMatchObject({ name: 'say <secret:phrase> now', testId: '<secret:phrase>' });
     for (const shown of [prepared.text, JSON.stringify(projectTree(prepared.tree)), JSON.stringify([...prepared.nodes.values()])]) {
       expect(shown).toContain('<secret:multi>');

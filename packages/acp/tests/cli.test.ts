@@ -17,7 +17,6 @@ const SCRIPT = {
   'Step: Add a todo named Buy milk.': [
     { call: 'type', on: 'textbox "New todo"', args: { value: 'Buy milk' } },
     { call: 'tap', on: 'button "Add"' },
-    // A pass without checks records no replay.
     { call: 'complete_step', args: { status: 'passed', summary: 'done', verify: [{ text: 'Buy milk', check: 'visible' }] } },
   ],
   'Assertion: The list shows Buy milk.': [pass],

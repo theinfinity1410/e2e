@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: request microphone access and allow it in the system dialog"
 summary: Requested microphone access and allowed it in the system dialog. The screen now confirms “Microphone enabled.”
 
-startPath: dev.e2e.benchmark-ios / Permission Prompt
-endPath: dev.e2e.benchmark-ios / Permission Prompt
+startPath: app / Permission Prompt
+endPath: app / Permission Prompt
 
 verify:
   - testId: success-message

@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: go to the Actions tab and complete the action there"
 summary: Opened the Actions tab and pressed Complete action. The Actions screen now shows “Action completed.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -42,4 +42,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 741e3453b1c7237c42b836ff9c24b04cd35fdbca7bee8c25c5d59ce243940064
+# e2e-checksum: b85c1f76e850b70e1836bbd4dba5818c206bc1fd4a401467baad829dc7d7be10

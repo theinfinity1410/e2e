@@ -512,13 +512,6 @@ test('needs db', async () => {});
         defineTool({ inputSchema: schema, execute: async ({ item }: { item: string }) => execute(item) }, { mutates: false });
       const lookupBook: Turn = { toolName: 'lookup_item', input: { item: 'book' } };
 
-      /**
-       * Runs `instruction` `rounds` times on one cache, each round in a new
-       * session of one host on `engine`, with `tools(round)` as the agent's
-       * tools and `model` answering. `before(round)` runs first, and `done`
-       * waits for the step's effect. Returns
-       * each round's result and the cache files as they stood after it.
-       */
       const rounds = async (options: {
         readonly engine: FakeEngineHandle['engine'];
         readonly model: ModelInstance;
@@ -1362,7 +1355,7 @@ test('needs db', async () => {});
 
     it('withholds a new recording when a standalone assertion fails before close', async () => {
       const cacheDir = path.join(dir, 'cache');
-      await using session = await host(createFakeEngine({ scene: shop }).engine, { name: 'checkout', app: FAKE_APP, agents: { default: { executor: scripted() } }, cache: { dir: cacheDir, mode: 'read-write' } });
+      await using session = await host(createFakeEngine({ scene: shop }).engine, { name: 'checkout', agents: { default: { executor: scripted() } }, cache: { dir: cacheDir, mode: 'read-write' } });
       await session.screen.navigate('/');
       await session.agent.act('checkout with the coupon');
       await expect(expectScreen(session.screen.getByRole('status')).toHaveText('Refunded', { timeout: 100 })).rejects.toThrow();
@@ -1408,7 +1401,6 @@ test('needs db', async () => {});
         await session.screen.getByRole('button', 'Pay now').waitFor();
       });
       expect(recordings()).toHaveLength(1);
-      // Repeat the same prefix so checkout has the same key, then close before its check.
       await round(async (agent) => {
         await fails(agent);
         expect((await agent.act('checkout with the coupon')).cache?.mode).toBe('self-finalized');

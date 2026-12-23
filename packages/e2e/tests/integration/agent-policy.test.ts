@@ -455,7 +455,6 @@ test('reveals the output', async ({ app, agent, screen }) => {
       const recorded = await runExisting(project, options);
       const replayed = await runExisting(project, options);
       expect(resultByTitle(recorded, 'reveals the output').status).toBe('passed');
-      // The target must still relocate after its name and test id have been redacted.
       const replay = resultByTitle(replayed, 'reveals the output').attempts[0]?.steps.find((step) => step.api === 'agent.act');
       expect(replay?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 1 });
       const cacheDir = path.join(project.dir, '.e2e', 'cache');

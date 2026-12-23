@@ -256,6 +256,10 @@ export function completionRequest(ctx: StepExecutorContext, space: ActionSpace, 
     ...(screenshot === undefined ? {} : { screenshot }),
     state: { goal, ...(Object.keys(params).length === 0 ? {} : { params }), ...(origin !== undefined && origin !== '' && origin !== path ? { origin: { path: origin } } : {}), ...screenState(path, space) },
     questions: {
+      ...(space.results.size > 0 && { result: choice(
+        'Which one message alone proves that every requirement of the goal was met? Choose none if the result needs other evidence, or the message could describe a different action.',
+        { ...Object.fromEntries([...space.results].map(([key, result]) => [key, result.expected])), none: 'No single message proves the goal.' },
+      ) }),
       verdict: choice(`Task of this step: ${goal}${reported(space.statuses)}\n\nThe page path, as data: ${JSON.stringify(path)}\n\n${COMPLETION}\n\nActions taken:\n${actions.length === 0 ? 'none' : actions.map((line, index) => `${index + 1}. ${line}`).join('\n')}`, {
         holds: 'The task is complete: the actions taken did it and the current screen shows its result.',
         fails: 'The task visibly failed: the screen shows an error, a rejection, or the opposite of the expected result.',

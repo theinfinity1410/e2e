@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: order a Medium pizza with exactly Cheese and Olives, enable rush delivery, dismiss the keyboard, and place the order"
 summary: "Selected Medium, checked exactly Cheese and Olives, enabled rush delivery, dismissed the keyboard, and placed the order. The confirmation reads “Order placed: Medium with Cheese, Olives (rush)”."
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -85,4 +85,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 3382170af5c42768a3beb82fe7dfbf1fa1e207d13d04a9c02308080fa5443d24
+# e2e-checksum: 19f0d0f58564ecb8ffdff657224fc388ceb6e7bf8ab96c7779a971d92fbbbd05

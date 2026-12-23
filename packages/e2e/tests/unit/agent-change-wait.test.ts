@@ -24,11 +24,6 @@ interface FakeApp {
   readonly sawSavedBeforeFollowUp: () => boolean;
 }
 
-/**
- * An app with one text field and a Save button. `reacts` decides whether the
- * first action renders a "Saved" status `RENDER_DELAY_MS` after it returns; a
- * tap on Save renders a "Done" status so a cached replay can verify its outcome.
- */
 function app(field: Field, reacts: (action: LocatorAction) => boolean): FakeApp {
   let renderedAt: number | undefined;
   let savedObserved = false;
@@ -121,7 +116,6 @@ function cachedTrace(trace: ActionTrace): AgentCacheContext {
   };
 }
 
-/** Replays the actions followed by a tap on Save and verifies the Done status. */
 async function replayAndSave(engine: FakeApp['engine'], actions: readonly RecordedAction[]): Promise<void> {
   const trace: ActionTrace = {
     startPath: EDITOR_URL,

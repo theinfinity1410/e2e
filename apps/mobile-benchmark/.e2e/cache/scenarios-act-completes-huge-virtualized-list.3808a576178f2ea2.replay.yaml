@@ -7,8 +7,8 @@ target: android-emulator
 prompt: "Complete this scenario as the screen instructs: scroll to Row 0512 and tap it; the list has 600 rows and off-screen rows are not in the tree"
 summary: Scrolled the virtualized list to Row 0512 and tapped it. The screen confirms “Found Row 0512.”
 
-startPath: dev.e2e.benchmark-android
-endPath: dev.e2e.benchmark-android
+startPath: app
+endPath: app
 
 verify:
   - testId: success-message
@@ -38,4 +38,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 4c1b0b236aae5985aa7010142653ee6704eecf9470c2630b50cdc4d9d9e7de0a
+# e2e-checksum: e997a2208d01169ef772f6156bff7c17e90f431dfa14f725233fdd130c92fbfb

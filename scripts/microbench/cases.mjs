@@ -144,7 +144,6 @@ export const CASES = [
       });
       const target = { role: 'textbox', name: 'Billing 731' };
       return {
-        // Each observation owns a fresh map. Reusing it would hit the projection cache.
         run: () => relocateDescriptor(target, new Map(fields)),
         check: (result) => assert.deepEqual(result, { kind: 'found', id: '731' }),
       };

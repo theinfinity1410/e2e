@@ -24,7 +24,6 @@ test(${JSON.stringify(TITLE)}, async ({ app, agent, screen }) => {
 });
 `;
 
-/** Exercises the production agent loop, without a live provider. */
 function twoTaps(withChecks = true) {
   const verify = withChecks ? [{ role: 'status', name: 'Counter', check: 'exact', expected: '2' }] : undefined;
   return installFakeLoopModel(call => call.turn <= 2

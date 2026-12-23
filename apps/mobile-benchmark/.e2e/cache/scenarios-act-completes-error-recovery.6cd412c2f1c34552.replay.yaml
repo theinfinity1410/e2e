@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: retry the failed load, then delete the draft and confirm"
 summary: Retried the failed draft load, then deleted the draft and confirmed. The screen confirms “Draft deleted.”
 
-startPath: dev.e2e.benchmark-ios / Error Recovery
-endPath: dev.e2e.benchmark-ios / Error Recovery
+startPath: app / Error Recovery
+endPath: app / Error Recovery
 
 verify:
   - testId: success-message
@@ -49,4 +49,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: a76d6b1c48b2578b4fe42ea33f74a170d6089221a2bd0039194e449d4b73caee
+# e2e-checksum: c2416c20729c1743b1c5df458349c8a7438995e23c1e99bd631fb11f30fc6654

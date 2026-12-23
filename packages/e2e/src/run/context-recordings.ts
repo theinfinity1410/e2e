@@ -1,4 +1,3 @@
-/** One replay cache per context. All use the same report's step indexes for verification. */
 
 import type { AttemptStatus } from './records.ts';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
@@ -28,7 +27,6 @@ export class ContextRecordings {
     return cache;
   }
 
-  /** An interruption leaves the cache alone. Checks during teardown cannot confirm a failed flow. */
   async settle(attempt: {
     status: AttemptStatus;
     failed: boolean;

@@ -1,5 +1,3 @@
-/** `e2e cache ls`, `clear`, and `stats` over a real store directory. */
-
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,7 +43,6 @@ function trace(recordedFor: TraceProvenance | undefined, actions: number): Actio
   };
 }
 
-/** The file name the store gives a recording of `testId` under `keyHash`. */
 function recordingName(slug: string, keyHash: string): string {
   return `${slug}.${keyHash.slice(0, 16)}.replay.yaml`;
 }
@@ -95,7 +92,6 @@ describe('e2e cache ls', () => {
     const lines = written(stdoutSpy).trimEnd().split('\n');
     expect(process.exitCode).toBe(0);
     expect(lines[0]).toMatch(/^TEST +TARGET +AGE +STEPS +FILE$/);
-    // Sorted by test, so billing precedes signup whatever the file order was.
     expect(lines[1]).toMatch(/^tests\/billing\.e2e\.ts::upgrades +safari +<1m +1 +billing-upgrades\.b{16}\.replay\.yaml$/);
     expect(lines[2]).toMatch(/^tests\/signup\.e2e\.ts::signs up +web +<1m +3 +signup-signs-up\.a{16}\.replay\.yaml$/);
   });

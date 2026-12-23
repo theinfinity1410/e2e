@@ -41,7 +41,6 @@ function firstSetUp(calls: Calls): StepExecutor {
   };
 }
 
-/** The recorded target of the entry each test wrote, by test title. */
 async function recordedTargets(project: FixtureProject): Promise<Record<string, TraceTargetDescriptor | undefined>> {
   const targets: Record<string, TraceTargetDescriptor | undefined> = {};
   for (const { entry } of await readEntries(project)) {
@@ -176,7 +175,6 @@ test('removes both drafts', async ({ agent, screen }) => {
     const first = options();
     expect((await runExisting(project, first.run)).exitCode).toBe(0);
     expect(first.calls[0]).toBe(1);
-    // The second press was addressed from the look the first one ran from, so its count is marked.
     const [entry] = await readEntries(project);
     expect(entry!.entry.payload.actions.map((action) => (action.name === 'tap' ? action.target : undefined))).toEqual([
       { role: 'button', name: 'Remove', position: { index: 0, of: 2 } },

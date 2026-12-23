@@ -1,11 +1,3 @@
-/**
- * Reading a stored `trace-2` entry back into the types `trace.ts` declares.
- *
- * Every field is validated on the way in, and unknown fields are dropped:
- * a document that reads back as an entry replays verbatim, and one this
- * runner cannot trust or replay comes back as `undefined`, never as a
- * repaired or partially trusted entry.
- */
 
 import { canVerify, readChecks } from './checks.ts';
 import { isKeyModifier, KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
@@ -44,7 +36,6 @@ const isScrollDirection = oneOf(['up', 'down', 'left', 'right'] as const satisfi
 
 const isDerivedReason = oneOf(['pixels', 'whole-node', 'minted-token', 'date'] as const satisfies readonly DerivedReason[]);
 
-/** A stored `keyedBy`, or undefined for anything else; a malformed one is dropped, never failing the entry. */
 function readKeyContext(document: unknown): ActionTrace['keyedBy'] {
   if (typeof document === 'string' && document.length === KEY_CONTEXT_FIELDS.length * 8 && /^[a-f0-9]+$/u.test(document)) return document;
   const raw = readObject(document);
@@ -60,11 +51,6 @@ function readKeyContext(document: unknown): ActionTrace['keyedBy'] {
 
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
-/**
- * Reads one document as a `trace-2` entry, or returns undefined when it is
- * not one this runner can trust. Unknown fields are dropped rather than
- * carried: the returned entry contains exactly the validated shape.
- */
 export function readTraceEntry(document: unknown): TraceEntry | undefined {
   const raw = readObject(document);
   if (raw === undefined) return undefined;
@@ -111,16 +97,18 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
     const rawAction = readObject(item);
     if (!rawAction) return undefined;
     const action = readRecordedAction(rawAction);
+    const alert = readOptional(rawAction, 'alertDigest', accept(isDigest));
+    if (!alert || (alert.alertDigest && (action?.name === 'tool' || action?.name === 'callTool'))) return undefined;
     const path = readOptional(rawAction, 'onPath', readInputText);
     if (path?.onPath !== undefined && (action?.name === 'tool' || action?.name === 'callTool')) return undefined;
-    return action && path ? { ...action, ...path } : undefined;
+    return action && path ? { ...action, ...path, ...alert } : undefined;
   });
   if (!actions) return undefined;
   const last = actions.at(-1);
   const prefix = truncated.truncated || last?.name === 'tool';
   const checks = raw['verify'];
   const verify = prefix && Array.isArray(checks) && !checks.length ? [] : readChecks(checks);
-  if (!verify || (!assertion && !prefix && !canVerify(verify, last))) return undefined;
+  if (!verify || (!assertion && !prefix && !canVerify(verify, actions))) return undefined;
   if (assertion && verify.some(({ check }) => check !== 'exact' && check !== 'checked' && check !== 'unchecked')) return undefined;
   const keyedBy = readKeyContext(raw['keyedBy']);
 
@@ -142,7 +130,6 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
   };
 }
 
-/** The `modifiers` of a recorded tap-family action: a non-empty list of distinct key modifiers, or undefined when malformed. */
 function readModifiers(document: unknown): readonly KeyModifier[] | undefined {
   if (!Array.isArray(document) || document.length === 0 || document.length > KEY_MODIFIERS.length) return undefined;
   const modifiers: KeyModifier[] = [];
@@ -368,7 +355,6 @@ function readDescriptor(document: unknown): TraceTargetDescriptor | undefined {
   return descriptor;
 }
 
-/** A well-formed position: two safe integers with the index inside the count. */
 function readPosition(document: unknown): TracePosition | undefined {
   const { index, of } = readObject(document) ?? {};
   if (!Number.isSafeInteger(index) || !Number.isSafeInteger(of)) return undefined;

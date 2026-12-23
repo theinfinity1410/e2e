@@ -77,7 +77,6 @@ function enterBetweenExecutor(record: CodeRecord): StepExecutor {
   };
 }
 
-/** Reads the code off the page and types it one digit per box, as a model does. No model. */
 function codeExecutor(record: CodeRecord, method: 'type' | 'press' | 'pressKey' = 'type'): StepExecutor {
   return {
     name: 'code-executor',
@@ -247,7 +246,6 @@ describe('trace cache: a code typed across boxes that declare no purpose', () =>
     const project = projectFor(suiteOn(pathname));
     const first = await runExisting(project, options(executor));
     expect(first.exitCode).toBe(0);
-    // No piece is a word of "Your code is ...": the pieces typed in a row join into it.
     expect((await readEntries(project))[0]!.entry.payload.actions).toEqual([gap]);
 
     const second = await runExisting(project, options(executor));

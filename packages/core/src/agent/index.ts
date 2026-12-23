@@ -110,12 +110,6 @@ export function createAgentFixture(runtime: AgentContext): Agent {
     );
   };
 
-  /**
-   * One judgment call against a fresh observation. The judge is shown the
-   * instruction, its params, the agent's context, and the screen with its location, never the
-   * prior steps or the acting agent's summaries: a verdict rests on evidence,
-   * not on what the actor said it did.
-   */
   const askJudgment = (invocation: Invocation, instruction: string, observation: AgentObservation, record = false) =>
     invocation.ask({
       schemaName: 'agent-judgment-2',
@@ -124,11 +118,6 @@ export function createAgentFixture(runtime: AgentContext): Agent {
       prompt: { request: record ? RECORD_ASSERTION : JUDGMENT_REQUEST, instruction, observation },
     });
 
-  /**
-   * A judgment's params as the judge reads them: projected as `act` projects
-   * them, a `Secret` by name only and a `unique()` value as its string, then
-   * redacted per call, so a registered value spelled into a param never reaches the model.
-   */
   const judgmentParams = (params: AgentParams | undefined, api: string) => {
     const { projected, templates } = validateParams(params, api, runtime.config);
     return projected === undefined ? { params: undefined, templates } : redactParams(projected, templates, runtime.redact, api);

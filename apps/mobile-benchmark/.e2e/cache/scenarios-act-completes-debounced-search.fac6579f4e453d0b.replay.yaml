@@ -7,8 +7,8 @@ target: ios-simulator
 prompt: "Complete this scenario as the screen instructs: search for Benchmark Target and select exactly that result once it loads"
 summary: Searched for Benchmark Target, waited for the debounced result, and selected it once. The screen confirms “Selected Benchmark Target.”
 
-startPath: dev.e2e.benchmark-ios / Debounced Search
-endPath: dev.e2e.benchmark-ios / Debounced Search
+startPath: app / Debounced Search
+endPath: app / Debounced Search
 
 verify:
   - testId: success-message
@@ -50,4 +50,4 @@ metadata:
     provider: gateway
     model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 9c6324cb3183bf12dd7b53cc0ab76a9d6bf0909edfddc6bf22304a44c70acb98
+# e2e-checksum: 8ba83390f3ed32792c4f3ca2b4de04751270394167c56a9e1d991a3bfd5851de

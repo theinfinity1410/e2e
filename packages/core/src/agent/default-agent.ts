@@ -45,18 +45,11 @@ const ASSERT_RULES = `You are judging exactly one assertion against the current 
 - Each scroll result contains a fresh observation. When screenshots are shown, each result includes fresh pixels too.
 - Conclude passed when the collected evidence establishes the assertion, failed with ASSERTION_FAILED when it contradicts the assertion, and failed with ASSERTION_INCONCLUSIVE when the available evidence or remaining budget cannot establish an answer.`;
 
-/**
- * The opening rules of a step that only judges whether a replay reached its
- * outcome (`StepExecutorContext.verifyOnly`). They are in the step's message,
- * not the system prompt, so every act step sends the same instructions and a
- * provider's prompt cache serves them.
- */
 const VERIFY_ONLY_RULES =
   'Verify only: this step\'s actions may already have run, and the runner could not confirm their outcome. ' +
   'Do not act: no tap, type, press, scroll, navigation, or tool that changes anything; only observe and screenshot are offered. ' +
   'Judge from the current screen alone whether it shows the outcome the step asks for: call complete_step with passed when it does, and failed when it does not or when you cannot tell.';
 
-/** One presenter per dispatched step, shared by the opening prompt and the tools that follow it. */
 const presenters = new WeakMap<StepExecutorContext, ScreenPresenter>();
 
 function presenterFor(context: StepExecutorContext): ScreenPresenter {
@@ -104,7 +97,7 @@ function createActLoop(options: BuiltInAgentOptions): StepExecutor {
       if (secrets !== undefined) extra.push(secrets);
       if (verifyOnly) {
         extra.push(VERIFY_ONLY_RULES);
-        if (!context.replayedPrefix) extra.push('No action ran in this step. Its checks already passed on arrival. Fail if the goal requires a new action or a fresh result.');
+        if (!context.replayedPrefix) extra.push('No action ran in this step. Fail if the goal requires a new action or a fresh result.');
       }
       if (context.replayedPrefix !== undefined) extra.push(formatReplayedPrefix(context.replayedPrefix, verifyOnly));
       if (context.ledger !== '') extra.push(`Previously completed steps:\n${context.ledger}`);
@@ -186,11 +179,6 @@ function openingPrompt(
   ];
 }
 
-/**
- * The mid-step hand-off notice: prose summaries and a reason
- * token, replacing any ordinary prior-run hint. The agent continues from live
- * state; redoing a replayed action would double-commit a mutation.
- */
 function formatReplayedPrefix(prefix: ReplayedPrefix, verifyOnly: boolean): string {
   const lines = prefix.replayedActions.map((summary, index) => `${index + 1}. ${summary}`);
   const resume = lines.length === 0

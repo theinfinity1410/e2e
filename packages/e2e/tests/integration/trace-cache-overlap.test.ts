@@ -91,7 +91,6 @@ it('keeps a verified replay when the only assertion runs inside the acting clien
   } finally { project.cleanup(); }
 });
 
-/** Shared project and cache across independent launches of the same checkout. */
 function checkoutSessions(executor: StepExecutor, preceding?: string) {
   const project = createProject({ 'package.json': '{}' });
   let priming = false;
@@ -111,7 +110,6 @@ function checkoutSessions(executor: StepExecutor, preceding?: string) {
     await session.screen.navigate('/');
     return session;
   };
-  // Seed and probe under the same preceding instruction as the overlapping checkout.
   const baseline = async () => {
     const session = await open();
     if (preceding) {

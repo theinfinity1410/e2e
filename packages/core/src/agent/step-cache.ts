@@ -1,18 +1,5 @@
-/**
- * One step's trace-cache session: key
- * derivation, the replay attempt, live recording, and the stage-or-evict
- * decision once the step has settled — everything cache-shaped about one
- * dispatched act step, kept beside the dispatch rather than threaded through
- * it. The dispatch owns budgets, the grammar, and the verdict; this class owns
- * nothing but the cache.
- *
- * In read-write mode, settled captures before and after the step provide the
- * baseline and result for the checks. Read-only mode needs only a raw starting capture
- * for the route precondition. The initial capture can also serve the executor
- * when replay performed no action.
- */
 
-import { bindRowChecks, checkFailure, checksHold, matchesPattern, readChecks, type ReplayCheck, type RowTap, unexpectedAlert, unrelatedHeading } from '../cache/checks.ts';
+import { alertDigest, bindRowChecks, checkFailure, checksHold, matchesPattern, readChecks, type ReplayCheck, type RowTap, unexpectedAlert, unrelatedHeading } from '../cache/checks.ts';
 import type { AgentCacheContext, ClaimedKey, TraceStep } from '../cache/context.ts';
 import { decideTraceReplay, opensWithNavigate, type TraceReplayMissReason } from '../cache/decide.ts';
 import { sameRoute } from '../cache/route.ts';
@@ -47,7 +34,6 @@ import { bound } from '../internal/text.ts';
 
 export interface StepCacheHost extends Omit<ReplayHost, 'commitReplayedTool' | 'settle'> {
   replaying(active: boolean): void;
-  /** The screen the executor used to choose the latest action. */
   latest?(): ObservedScreen | undefined;
 }
 
@@ -129,37 +115,26 @@ export class StepTraceSession {
   private recordedBy: RecordedModel | undefined;
   private prefix: ReplayedPrefix | undefined;
   private startPath: string | undefined;
-  /** Baseline for proving the generated checks changed during this step. */
   private startNodes: ObservedNodes | undefined;
   private beforeAction: SemanticScreen | undefined;
   private readonly rowTaps = new Map<string, RowTap>();
   private actedFrom: ObservedNodes | undefined;
-  /**
-   * True once the cache finished the step on its own: every recorded action
-   * replayed and the recorded end state held. Such a step stages its entry
-   * to keep rather than a recording to write, so a confirmed attempt writes
-   * nothing and an unconfirmed one still evicts.
-   */
   private replayedWhole = false;
   private actionsCompleted = false;
-  /** The start screen gave no tree to replay against: the miss reads `truncated`, but the recording is whole. */
   private unreadableScreen = false;
   private unconfirmedAction = false;
-  /** Set when the replay stopped at a read-only tool that returned other output, threw, or could not replay. */
   private toolStop: ReplayOutcome['toolStop'];
   private calledStopTool = false;
   private consumedReplay = false;
   private readEntryHit = false;
-  /** Active only during replay, including fresh captures inside a stale-node retry. */
   private guardReplay: ((screen: SemanticScreen) => void) | undefined;
   private edited = false;
   private locked = false;
 
   private correctingVerdict = false;
 
-  /** Once the agent claims success, a rejected check permits observation only. */
   get verifyOnly(): boolean {
-    return this.correctingVerdict || this.info?.reason === 'end-mismatch';
+    return this.correctingVerdict || ((this.edited || this.consumedReplay) && this.info?.reason === 'end-mismatch');
   }
 
   constructor(host: StepCacheHost, options: StepCacheOptions) {
@@ -201,32 +176,27 @@ export class StepTraceSession {
     return this.prefix;
   }
 
-  /** A later success cannot tell us whether this action belongs in the recording. */
   markUnconfirmedAction(): void {
     this.unconfirmedAction = true;
   }
 
-  /** A scroll can publish a new observation before the dispatcher reports its commit. */
   beforeDispatch(): void {
     const screen = this.host.latest?.();
     if (screen?.kind !== 'semantic' || screen.nodes === this.beforeAction?.nodes) return;
-    // A stale retry publishes its own observation outside the ordinary replay loop.
     this.guardReplay?.(screen);
     this.beforeAction = screen;
   }
 
-  /** Records one committed grammar action into the step trace. */
   record(action: RecordableAction): void {
     const before = this.beforeAction;
-    // Confirming in a dialog must not displace the row button that opened it.
     if (before && action.name === 'tap' && action.node.role === 'button') {
       const id = action.node.ref.id;
       const row = enclosingRow(id, before.nodes, parentsOf(before.nodes));
       if (row?.testId) this.rowTaps.set(row.testId, { row, id, path: before.path });
     }
-    // Batched actions can share a look. Only the first one knows its starting path.
     const fresh = before && before.nodes !== this.actedFrom;
-    this.recorder?.record(action, this.recorder.recordedCount && fresh ? before.path : undefined);
+    const screen = this.recorder?.recordedCount && fresh ? before : undefined;
+    this.recorder?.record(action, screen?.path, fresh ? alertDigest([...before.nodes.values()]) : undefined);
     this.actedFrom = before?.nodes;
   }
 
@@ -246,10 +216,9 @@ export class StepTraceSession {
   }
 
   private get preservesRecording(): boolean {
-    return this.edited || (this.info?.reason === 'end-mismatch' && !this.actionsCompleted);
+    return this.edited || (this.consumedReplay && this.info?.reason === 'end-mismatch' && !this.actionsCompleted);
   }
 
-  /** Refuse the verdict while the agent can still correct a mistaken observation. */
   recordChecks(proposal: unknown): readonly ReplayCheck[] | string {
     this.correctingVerdict = true;
     const screen = this.host.latest?.();
@@ -279,7 +248,6 @@ export class StepTraceSession {
     return redactNodesAgain(start ?? this.startNodes!, this.redaction);
   }
 
-  /** A new alert is relative to the last action even when that action navigates. */
   private beforeActionNodes(fallback: ObservedNodes): RedactedNode[] {
     return [...redactNodesAgain(this.beforeAction?.nodes ?? fallback, this.redaction).values()];
   }
@@ -290,10 +258,12 @@ export class StepTraceSession {
     if (unrelatedHeading(verify, this.options.instruction, this.options.params, nodes)) return 'a heading alone does not establish this result';
     const checks = readChecks(bindRowChecks(verify, this.rowTaps, this.redaction, path, nodes));
     if (!checks) return 'ambiguous-baseline';
+    const roundTrip = this.startPath === path || (this.startPath && path && sameRoute(this.startPath, path));
+    if (this.startNodes && unexpectedAlert(checks, [...redactNodesAgain(this.startNodes, this.redaction).values()], nodes)) return 'unexpected-alert';
+    if (roundTrip && this.startNodes && checksHold(checks, [...redactNodesAgain(this.startNodes, this.redaction).values()])) return 'already-showing';
     return checkFailure(checks, [...before.values()], nodes, this.beforeActionNodes(before)) ?? checks;
   }
 
-  /** Whether the step is currently replaying recorded actions from the cache. */
   get replaying(): boolean {
     return this.guardReplay !== undefined;
   }
@@ -311,8 +281,6 @@ export class StepTraceSession {
   }
 
   async begin(): Promise<StepVerdict | undefined> {
-    // Outside `cache.strict`, a retry records like any step but never replays;
-    // the report says so instead of looking like a step that ran with caching off.
     const read: EntryRead = this.cache.replayEligible
       ? await this.readEntry()
       : { status: 'miss', reason: 'retry' };
@@ -375,11 +343,10 @@ export class StepTraceSession {
     );
   }
 
-  /** Only validated recordings participate in attempt settlement. */
   async conclude(outcome: StepOutcome, verdictSummary: string | undefined, recordedBy?: RecordedModel, verify?: readonly ReplayCheck[]): Promise<void> {
     const recorder = this.recorder;
     if (recorder === undefined) return;
-    if (this.preservesRecording) {
+    if (this.preservesRecording || (!this.consumedReplay && this.info?.reason === 'end-mismatch' && !recorder.recordedCount)) {
       this.cache.staged.push({ kind: 'decided', outcome: 'kept', keyHash: this.keyHash, step: this.options.step });
       return;
     }
@@ -420,23 +387,11 @@ export class StepTraceSession {
     if (read.status === 'invalid') return { status: 'miss', reason: 'invalid-entry', detail: this.reportable(read.reason) };
     const { entry } = read;
     if (entry.payload.assertionDigest) return { status: 'miss', reason: 'invalid-entry' };
-    // The stored recording has a slot for each `unique()` value; this call's
-    // values fill it. A slot this call cannot fill is an entry recorded for
-    // another shape, which the key should have kept apart.
     const payload = expandTrace(entry.payload, this.options.templates);
     if (!payload || unrelatedHeading(payload.verify, this.options.instruction, this.options.params)) return { status: 'miss', reason: 'invalid-entry' };
     return { status: 'hit', entry: { ...entry, payload } };
   }
 
-  /**
-   * The start screen, captured before any action: its path is the replay
-   * decision's current path, and when this step may write it is the baseline
-   * (the checks must establish a change from it). Held still, since a baseline and
-   * a replay's first relocation both need a settled screen, and it serves the
-   * executor's first look. A hit the decision then refuses has paid that
-   * settle for nothing in read-only mode, a rarer case than the replay it
-   * saves a capture on.
-   */
   private async captureStart(): Promise<ObservedScreen | undefined> {
     const observation = await probeScreen(this.host, 'held-still', true);
     this.startPath = observation?.path;
@@ -467,12 +422,17 @@ export class StepTraceSession {
     }
     const host = this.host;
     this.beforeAction = start?.kind === 'semantic' ? start : undefined;
-    const newAlert = (screen: SemanticScreen, targeted?: RedactedNode) => this.beforeAction && unexpectedAlert(
-      trace.verify, [...redactNodesAgain(this.beforeAction.nodes, this.redaction).values()], [...screen.nodes.values()], targeted,
-    );
+    const newAlert = (screen: SemanticScreen, targeted?: RedactedNode) => {
+      const after = [...screen.nodes.values()];
+      return [start, this.beforeAction].some((prior) => prior?.kind === 'semantic' &&
+        unexpectedAlert(trace.verify, [...redactNodesAgain(prior.nodes, this.redaction).values()], after, targeted));
+    };
+    let recordedAlerts: string | undefined;
     const guard = (screen: SemanticScreen, target?: TraceTargetDescriptor) => {
       if (alreadyShowing(screen)) throw new ReplayGuardError('the outcome already showed before the next action');
-      if (newAlert(screen, targetedAlert(screen, target))) throw new ReplayGuardError('unexpected alert before the next action');
+      if (newAlert(screen, targetedAlert(screen, target)) && (!recordedAlerts || alertDigest([...screen.nodes.values()]) !== recordedAlerts)) {
+        throw new ReplayGuardError('unexpected alert before the next action');
+      }
     };
     const observe: ReplayHost['observe'] = async (mode, target, clock) => {
       const screen = await host.observe(mode, target, clock);
@@ -487,7 +447,6 @@ export class StepTraceSession {
         return host.traceEligible;
       },
       observe,
-      // A final read-only tool can legitimately run after the UI already shows success.
       settle: async (mode) => {
         const screen = await host.observe(mode);
         if (host.traceEligible && screen.kind === 'semantic' && newAlert(screen)) {
@@ -504,13 +463,14 @@ export class StepTraceSession {
     let outcome: ReplayOutcome;
     try {
       outcome = await replayTrace(watched, trace, {
+        beforeAction: (action) => { recordedAlerts = action.alertDigest; },
         ...(start?.kind === 'semantic' ? { initial: start } : {}),
         templates: this.options.templates,
       });
     } finally {
       this.guardReplay = undefined;
     }
-    this.consumedReplay = true;
+    this.consumedReplay = outcome.summaries.length > 0 || outcome.uncertainAction !== undefined;
     this.actionsCompleted = outcome.completed;
     this.toolStop = outcome.toolStop;
     if (outcome.toolStop?.kind === 'uncacheable') this.recorder?.recordGap(outcome.toolStop.tool);
@@ -526,7 +486,6 @@ export class StepTraceSession {
     return undefined;
   }
 
-  /** A success already visible before the final action is stale. */
   private async endStateMatches(trace: ActionTrace, start: SemanticScreen, last: SemanticScreen): Promise<EndStateCheck> {
     if (!this.host.traceEligible) return { matches: false };
     const prior = [...redactNodesAgain(last.nodes, this.redaction).values()];
@@ -534,6 +493,10 @@ export class StepTraceSession {
     let mismatch: string | undefined;
     const holds = (screen: SemanticScreen) => {
       const after = [...screen.nodes.values()];
+      if (unexpectedAlert(trace.verify, opening, after)) {
+        mismatch = 'unexpected-alert';
+        return 'reject' as const;
+      }
       if (!destinationMatches(trace, screen.path)) {
         if (!unexpectedAlert(trace.verify, prior, after)) return false;
         mismatch = 'unexpected-alert';
@@ -592,7 +555,6 @@ export class StepTraceSession {
     };
   }
 
-  /** Admit a plan only when it proves a change on the settled, redacted screen. */
   private async stage(recorder: TraceRecorder, verdictSummary: string | undefined, recordedBy: RecordedModel | undefined, verify: readonly ReplayCheck[] | undefined): Promise<StageOutcome> {
     if (!this.host.traceEligible || this.startNodes === undefined || recorder.recordedCount === 0) return 'skipped';
     const noChange = (reason: string): StageOutcome => {
@@ -605,8 +567,6 @@ export class StepTraceSession {
     const observation = await probeScreen(this.host, 'held-still');
     if (!this.host.traceEligible || observation?.kind !== 'semantic') return 'skipped';
     const { nodes: endNodes, path: endPath } = observation;
-    // The start capture may predate a secret this step resolved; read with
-    // the ledger as it is now, an unchanged node is no delta.
     if (latest?.kind === 'semantic' && unexpectedAlert(verify, this.beforeActionNodes(this.startNodes), [...redactNodesAgain(latest.nodes, this.redaction).values()])) {
       return noChange('unexpected-alert on the last observation before settlement');
     }
@@ -623,9 +583,6 @@ export class StepTraceSession {
       keyedBy: this.claim.context,
     });
     if (trace === undefined) return noChange('the checks cannot verify the final action');
-    // A trace with no start anchor — no recorded path (a surface without a URL)
-    // and no opening navigate — could never replay: `wrong-context` forever.
-    // Writing it would be pure store traffic, so it is not written at all.
     if (trace.startPath === undefined && !opensWithNavigate(trace)) return 'skipped';
     if (templatesCollide(this.options.params, this.options.templates)) {
       if (this.info !== undefined) this.info = { ...this.info, notRecorded: 'param-collision' };
@@ -643,7 +600,6 @@ export class StepTraceSession {
     if (deleted) this.cache.staged.push({ kind: 'decided', outcome: 'evicted', keyHash: this.keyHash, step: this.options.step });
   }
 
-  /** Cache detail as the report keeps it: redacted, then cut to the schema's bound. */
   private reportable(detail: string): string {
     const redacted = this.options.redact(detail);
     return bound(redacted, MAX_CACHE_DETAIL_CHARS);
@@ -662,9 +618,6 @@ export class StepTraceSession {
   }
 }
 
-/**
- * A mismatch may lack a check diagnostic when the destination never appeared.
- */
 interface EndStateCheck {
   readonly matches: boolean;
   readonly failure?: string;
@@ -682,7 +635,6 @@ function stopDetail(outcome: ReplayOutcome, reason: HandOffReason, trace: Action
   return `at action ${at.index} of ${outcome.total}, ${at.summary}${at.why === undefined ? '' : `: ${at.why}`}`;
 }
 
-/** A newly issued mobile title may vary only where a check explicitly verifies the same label. */
 function destinationMatches(trace: ActionTrace, live: string | undefined, nodes?: ObservedNodes): boolean {
   const recorded = trace.endPath;
   if (recorded === undefined) return true;
@@ -698,7 +650,6 @@ function destinationMatches(trace: ActionTrace, live: string | undefined, nodes?
     (!nodes || checksHold([{ ...check, check: 'exact', expected: title }], [...nodes.values()])));
 }
 
-/** A recorded tap inside a specific dialog expects that dialog. Other alerts still stop the replay. */
 function targetedAlert(screen: SemanticScreen, target?: TraceTargetDescriptor) {
   if (!target?.within && !target?.withinTestId && !target?.alertText) return undefined;
   const match = relocateDescriptor(target, screen.nodes);
