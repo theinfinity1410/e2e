@@ -82,7 +82,11 @@ export async function captureTagged(page: DomPage): Promise<{ nodes: SemanticNod
   const nodes = await page.nodes();
   const listed = { ids: nodes.map((node) => node.ref.id), marker: MARKER, registryKey: REGISTRY_KEY };
   const cdp = page.handle.target(undefined).page;
-  const tagged = await Promise.all(cdp.frames().map(({ frameId }) => cdp.evaluateMainWorld<[string, ElementFacts][]>(frameId, tagListed, [listed])));
+  const tagged = await Promise.all(
+    cdp.frames().map(({ frameId }) =>
+      cdp.callFunction(frameId, tagListed.toString(), [{ value: listed }]).then((answer) => (answer.value ?? []) as [string, ElementFacts][]),
+    ),
+  );
   return { nodes, facts: new Map(tagged.flat()) };
 }
 
