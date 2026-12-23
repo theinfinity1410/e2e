@@ -62,7 +62,7 @@ export function keyboardDragStart(
     const { rect, states } = entry.node;
     if (rect === undefined || states?.hidden === true || SCREEN_KINDS.has(entry.kind)) continue;
     const region = dragRegion(entry, platform, rect.width * rect.height > merged);
-    if (region === 'scroll') scrollViews.push(rect);
+    if (region === 'scroll' && rect.y < keyboardTop) scrollViews.push(rect);
     if (region === 'row') rows.push(grow(rect, CONTROL_CLEARANCE));
     if (region === 'control') controls.push(grow(rect, CONTROL_CLEARANCE));
   }
@@ -104,29 +104,33 @@ export type KeyboardUnknown = {
 
 const CANNOT_TELL = 'cannot tell whether the keyboard is shown:';
 
+export function reportedKeyboard(fact: KeyboardCapture['keyboard']): boolean | undefined {
+  if (fact?.kind === 'visibility-only' || fact?.kind === 'tree-rejected') return fact.visible;
+  if (fact?.kind === 'visible' || fact?.kind === 'derived') return true;
+  if (fact?.kind === 'absent') return false;
+  return undefined;
+}
+
 export function keyboardShownIn(capture: KeyboardCapture, truncated: boolean): boolean | KeyboardUnknown {
   const fact = capture.keyboard;
   const nodes = capture.nodes ?? [];
-  if (fact?.kind === 'visibility-only') return fact.visible;
-  if (fact?.kind === 'visible' || fact?.kind === 'derived') return true;
-  if (fact?.kind === 'absent') return false;
+  const reported = reportedKeyboard(fact);
+  if (reported !== undefined) return reported;
+  if (keyboardOnScreen(nodes, capture.viewport)) return true;
   if (fact?.kind === 'tree-rejected') {
-    if (fact.visible !== undefined) return fact.visible;
-    if (keyboardOnScreen(nodes, capture.viewport)) return true;
     return {
       code: 'ENGINE_FAILURE',
       message: `${CANNOT_TELL} agent-device found keyboard elements but rejected where they sit, and none is drawn on screen, as while the keyboard slides in or out. Read it again once it settles.`,
       settling: true,
     };
   }
-  if (keyboardOnScreen(nodes, capture.viewport)) return true;
   if (truncated) {
     return {
       code: 'ENGINE_FAILURE',
       message: `${CANNOT_TELL} agent-device measured nothing, and the accessibility tree it returned was incomplete (sparse or cut), so missing keys cannot be read as no keyboard. Read it again once the screen has rendered.`,
     };
   }
-  const reading = fact === undefined ? 'it reported no keyboard reading' : `its keyboard reading was unmeasurable (${fact.reason})`;
+  const reading = fact?.kind === 'unmeasurable' ? `its keyboard reading was unmeasurable (${fact.reason})` : 'it reported no keyboard reading';
   return {
     code: 'UNSUPPORTED_CAPABILITY',
     message: `${CANNOT_TELL} the tree shows no keyboard drawn on screen, and agent-device did not prove the keyboard absent: ${reading}`,

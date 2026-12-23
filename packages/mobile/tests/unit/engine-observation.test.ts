@@ -149,14 +149,21 @@ describe('observation', () => {
     expect((await h.handle.observe!({}, operation())).viewport).toEqual({ width: 375, height: 667 });
   });
 
-  it('reports the keyboard state the capture measured, and nothing when it measured none', async () => {
+  it('reports known keyboard readings even when the tree has no key nodes', async () => {
     const h = harness();
     await openHandle(h);
     expect((await h.handle.observe!({}, operation())).keyboardVisible).toBeUndefined();
 
     const frame = { x: 0, y: 583, width: 390, height: 261 };
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visible', frame } }));
-    expect((await h.handle.observe!({}, operation())).keyboardVisible).toBe(true);
+    for (const keyboard of [
+      { kind: 'visible', frame },
+      { kind: 'derived', derivation: 'docked-tree', frame },
+      { kind: 'visibility-only', visible: true },
+      { kind: 'tree-rejected', derivation: 'docked-tree', visible: true },
+    ]) {
+      h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard }));
+      expect((await h.handle.observe!({}, operation())).keyboardVisible).toBe(true);
+    }
 
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
     expect((await h.handle.observe!({}, operation())).keyboardVisible).toBe(false);

@@ -96,6 +96,16 @@ export class InputBudget {
       : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before it was sent`, { retryable: false, cause });
   }
 
+  async attempt(run: () => Promise<unknown>, refused: (error: unknown) => boolean): Promise<void> {
+    const previous = this.sent;
+    try {
+      await run();
+    } catch (error) {
+      if (refused(error)) this.sent = previous;
+      throw error;
+    }
+  }
+
   get hasSent(): boolean {
     return this.sent;
   }

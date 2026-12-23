@@ -474,7 +474,9 @@ The built-in agent offers these tools:
 
 - Coordinates refer to the latest screenshot. The model must take a
   screenshot before it uses a point tool, and should prefer node ids for
-  listed controls.
+  listed controls. If the keyboard blocks a tap by id and dismissal or
+  scrolling cannot clear the control, the agent can use `tap_at` on a part
+  clearly visible in a fresh screenshot. This requires bare-point taps.
 - `type_at`, `press_at`, and `select_at` check each point against the tree.
   A point on a listed control gets the same policy checks and
   [replay cache](/cache) recording as an action by id. A `tap_at` or

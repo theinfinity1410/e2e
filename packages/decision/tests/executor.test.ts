@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { InvalidArgumentError, InvalidResponseDataError, LoadAPIKeyError } from 'ai';
-import { AgentError } from 'e2e/agent';
+import { AgentError, registerProviderKey } from 'e2e/agent';
+import { EngineError } from 'e2e/engine';
 import type { ExecutorNode } from 'e2e';
 import { decisionExecutor } from '../src/index.ts';
 import { BUTTONS, FIELD, context, inTurn, invalidConfig, scriptedDecision, scriptedOutputs, scriptedText } from './helpers.ts';
@@ -121,6 +122,34 @@ describe('keyboard', () => {
     });
     await decisionExecutor({ model }).runStep(fixture.ctx);
     expect(Object.keys(requests[0]?.questions.operation?.criteria ?? {})).toContain('dismiss_keyboard');
+  });
+  it.each(['replay', 'live', 'redacted replay'])('withholds another dismissal after an uncertain %s gesture until the keyboard closes', async (source) => {
+    const live = source === 'live';
+    if (source === 'redacted replay') registerProviderKey('fixture.dismissal', 'dismiss the keyboard');
+    const summary = source === 'redacted replay' ? '<secret:fixture.dismissal>' : 'dismiss the keyboard';
+    const recovery = ['scroll_down', 'scroll_up'];
+    const { model, requests } = scriptedDecision(choose(inTurn(live ? ['dismiss_keyboard', ...recovery] : recovery, 'blocked')));
+    const fixture = context({
+      tree: BUTTONS,
+      replayedPrefix: live ? undefined : {
+        replayedActions: [], totalActions: 1, stopReason: 'action-uncertain', uncertainAction: summary,
+      },
+    });
+    const visibility = live ? [true, true, false, true] : [true, false, true];
+    let look = 0;
+    fixture.observe.mockImplementation(async () => ({
+      revision: String(look), text: 'Form', truncated: false, viewport: { width: 800, height: 600 }, tree: BUTTONS,
+      keyboardVisible: visibility[look++]!,
+    }));
+    fixture.actions.dismissKeyboard.mockRejectedValueOnce(new EngineError('ENGINE_FAILURE', 'Capture failed', {
+      retryable: false, cause: new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Swipe sent', { retryable: false }),
+    }));
+    await decisionExecutor({ model }).runStep(fixture.ctx);
+    const retry = requests[live ? 1 : 0];
+    expect(retry?.questions.operation?.criteria).not.toHaveProperty('dismiss_keyboard');
+    expect(retry?.state).toMatchObject({ recentActions: [{ action: summary, uncertain: true }] });
+    expect(requests.at(-1)?.questions.operation?.criteria).toHaveProperty('dismiss_keyboard');
+    expect(fixture.actions.dismissKeyboard).toHaveBeenCalledTimes(live ? 1 : 0);
   });
 });
 

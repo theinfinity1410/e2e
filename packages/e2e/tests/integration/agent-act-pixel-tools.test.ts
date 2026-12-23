@@ -253,7 +253,7 @@ describe('agent.act pixel verbs', () => {
     expect(first!.prompt).toMatch(/#n\d+ button "Reset"/);
     expect(first!.prompt).not.toContain('Screenshot attached');
     for (const verb of POINT_VERBS) expect(first!.toolNames).toContain(verb);
-    expect(first!.system).toContain('use the point tools only for a target the screen does not list');
+    expect(first!.system).toContain('Prefer ids for listed targets');
     expect(first!.system).toContain('take a screenshot before guessing a point');
   });
 

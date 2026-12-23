@@ -1,6 +1,6 @@
 import { isKeyModifier, KEY_MODIFIERS, SCROLL_STEP, type KeyModifier } from '../engine/contract.ts';
 import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { asEngineError, ConfigurationError, MAX_STALE_RELOCATIONS, TestError } from '../internal/errors.ts';
+import { asEngineError, ConfigurationError, isUncertainCommit, MAX_STALE_RELOCATIONS, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
 import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE } from '../internal/swipe.ts';
 import { sleep } from '../internal/time.ts';
@@ -185,7 +185,13 @@ export class ActionDispatcher {
 
   private dismissKeyboard(): Promise<void> {
     return this.runAction('dismissKeyboard', async () => {
-      await this.session.keyboard.dismiss(this.accounting.actionOperation());
+      const operation = this.accounting.actionOperation();
+      try {
+        await this.session.keyboard.dismiss(operation);
+      } catch (cause) {
+        if (isUncertainCommit(cause)) this.options.trace()?.recordGap('dismiss_keyboard');
+        throw cause;
+      }
       return { name: 'dismissKeyboard' };
     });
   }

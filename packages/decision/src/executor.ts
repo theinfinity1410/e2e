@@ -10,7 +10,7 @@ import type { Point, Screenshot } from './overlay.ts';
 import { nonSecretParams } from './params.ts';
 import { describe, gated, invalid, need, pick, verdictOf, type Gates, type Verdict } from './picks.ts';
 import { assertionRequest, completionRequest, operationRequest, targetRequest, type DecisionRequest, type HistoryEntry } from './questions.ts';
-import { askText, DRAWN_FIELD, PATHS, TARGET, TEXT, TEXT_WITH_INPUTS, type Ask, type FieldInput } from './text.ts';
+import { askText, DRAWN_FIELD, PATHS, TARGET, TARGET_WITH_KEYBOARD, TEXT, TEXT_WITH_INPUTS, type Ask, type FieldInput } from './text.ts';
 import type { DecisionExecutorOptions } from './types.ts';
 const RUNTIME_CODES = new Set(['STEP_BUDGET_EXHAUSTED', 'STEP_TIMEOUT', 'CANCELLED']);
 const SECRET_FILL = /^fill secret "(?:[^"\\]|\\.)*"/;
@@ -69,6 +69,7 @@ class Step {
   private readonly vision: boolean;
   private readonly locates: boolean;
   private readonly locator: PointLocator;
+  private dismissalUncertain = false;
   private previousFingerprint: string | undefined;
   private origin: string | undefined;
   private pendingTurn: StepTurn | undefined;
@@ -99,7 +100,8 @@ class Step {
     const screenshot = this.vision ? observation.pixels : undefined;
     const tree = observation.tree;
     if (observation.treeUnavailable || tree === undefined || emptyTree(observation)) return { path, space: undefined, screenshot };
-    const base = { path, viewport: observation.viewport, tree, keyboardVisible: observation.keyboardVisible };
+    if (observation.keyboardVisible === false) this.dismissalUncertain = false;
+    const base = { path, viewport: observation.viewport, tree, keyboardVisible: observation.keyboardVisible, dismissalUncertain: this.dismissalUncertain };
     const seen = screenshot === undefined ? base : { ...base, pixels: screenshot, locates: this.locates };
     return { path, space: actionSpace(this.ctx, seen, typing), screenshot };
   }
@@ -153,6 +155,7 @@ class Step {
     return inconclusive(`The screen does not settle the assertion (${evidence}).`);
   }
   private async act(): Promise<StepVerdict> {
+    this.dismissalUncertain = await uncertainDismissal(this.ctx);
     for (;;) {
       const view = await this.view(this.canType);
       this.origin ??= view.path;
@@ -190,7 +193,7 @@ class Step {
     }
     const previous = this.history.at(-1);
     if (previous !== undefined && !first) this.history[this.history.length - 1] = { ...previous, pageChanged: changed };
-    await this.locator.settle(screenshot);
+    await this.locator.settle(screenshot, space.keyboardVisible);
   }
   private async prepare(choice: string, view: Acting): Promise<Next> {
     const { space } = view;
@@ -254,7 +257,7 @@ class Step {
   }
   private async prepareTapAt(view: Acting): Promise<Next> {
     if (view.screenshot === undefined) throw invalid('The decision model chose tap_at with no screenshot.');
-    const named = await this.askText(TARGET, 'tap_at', view.space.pageText);
+    const named = await this.askText(view.space.keyboardVisible ? TARGET_WITH_KEYBOARD : TARGET, 'tap_at', view.space.pageText);
     if (named === undefined) return { verdict: blocked(this.budgetMessage()) };
     const found = await this.pointFor(view, view.screenshot, named.target, 'control');
     if ('verdict' in found) return found;
@@ -288,12 +291,15 @@ class Step {
       const note = await perform(this.ctx, action);
       this.history.push(note === undefined ? entry : { ...entry, note });
     } catch (error) {
-      if (isAgentError(error)) {
-        if (RUNTIME_CODES.has(error.code)) throw error;
-        this.history.push({ ...entry, error: error.code });
+      this.locator.discardPending();
+      const code = isAgentError(error) ? error.code : undefined;
+      if (code !== undefined && RUNTIME_CODES.has(code)) throw error;
+      if (action.operation === 'dismiss_keyboard' && mayHaveCommitted(error)) {
+        this.dismissalUncertain = true;
+        this.history.push({ ...entry, error: 'ACTION_MAY_HAVE_COMMITTED', uncertain: true });
         return;
       }
-      this.history.push({ ...entry, error: error instanceof Error ? error.name : 'unknown' });
+      this.history.push({ ...entry, error: code ?? (error instanceof Error ? error.name : 'unknown') });
     }
   }
   private async terminalCheck(claim: 'done' | 'failed'): Promise<StepVerdict | undefined> {
@@ -318,6 +324,23 @@ class Step {
     }
     return blocked(`The screen does not confirm the ${claim} claim (check: ${check}).`);
   }
+}
+async function uncertainDismissal(ctx: StepExecutorContext): Promise<boolean> {
+  const summary = ctx.replayedPrefix?.uncertainAction;
+  if (summary === undefined) return false;
+  const label = CONTROL_LABELS.dismiss_keyboard;
+  if (summary === label) return true;
+  const agent = await import('e2e/agent');
+  return agent.redactStepText?.(ctx, label) === summary;
+}
+function mayHaveCommitted(error: unknown): boolean {
+  const seen = new Set<Error>();
+  while (error instanceof Error && !seen.has(error)) {
+    if ('code' in error && error.code === 'ACTION_MAY_HAVE_COMMITTED') return true;
+    seen.add(error);
+    error = error.cause;
+  }
+  return false;
 }
 const CONTROL_LABELS: Readonly<Record<Control, string>> = {
   scroll_up: 'scroll viewport up',

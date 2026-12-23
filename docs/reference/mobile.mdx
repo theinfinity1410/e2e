@@ -963,12 +963,18 @@ await screen.keyboard.dismiss();
   can still be hit.
 - If the keyboard stays up, tap the app's Done or close control, or press
   Enter on the field if you want to submit it.
-- It does nothing when no keyboard is shown.
+- On the iOS simulator, e2e checks for the first-use typing tip before
+  dragging. If several Continue controls appear below the tip, close it
+  manually so e2e doesn't press the app's button.
+- Without a visibility probe, iOS skips further drags when a complete
+  accessibility tree shows no keys. After a downward pan across the keyboard,
+  e2e requires [`keyboard.isShown()`](#keyboard-isshown) to confirm dismissal
+  because the pan can scroll the app.
 
 | Throws | When |
 | --- | --- |
-| `ENGINE_FAILURE` | The keyboard is still moving or the screen capture is incomplete after the downward drag. Poll [`keyboard.isShown()`](#keyboard-isshown) to check again. |
-| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard is visible but its bounds are unknown, it stays up after the drags, or the device can't report its state after the downward drag. |
+| `ENGINE_FAILURE` | The keyboard is still moving, or an incomplete capture leaves its visibility unknown. A drag may already have moved the screen. Check the target again before tapping. |
+| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard stays up, iOS can't locate it, or iOS can't confirm dismissal after a downward pan. |
 
 <a id="iskeyboardshown" />
 #### `keyboard.isShown`
@@ -1785,18 +1791,51 @@ with `getByText`.
 
 ## Visibility
 
-A device node is hidden when the platform reports it off screen, or when the
-soft keyboard covers its centre. So `toBeVisible()`, `scrollUntilVisible`,
-and `getByRole` treat a field under the keyboard like a field scrolled out
-of view. The keyboard's own keys, suggestion bar, and dock stay visible, and
-so does the focused field.
+A device node is hidden when the platform reports it off screen. The soft
+keyboard also hides a control when it covers the whole control on iOS or its
+centre on Android. `toBeVisible()`, `scrollUntilVisible`, and `getByRole`
+treat a hidden field like a field scrolled out of view. The keyboard's own
+keys, suggestion bar, and dock stay visible, and so does the focused field.
 
 - A container whose centre is under the keyboard stays visible while one of
   its children shows above it.
+- On iOS, if the keyboard covers the centre of a control, use
+  `locator.tap({ position })` to tap an exposed part of it.
 - A node under another view, such as a footer the keyboard lifts, is not
   hidden. A tap on it fails with `ACTION_FAILED` when agent-device finds the
-  cover, and the message names the cover. A tap under the keyboard fails the
-  same way. Dismiss the cover, or scroll the target clear of it.
+  cover, and the message names the cover. Dismiss the cover or scroll the
+  target clear of it.
+- On iOS, a tap on an app control fails with `ACTION_FAILED` if the tap
+  point falls on the keyboard, including the Globe and Dictate buttons.
+  `fill()` and `clear()` also check the centre of the field because iOS can
+  tap there to focus it.
+  Scroll the target above the keyboard or call `await screen.keyboard.dismiss()`.
+  If the app ignores dismissal gestures, use its Done or close control.
+  To tap a keyboard key, locate the key itself.
+- If an incomplete iOS tree leaves keyboard coverage unknown, the engine
+  checks again before a locator tap without `position`. The tap fails with
+  `ACTION_FAILED` if the new capture still cannot rule out coverage.
+
+On iOS, `screen.tapAt()`, `screen.doubleTapAt()`, and `locator.tap({ position })`
+check one fresh accessibility snapshot before sending input. The control
+can move while iOS recovers from a failed capture. If the check fails, wait
+for the screen to settle, then read the point again or repeat the locator tap.
+
+- The tap fails with `ACTION_FAILED` if the keyboard covers the point, the
+  snapshot is sparse, or the engine cannot place the keyboard on screen.
+  A dock button or suggestion strip alone can't locate the keys. If the tree is cut
+  short, the engine needs a measured keyboard frame or confirmation
+  that the keyboard is absent. On a device without a visibility probe, a
+  complete tree with no keyboard elements allows the tap.
+- If iOS cannot place the app window on screen, keyboard bounds may be
+  relative to the window. The engine refuses to compare those bounds with a
+  screen point. A screenshot point still works when the keyboard is absent.
+- While the keyboard moves, `boundingBox()` returns `null` and a coordinate
+  tap fails with `ACTION_FAILED`. Read the box again once the screen settles.
+  Each `screen.tapAt()` targets the exact point you give it, even if a
+  different control has moved there since your last call.
+- `ENGINE_FAILURE` means the runner couldn't capture a usable screen.
+  Check the target again before retrying.
 
 ## Scrolling
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { launch, secrets } from '@e2e-dev/core';
 import { AppError } from 'agent-device';
+import { ORIGIN_WARNING } from '../../src/errors.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { cleanup, keyboardOn, harness, openHandle, operation, recordedExtensions, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, remoteTool, sleep } from '../helpers/engine.ts';
@@ -314,6 +315,14 @@ describe('context device members', () => {
         'The Apple runner cannot dismiss this keyboard automatically',
       );
     };
+    const unreadReply = () => {
+      throw new AppError('COMMAND_FAILED', 'Failed to read daemon response', { reason: 'daemon_response_read_failure' });
+    };
+    const uncertainDismissal = {
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('Failed to read daemon response'),
+      cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+    };
     const KEYBOARD_FRAME = { x: 0, y: 583, width: 390, height: 261 };
     const FORM_NODES = [
       { ref: '@e1', index: 0, depth: 0, type: 'application', label: 'Order', rect: { x: 0, y: 0, width: 390, height: 844 } },
@@ -427,9 +436,14 @@ describe('context device members', () => {
         h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(snapshots[Math.min(taken++, snapshots.length - 1)]), ms)));
       };
       slow([KEYBOARD_UP, moving], 800);
-      await keys.dismiss();
+      await expect(keys.dismiss()).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringContaining('Read it again'),
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
       slow([moving], 1_000);
+      await expect(keys.dismiss()).rejects.not.toHaveProperty('cause.code', 'ACTION_MAY_HAVE_COMMITTED');
       await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
     });
 
@@ -467,11 +481,20 @@ describe('context device members', () => {
         { ref: '@e2', index: 1, parentIndex: 0, depth: 1, type: 'scroll-view', rect: { x: 0, y: 60, width: 844, height: 330 } },
         { ref: '@e3', index: 2, parentIndex: 1, depth: 2, type: 'text-field', label: 'Notes', rect: { x: 20, y: 80, width: 804, height: 44 } },
       ];
-      captures(h, [{ ...SETTINGS_SNAPSHOT, viewport: { width: 844, height: 390 }, nodes: landscape, keyboard: { kind: 'visibility-only', visible: true } }]);
-      await expect(keys.dismiss()).rejects.toMatchObject({
-        code: 'UNSUPPORTED_CAPABILITY',
-        message: expect.stringContaining('without a frame or any keyboard element on screen'),
-      });
+      const dock = { index: 4, parentIndex: 0, type: 'Button', role: 'UIKeyboardDockItemButton', rect: { x: 320, y: 776, width: 68, height: 68 } };
+      for (const capture of [
+        { viewport: { width: 844, height: 390 }, nodes: landscape, keyboard: { kind: 'visibility-only', visible: true } },
+        { viewport: { width: 390, height: 844 }, nodes: [...FORM_NODES, dock] },
+      ]) {
+        captures(h, [{ ...SETTINGS_SNAPSHOT, ...capture }]);
+        await expect(keys.dismiss()).rejects.toMatchObject({
+          code: 'UNSUPPORTED_CAPABILITY',
+          message: expect.stringContaining('the top of the keyboard is unknown'),
+        });
+      }
+
+      captures(h, [{ ...KEYBOARD_UP, warnings: [ORIGIN_WARNING] }]);
+      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('window') });
 
       for (const type of ['button', 'cell']) {
         const covered = {
@@ -489,6 +512,57 @@ describe('context device members', () => {
       }
       expect(h.fake.methods()).not.toContain('interactions.swipe');
       expect(h.fake.methods()).not.toContain('interactions.pan');
+    });
+
+    it('warns replay and delays the next point tap when verification fails after a swipe', async () => {
+      autoAdvanceTimers();
+      const h = harness({ transition: 120 });
+      await openHandle(h);
+      await observed(h, 'Back');
+      const keys = keyboardOn(h.handle);
+      h.fake.respond('command.keyboard', NO_DISMISS_KEY);
+      let first = true;
+      h.fake.respond('capture.snapshot', () => {
+        if (!first) throw new AppError('COMMAND_FAILED', 'capture unavailable');
+        first = false;
+        return KEYBOARD_UP;
+      });
+      await expect(keys.dismiss()).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE', message: expect.stringContaining('capture unavailable'),
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
+      captures(h, [KEYBOARD_UP, { ...KEYBOARD_UP, warnings: [ORIGIN_WARNING] }]);
+      await expect(keys.dismiss()).rejects.toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('window'),
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
+
+      captures(h, [KEYBOARD_GONE]);
+      const failedAt = Date.now();
+      await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, testCall());
+      expect(Date.now() - failedAt).toBe(120);
+    });
+
+    it('keeps a cancelled swipe uncertain and waits for it before the next blind tap', async () => {
+      autoAdvanceTimers();
+      const h = harness({ transition: 120 });
+      await openHandle(h);
+      await observed(h, 'Back');
+      const dismiss = (signal: AbortSignal) => h.handle.keyboard!.dismiss!(testCall(signal));
+      await expect(dismiss(AbortSignal.abort())).rejects.not.toHaveProperty('cause.code', 'ACTION_MAY_HAVE_COMMITTED');
+      const controller = new AbortController();
+      h.fake.respond('command.keyboard', NO_DISMISS_KEY);
+      captures(h, [KEYBOARD_UP, KEYBOARD_GONE]);
+      h.fake.respond('interactions.swipe', () => {
+        controller.abort();
+        return {};
+      });
+      await expect(dismiss(controller.signal)).rejects.toMatchObject({
+        code: 'CANCELLED', cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
+      const cancelledAt = Date.now();
+      await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, testCall());
+      expect(Date.now() - cancelledAt).toBe(120);
     });
 
     it('tries a vertical drag when the horizontal one left the keyboard up', async () => {
@@ -522,8 +596,11 @@ describe('context device members', () => {
         ...screen,
         nodes: [...screen.nodes, { index: 4, parentIndex: 3, type: 'Button', rect: { x: 20, y: 400, width: 350, height: 44 } }],
       };
-      captures(h, [screen, screen, moved, KEYBOARD_GONE]);
-      await keyboardOn(h.handle).dismiss();
+      const afterPan = { ...SETTINGS_SNAPSHOT, nodes: FORM_NODES, keyboard: { kind: 'unmeasurable', reason: 'keyboard-not-observed' } };
+      captures(h, [screen, screen, moved, afterPan]);
+      await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY', cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
       expect(h.fake.lastArgs('interactions.pan')).toEqual({ x: 195, y: 383, dx: 0, dy: 330.5, durationMs: 300 });
     });
 
@@ -533,7 +610,8 @@ describe('context device members', () => {
       await observed(h, 'Back');
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const bar = { index: 1, parentIndex: 0, type: 'Toolbar', rect: { x: 0, y: 400, width: 390, height: 44 } };
-      captures(h, [{ ...KEYBOARD_UP, nodes: [FORM_NODES[0], bar] }]);
+      const suggestions = { index: 2, parentIndex: 0, type: 'ScrollView', rect: { x: 0, y: 583, width: 390, height: 44 } };
+      captures(h, [{ ...KEYBOARD_UP, nodes: [FORM_NODES[0], bar, suggestions] }]);
       await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
       expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { x: 195, y: 383 } });
       expect(h.fake.methods()).not.toContain('interactions.pan');
@@ -561,10 +639,35 @@ describe('context device members', () => {
           { index: 22, parentIndex: 0, type: 'NavigationBar', rect: { x: 0, y: 0, width: 390, height: 844 } },
         ],
       };
+      captures(h, [form]);
+      const refused = h.handle.keyboard!.dismiss!(testCall(new AbortController().signal, 250));
+      await expect(refused).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await expect(refused).rejects.not.toHaveProperty('cause.code', 'ACTION_MAY_HAVE_COMMITTED');
+      expect(h.fake.methods()).not.toContain('interactions.pan');
+
       captures(h, [form, KEYBOARD_GONE]);
       await keyboardOn(h.handle).dismiss();
       expect(h.fake.methods()).not.toContain('interactions.swipe');
       expect(h.fake.lastArgs('interactions.pan')).toEqual({ x: 195, y: 412.25, dx: 0, dy: 301.25, durationMs: 300 });
+
+      captures(h, [form]);
+      h.fake.respond('interactions.pan', unreadReply);
+      await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject(uncertainDismissal);
+      h.fake.respond('interactions.pan', () => {
+        throw new AppError('COMMAND_FAILED', 'Invalid runner response', { text: '{' });
+      });
+      await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE', cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
+      for (const refusal of [
+        new AppError('COMMAND_FAILED', 'daemon unavailable', { daemonRequestSent: false }),
+        new AppError('COMMAND_FAILED', 'runner busy', { runnerErrorCode: 'RUNNER_BUSY', dispatched: 'no' }),
+      ]) {
+        h.fake.respond('interactions.pan', () => { throw refusal; });
+        await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({
+          code: 'ENGINE_FAILURE', cause: { code: 'COMMAND_FAILED' },
+        });
+      }
     });
 
     it('starts only inside a scroll view when the screen has one', async () => {
@@ -625,6 +728,7 @@ describe('context device members', () => {
       captures(h, [KEYBOARD_UP]);
       await expect(keys.dismiss()).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
         message: expect.stringMatching(/stayed up after dragging.*Done or close control.*Enter/s),
       });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(2);
@@ -668,24 +772,33 @@ describe('context device members', () => {
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(2);
     });
 
-    it('presses Continue on the simulator typing tip before it drags', async () => {
+    it('clears the simulator typing tip and rechecks for keys even without a visibility probe', async () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
       const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const withTip = {
-        ...KEYBOARD_UP,
+        ...SETTINGS_SNAPSHOT,
         nodes: [
           ...SETTINGS_NODES,
           { ref: '@e30', index: 10, parentIndex: 0, depth: 1, type: 'static-text', label: 'Speed up your typing by sliding your finger across the letters to compose a word.', rect: { x: 20, y: 600, width: 350, height: 60 } },
           { ref: '@e31', index: 11, parentIndex: 0, depth: 1, type: 'button', label: 'Continue', rect: { x: 95, y: 700, width: 200, height: 44 } },
         ],
       };
-      captures(h, [withTip, KEYBOARD_GONE]);
+      const appContinue = { index: 12, parentIndex: 0, type: 'button', label: 'Continue', rect: { x: 20, y: 790, width: 350, height: 44 } };
+      captures(h, [{ ...withTip, nodes: [appContinue, ...withTip.nodes] }]);
+      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      expect(h.fake.methods()).not.toContain('interactions.press');
+
+      captures(h, [withTip, KEYBOARD_UP, KEYBOARD_GONE]);
       await keys.dismiss();
       expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 195, y: 722 });
-      expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
+      expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
+
+      captures(h, [withTip]);
+      h.fake.respond('interactions.press', unreadReply);
+      await expect(keys.dismiss()).rejects.toMatchObject(uncertainDismissal);
     });
 
     it('leaves any other refusal to the caller', async () => {

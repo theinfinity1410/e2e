@@ -13,7 +13,7 @@ import {
 } from '../cache/trace.ts';
 import type { SemanticNode, ViewportPoint } from '../engine/surface.ts';
 import type { RedactedNode } from './observation.ts';
-import { hasCause } from '../internal/errors.ts';
+import { isUncertainCommit } from '../internal/errors.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
 import { sleep } from '../internal/time.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
@@ -765,10 +765,6 @@ async function pollSettled<T>(
     await sleep(delay, host.signal);
     screen = await host.observe('raw');
   }
-}
-
-function isUncertainCommit(cause: unknown): boolean {
-  return hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED');
 }
 
 function isReplayFatal(cause: unknown, signal: AbortSignal): boolean {

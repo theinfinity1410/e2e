@@ -82,6 +82,10 @@ export function hasCause(
   return false;
 }
 
+export function isUncertainCommit(cause: unknown): boolean {
+  return hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED');
+}
+
 const CALLER_CAUSE = Symbol.for('e2e.caller-cause.v1');
 
 export function withCallerCause<T extends Error>(error: T, reason: unknown): T {

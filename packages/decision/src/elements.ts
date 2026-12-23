@@ -49,6 +49,7 @@ export interface ActionSpace {
   element(key: string): Element | undefined;
   readonly targets: ReadonlyMap<Operation, ReadonlyMap<string, Target>>;
   readonly controls: ReadonlySet<Control>;
+  readonly keyboardVisible: boolean;
   operation(choice: string): Operation | undefined;
   control(choice: string): Control | undefined;
   readonly destinations: ReadonlyMap<string, Destination>;
@@ -105,6 +106,7 @@ interface SpaceObservation {
   readonly pixels?: ExecutorPixels;
   readonly locates?: boolean;
   readonly keyboardVisible?: boolean | undefined;
+  readonly dismissalUncertain?: boolean;
 }
 
 export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservation, canType: boolean): ActionSpace {
@@ -242,12 +244,14 @@ export function actionSpace(ctx: StepExecutorContext, observation: SpaceObservat
     controls.add('scroll_down');
   }
   if (verbs.has('back')) controls.add('back');
-  if (verbs.has('dismissKeyboard') && (observation.keyboardVisible === undefined ? keyboardShowing(observation.tree) : observation.keyboardVisible)) controls.add('dismiss_keyboard');
+  const keyboardVisible = observation.keyboardVisible ?? keyboardShowing(observation.tree);
+  if (verbs.has('dismissKeyboard') && keyboardVisible && !observation.dismissalUncertain) controls.add('dismiss_keyboard');
   return {
     elements,
     element: (key) => byIndex.get(targetKeyIndex(key)),
     targets,
     controls,
+    keyboardVisible,
     operation: (choice) => {
       const isPointOp = (tapAt && choice === 'tap_at') || (typeAt && choice === 'type_at');
       return targets.has(choice as Operation) || isPointOp ? (choice as Operation) : undefined;
