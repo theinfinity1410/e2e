@@ -749,6 +749,7 @@ describe('deterministic actions', () => {
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
     const tappedAt = Date.now();
     await reading;
+    h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
 
     await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, test());
 
@@ -832,7 +833,7 @@ describe('deterministic actions', () => {
     await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
     const tappedAt = Date.now();
     await sleep(100);
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true }));
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true, keyboard: { kind: 'absent' } }));
 
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
 
