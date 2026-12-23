@@ -77,7 +77,7 @@ it('keeps an endless CSS animation paused once masks are removed when the page p
     @keyframes scroll { from { transform: translateX(100px) } to { transform: translateX(-100px) } }
   </style><div id="ticker"><span id="marquee">news</span></div><input type="password">`);
   await expect.poll(() => page.evaluate(() => document.getElementById('marquee')!.getAnimations()[0]!.pending)).toBe(false);
-  await page.evaluate(`document.getElementById('ticker').classList.add('paused'); (${placeMasks.toString()})('input[type=password i]')`);
+  await page.evaluate(`(() => { document.getElementById('ticker').classList.add('paused'); (${placeMasks.toString()})('input[type=password i]'); })()`);
   await page.evaluate(removeMasks, 'input[type=password i]');
   await page.evaluate(() => new Promise(requestAnimationFrame));
   expect(await page.evaluate(() => document.getElementById('marquee')!.getAnimations()[0]!.playState)).toBe('paused');
