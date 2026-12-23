@@ -83,7 +83,7 @@ export class Keyboard {
   constructor(
     private readonly session: Session,
     readonly held = new HeldInput(),
-    private readonly browserIsMac = IS_MAC,
+    private readonly macEditingCommands = IS_MAC,
   ) {}
 
   modifiers(): ReadonlySet<Modifier> {
@@ -125,7 +125,7 @@ export class Keyboard {
     this.held.keyboards.add(this);
     const modifiers = this.modifiers();
     const chord = [...(['Shift', 'Control', 'Alt', 'Meta'] as const).filter((mod) => modifiers.has(mod)), key.code].join('+');
-    const commands = this.browserIsMac ? (MAC_EDITING_COMMANDS[chord] ?? []).filter((command) => !command.startsWith('insert')) : [];
+    const commands = this.macEditingCommands ? (MAC_EDITING_COMMANDS[chord] ?? []).filter((command) => !command.startsWith('insert')) : [];
     try {
       await this.session.send('Input.dispatchKeyEvent', {
         type: key.text === '' && key.code !== '' ? 'rawKeyDown' : 'keyDown',

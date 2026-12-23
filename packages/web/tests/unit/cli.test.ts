@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main, type InstallRequest } from '../../src/cli.ts';
+import { installLinuxDependencies } from '../../src/linux-dependencies.ts';
+import { onHost } from '../helpers/host.ts';
+
+const PINNED = createRequire(import.meta.url)('../../browsers.json') as Record<'firefox' | 'webkit', Record<string, object>>;
+const HOST = `${process.platform}-${process.arch}`;
 
 async function run(args: readonly string[], exitCode = 0) {
   const requests: InstallRequest[] = [];
@@ -49,5 +58,95 @@ describe('e2e-web', () => {
     const result = await run(args);
     expect(result).toMatchObject({ code: 2, requests: [] });
     expect(result.stderr).toContain(message);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('install --with-deps on Linux', () => {
+  let bin: string;
+  let logs: string[];
+
+  const commands = (): string[] => (existsSync(path.join(bin, 'commands')) ? readFileSync(path.join(bin, 'commands'), 'utf8').trim().split('\n') : []);
+  const command = (name: string, script: string) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+
+  const system = (packages: readonly string[]) => {
+    command('sudo', `shift 2; echo "$@" >> '${bin}/commands'`);
+    command('apt-get', 'exit 0');
+    command('apt-cache', packages.map((name) => `echo 'Package: ${name}'`).join('\n'));
+  };
+
+  const install = async (...names: Parameters<typeof installLinuxDependencies>[0]) => {
+    await installLinuxDependencies(names, (line) => void logs.push(line), new AbortController().signal);
+    const [update, added, ...others] = commands();
+    expect(others).toEqual([]);
+    return { update, packages: added?.replace('apt-get install -y --no-install-recommends ', '').split(' ') };
+  };
+
+  beforeEach(() => {
+    bin = mkdtempSync(path.join(tmpdir(), 'e2e-apt-'));
+    logs = [];
+    vi.stubEnv('PATH', bin);
+    vi.stubEnv('E2E_BROWSERS_PATH', path.join(bin, 'browsers'));
+    onHost('linux', 501);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(bin, { recursive: true, force: true });
+  });
+
+  it('installs each browser its own libraries, with xvfb for Chromium and the CJK fonts for both', async () => {
+    const fonts = ['fonts-ipafont-gothic', 'fonts-wqy-zenhei', 'fonts-tlwg-loma-otf', 'fonts-freefont-ttf', 'fonts-unifont'];
+    system(['libasound2t64', 'libgtk-3-0', 'xvfb', ...fonts]);
+
+    const { update, packages } = await install('chromium');
+    expect(update).toBe('apt-get update');
+    expect(packages).toEqual(expect.arrayContaining(['libnss3', 'libgbm1', 'libasound2t64', 'libgtk-3-0', 'xvfb', ...fonts]));
+    expect(packages).not.toContain('libdbus-glib-1-2');
+
+    rmSync(path.join(bin, 'commands'));
+    const firefox = (await install('firefox')).packages;
+    expect(firefox).toEqual(expect.arrayContaining(['libdbus-glib-1-2', 'libxt6', 'libasound2t64', ...fonts]));
+    expect(firefox).not.toEqual(expect.arrayContaining(['libnss3']));
+    expect(firefox).not.toContain('xvfb');
+
+    rmSync(path.join(bin, 'commands'));
+    const both = (await install('chromium', 'firefox', 'webkit')).packages!;
+    expect(both).toEqual(expect.arrayContaining(['libnss3', 'libdbus-glib-1-2', 'xvfb']));
+    expect(new Set(both).size).toBe(both.length);
+  });
+
+  it('leaves out an optional package the system does not have and says so', async () => {
+    system(['libnss3', 'xvfb']);
+    const { packages } = await install('chromium');
+    expect(packages).toContain('xvfb');
+    expect(packages).not.toContain('fonts-unifont');
+    expect(logs).toEqual([expect.stringContaining('fonts-unifont')]);
+  });
+
+  it('runs no package manager for WebKit, which bundles its libraries, even where apt-get is missing', async () => {
+    expect(await install('webkit')).toEqual({ update: undefined, packages: undefined });
+  });
+
+  it.each<[string, string | undefined, string]>([
+    ['a browser without a build for the host', undefined, 'firefox has no build for'],
+    ['an invalid E2E_DOWNLOAD_HOST', 'not a url', 'E2E_DOWNLOAD_HOST must be an http:// or https:// URL'],
+  ])('refuses %s before it installs a package for any requested browser', async (_case, downloadHost, message) => {
+    system([]);
+    onHost('linux', 501);
+    const pinned = PINNED.firefox[HOST];
+    if (downloadHost === undefined) delete PINNED.firefox[HOST];
+    const previousHost = process.env['E2E_DOWNLOAD_HOST'];
+    if (downloadHost !== undefined) process.env['E2E_DOWNLOAD_HOST'] = downloadHost;
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      expect(await main(['install', 'chromium', 'firefox', '--with-deps'])).toBe(1);
+      expect(stderr.mock.calls.map(([text]) => String(text)).join('')).toContain(message);
+      expect(commands()).toEqual([]);
+    } finally {
+      stderr.mockRestore();
+      if (pinned !== undefined) PINNED.firefox[HOST] = pinned;
+      if (previousHost === undefined) delete process.env['E2E_DOWNLOAD_HOST'];
+      else process.env['E2E_DOWNLOAD_HOST'] = previousHost;
+    }
   });
 });

@@ -4,7 +4,6 @@ import { secrets } from '@e2e-dev/core';
 import { describe, expect, it } from 'vitest';
 import { web, type WebAppOptions } from '../../src/index.ts';
 import { startWorker } from '../helpers/harness.ts';
-import { onHost } from '../helpers/host.ts';
 import { grantedPermissions, grantPermissions } from '../../src/permissions.ts';
 
 describe('web() and the target app', () => {
@@ -104,13 +103,12 @@ describe('web() and the target app', () => {
   it('opens a file app in a browser it launches itself and with no credentials to scope', () => {
     const url = 'file:///tmp/site/index.html';
     const refused = (message: string) => expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(message) });
-    onHost('darwin', 501);
-    for (const browser of ['chromium', 'firefox', 'webkit'] as const) expect(() => web({ app: { url }, browser })).not.toThrow();
-    onHost('linux', 501);
-    for (const browser of ['chromium', 'firefox'] as const) expect(() => web({ app: { url }, browser })).not.toThrow();
-    expect(() => web({ app: { url }, browser: 'webkit' })).toThrowError(
-      expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/Linux WebKit cannot read.*sandbox.*serve the app over http\(s\)/) }),
-    );
+    expect(() => web({ app: { url }, browser: 'chromium' })).not.toThrow();
+    for (const [browser, title] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
+      expect(() => web({ app: { url }, browser })).toThrowError(
+        expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', category: 'configuration', message: expect.stringContaining(`${title} opens http(s) URLs only`) }),
+      );
+    }
     expect(() => web({ app: { url, basicAuth: { username: 'name', password: 'password' } } })).toThrow(/HTTP origin/);
     const hosted = { name: 'hosted', acquire: async () => ({ id: 's', cdpEndpoint: 'ws://localhost:9222' }), release: async () => undefined };
     expect(() => web({ app: { url }, browser: hosted })).toThrowError(

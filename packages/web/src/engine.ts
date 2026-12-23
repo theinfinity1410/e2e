@@ -1,4 +1,4 @@
-import { ConfigurationError, rejectUnknownKeys, type Engine, type EngineService } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError, rejectUnknownKeys, type Engine, type EngineService } from '@e2e-dev/core/engine';
 import type { Session } from './chromium/cdp/connection.ts';
 import { ChromiumSurface, WEB_SURFACE } from './chromium/surface.ts';
 import { defineWebEngine } from './definition.ts';
@@ -9,7 +9,7 @@ import { validateInitScripts } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaProblem } from './media.ts';
 import { FIELD_VALUE_CONTROL, headerProblem, originProblem } from './protected-app.ts';
 import { BROWSER_NAMES, isBrowserName } from './browser-connection.ts';
-import { invalidState } from './support.ts';
+import { invalidState, isClassified, message, type BackgroundHandlers } from './support.ts';
 import { webSettings, type WebSettings } from './worker.ts';
 
 /**
@@ -23,7 +23,7 @@ export interface CdpSession {
   readonly sessionId: string;
   /** Sends one command, such as `Performance.getMetrics`, and resolves with its result. */
   send<T = Record<string, unknown>>(method: string, params?: object): Promise<T>;
-  /** Listens to one event and returns the function that stops listening. An event whose domain is not enabled never arrives. */
+  /** Listens to one event and returns the function that stops listening. An event whose domain is not enabled never arrives. An error the handler throws fails the test. */
   // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- T lets a caller type the event in its handler
   on<T = Record<string, unknown>>(event: string, handler: (params: T) => void): () => void;
   /** Resolves with the next event the predicate accepts, and rejects when the session or the context ends first. */
@@ -58,8 +58,8 @@ export function surfaceOf(context: unknown): CdpLiveSurface | undefined {
   const surface = boundSurface(context);
   if (surface) {
     return {
-      page: () => liveSession(surface.requirePageSession(), surface.closed),
-      browser: () => liveSession(surface.requireBrowserSession(), surface.closed),
+      page: () => liveSession(surface.requirePageSession(), surface),
+      browser: () => liveSession(surface.requireBrowserSession(), surface),
       contextId: () => surface.requireContextId(),
       targetId: () => surface.requireTargetId(),
     };
@@ -75,7 +75,7 @@ interface UntypedSession extends CdpSession {
   once<T>(event: string, predicate?: (params: T) => boolean, signal?: AbortSignal): Promise<T>;
 }
 
-function liveSession(session: Session, closed: AbortSignal): CdpSession {
+function liveSession(session: Session, { closed, handlers }: ChromiumSurface): CdpSession {
   const untyped = session as UntypedSession;
   const ended = () => invalidState('the context this CDP session belongs to has closed');
   return Object.freeze<CdpSession>({
@@ -84,7 +84,7 @@ function liveSession(session: Session, closed: AbortSignal): CdpSession {
     on: (event, handler) => {
       if (closed.aborted) throw ended();
       const off = untyped.on<Parameters<typeof handler>[0]>(event, (params) => {
-        if (!closed.aborted) handler(params);
+        if (!closed.aborted) runListener(handlers, event, () => handler(params));
       });
       const stop = (): void => {
         closed.removeEventListener('abort', stop);
@@ -102,6 +102,18 @@ function liveSession(session: Session, closed: AbortSignal): CdpSession {
       }
     },
   });
+}
+
+function runListener(handlers: BackgroundHandlers, event: string, listener: () => unknown): void {
+  const failed = (cause: unknown): void => handlers.fail(
+    isClassified(cause) ? cause : new EngineError('ENGINE_FAILURE', `${event} listener failed: ${message(cause)}`, { retryable: false, cause }),
+  );
+  try {
+    const running = listener();
+    if (running instanceof Promise) handlers.track('CDP event', running.then(() => undefined, failed));
+  } catch (cause) {
+    failed(cause);
+  }
 }
 
 function boundSurface(value: unknown): ChromiumSurface | undefined {

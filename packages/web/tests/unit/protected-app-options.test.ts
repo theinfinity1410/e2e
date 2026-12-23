@@ -155,6 +155,14 @@ describe('web({ locale, timezoneId })', () => {
     }
   });
 
+  it('refuses timezoneId on WebKit in the config and in launch() overrides', () => {
+    const app = { url: 'https://app.example' };
+    const refused = (message: string) => expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', category: 'configuration', message: expect.stringContaining(message) });
+    expect(() => web({ app, browser: 'webkit', timezoneId: 'Europe/Berlin' })).toThrow(refused('web({ timezoneId }) is not supported on WebKit'));
+    expect(() => web({ app, browser: 'webkit' }).validateOverrides?.({ timezoneId: 'Europe/Berlin' })).toThrow(refused('web launch overrides.timezoneId is not supported on WebKit'));
+    expect(() => web({ app, browser: 'firefox', timezoneId: 'Europe/Berlin' })).not.toThrow();
+  });
+
   it('rejects an accept-language header beside locale, which would override it on the app site only', () => {
     expect(() => web({ app: { url: 'https://app.example', headers: { 'Accept-Language': 'fr' } }, locale: 'de-DE' })).toThrowError(/conflict/);
     expect(() => web({ app: { url: 'https://app.example', headers: { 'x-preview': 'token' } }, locale: 'de-DE' })).not.toThrow();

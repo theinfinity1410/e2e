@@ -11,6 +11,7 @@ import { browserApp, type BrowserApp } from '@e2e-dev/dom';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BROWSER_TITLES } from './browser-connection.ts';
 import type { WebExtension } from './fixtures.ts';
 import { contextSettings, isPlainObject, persistentMode, type WebAppBaseOptions, type WebLaunchOptions, type WebOptions } from './options.ts';
 import type { WebResource } from './provider.ts';
@@ -166,10 +167,10 @@ function validateFileApp(settings: WebSettings): void {
       `${where}, and web({ connect }) attaches to a browser that may run on another machine, with another disk; serve the app over http(s), or let the engine launch the browser`,
     );
   }
-  if (settings.browserName === 'webkit' && process.platform === 'linux') {
+  if (settings.browserName !== 'chromium') {
     throw new ConfigurationError(
       'UNSUPPORTED_CAPABILITY',
-      `${where}, which Linux WebKit cannot read: it runs in an isolated sandbox without the files of this machine; serve the app over http(s) instead`,
+      `${where}, which only Chromium can: ${BROWSER_TITLES[settings.browserName]} opens http(s) URLs only. Serve the app over http(s), or use browser: 'chromium'`,
     );
   }
   if (settings.headers !== undefined) {

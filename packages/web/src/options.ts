@@ -179,8 +179,9 @@ export interface WebOptions<ServiceName extends string = string> {
   /**
    * The IANA time zone every attempt's context runs in, such as
    * `Europe/Berlin`: what `Date` and `Intl` resolve local time against. Defaults to the
-   * machine's. A persistent context (`connect.reconnectEndpoint`, or a
-   * provider with `scope: 'attempt'`) is `INVALID_CONFIG`.
+   * machine's. WebKit fails with `UNSUPPORTED_CAPABILITY`. A persistent
+   * context (`connect.reconnectEndpoint`, or a provider with
+   * `scope: 'attempt'`) is `INVALID_CONFIG`.
    */
   readonly timezoneId?: string | undefined;
   /**
@@ -260,6 +261,12 @@ export function validateContextOptions(options: WebSettings, launch = false): vo
   }
   if (timezoneId !== undefined && (typeof timezoneId !== 'string' || !isTimeZone(timezoneId))) {
     throw invalid('timezoneId', `must be an IANA time zone such as "Europe/Berlin", got ${JSON.stringify(timezoneId)}`);
+  }
+  if (timezoneId !== undefined && options.browserName === 'webkit') {
+    throw new ConfigurationError(
+      'UNSUPPORTED_CAPABILITY',
+      `${launch ? 'web launch overrides.timezoneId' : 'web({ timezoneId })'} is not supported on WebKit, where Date strings and workers stay in the time zone of this machine. Use browser: 'chromium' or 'firefox'`,
+    );
   }
   if (viewport !== undefined && viewport !== null) {
     const problem = pixelSizeProblem(viewport);

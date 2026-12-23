@@ -21,6 +21,11 @@ export function isBrowserName(name: string): name is BrowserName {
   return (BROWSER_NAMES as readonly string[]).includes(name);
 }
 
+export function browserOfProduct(product: string): BrowserName {
+  if (/^firefox\//i.test(product)) return 'firefox';
+  return /^webkit\//i.test(product) ? 'webkit' : 'chromium';
+}
+
 export function defaultChromiumSandbox(platform: NodeJS.Platform = process.platform): boolean {
   return platform !== 'linux';
 }

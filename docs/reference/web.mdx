@@ -59,6 +59,7 @@ web({ app: { url: 'http://localhost:3000' }, viewport: { width: 390, height: 844
 | `INVALID_CONFIG` | Neither or both of `app.url` and `app.service`, an unknown key in `app` (a device key such as `bundleId` included), an option `web()` does not take (`url`, `basicAuth`, `headers`, and `credentialOrigins` outside `app` included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
 | `INVALID_CONFIG` | A browser provider, `connect`, `app.headers`, or `app.basicAuth` with an [`app.url` that is a file](/reference/config#a-file-as-the-app). |
 | `INVALID_CONFIG` | `app.headers`, `app.basicAuth`, `touchscreen: true`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
+| `UNSUPPORTED_CAPABILITY` | When binding a session through [`connect`](#connect) or a [`BrowserProvider`](#hosted-browsers), the connected browser doesn't support an explicit `app.permissions` name. |
 
 <Fold>
 
@@ -529,6 +530,9 @@ resolve local time against.
 ```ts
 web({ timezoneId: 'Europe/Berlin' }); // default: the machine's
 ```
+
+`web({ browser: 'webkit', timezoneId })` fails with `UNSUPPORTED_CAPABILITY`
+until `e2e-browser` WebKit supports full time zone emulation.
 
 #### Media emulation
 
@@ -1835,9 +1839,9 @@ on an unsupported host or with `--headed` fails with
 
 On Linux, Firefox requires glibc 2.39 or newer (Ubuntu 24.04 and later).
 WebKit needs a non-root user and unprivileged user namespaces for its
-`bwrap` sandbox; running it as root fails with `UNSUPPORTED_CAPABILITY`.
-WebKit also rejects `file:` app URLs on Linux, so serve the app over HTTP
-or HTTPS.
+`bwrap` sandbox. Running it as root fails with `UNSUPPORTED_CAPABILITY`.
+On macOS and Linux, Firefox and WebKit fail with `UNSUPPORTED_CAPABILITY`
+for `file:` app URLs. Serve the app over HTTP or HTTPS.
 
 To preinstall a browser in CI or a container image, run the install command.
 
@@ -1862,13 +1866,15 @@ e2e-web install [chromium|firefox|webkit ...] [--with-deps] [--only-shell]
 | Argument | Effect |
 | --- | --- |
 | `chromium`, `firefox`, `webkit` | One or more browsers to install. Defaults to `chromium`. |
-| `--with-deps` | On Linux, also installs system libraries using `apt-get` (via `sudo` unless you're root). Fails on Linux systems without `apt-get`, and does nothing on macOS and Windows. |
+| `--with-deps` | Checks host support first, then installs Linux system packages for each selected browser using `apt-get` (via `sudo` unless you're root). Linux WebKit skips package installation because it bundles its own root filesystem. |
 | `--only-shell` | Limits Chromium to the headless shell. By default, installing Chromium gets both the headless shell and full build. |
 
 The command exits with `0` when the browser is installed, `1` when the
 install fails, and `2` for an unknown argument.
 
-On Linux, if Chromium is installed without its system libraries,
+On Linux, `--with-deps` requires `apt-get` when installing system packages.
+For Chromium, it also installs `xvfb` and extra fonts for screenshots.
+If Chromium is installed without its system libraries,
 [`e2e doctor`](/reference/cli#e2e-doctor) fails its `browser` check and
 launching the browser fails. Both errors name the missing libraries.
 
@@ -1888,6 +1894,9 @@ Browsers go into one directory per user, shared by your projects:
   `E2E_BROWSERS_PATH`. Set `E2E_FFMPEG_PATH` to use a specific binary.
 - An upgrade that changes the pinned version downloads the new build and
   leaves the old one in the directory. Delete it to free space.
+- For an internal mirror, set `E2E_DOWNLOAD_HOST` to an HTTP or HTTPS base
+  URL such as `https://mirror.example.com/e2e`. e2e appends the original
+  archive path for Chrome for Testing and `downloads.e2e.com` downloads.
 - Behind a proxy, set `NODE_USE_ENV_PROXY=1` alongside `HTTPS_PROXY`.
 
 A browser download error stops the run with `BROWSER_INSTALL_FAILED`.

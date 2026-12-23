@@ -4,6 +4,7 @@ import { callAborted, EngineError, raceAbort, sleep, TestError, withTimeout } fr
 import { isolatedReaderScripts, READER_INIT_SCRIPTS, readSemanticsFunction, REGISTRY_KEY, SECURE_FIELD_SELECTOR, unreachableReason } from '@e2e-dev/dom';
 import type { ClockCall } from '../clock.ts';
 import { drawnRatio, readFrame, type FrameRead } from '../frame-transform.ts';
+import { browserOfProduct, type BrowserName } from '../browser-connection.ts';
 import type { WebMedia } from '../media.ts';
 import { invalidState } from '../support.ts';
 import { ProtocolError, type Connection, type Session } from './cdp/connection.ts';
@@ -461,6 +462,7 @@ const PLATFORM_FONTS: Readonly<Record<'linux' | 'mac' | 'win', FontFamilies>> = 
 };
 
 interface BrowserPlatformInfo {
+  readonly browser: BrowserName;
   readonly fonts: FontFamilies | undefined;
   readonly isMac: boolean;
   readonly headless: boolean;
@@ -478,12 +480,13 @@ function browserInfoFor(connection: Connection): Promise<BrowserPlatformInfo> {
   if (info === undefined) {
     info = connection.root.send('Browser.getVersion').then((version) => {
       const { userAgent } = version;
+      const browser = browserOfProduct(version.product);
       const isMac = userAgent.includes('Macintosh');
       const isolatedEngine = usesIsolatedEngine(version);
-      if (!userAgent.includes('HeadlessChrome')) return { fonts: undefined, isMac, headless: false, isolatedEngine };
-      if (userAgent.includes('Windows')) return { fonts: PLATFORM_FONTS.win, isMac, headless: true, isolatedEngine };
-      return { fonts: isMac ? PLATFORM_FONTS.mac : PLATFORM_FONTS.linux, isMac, headless: true, isolatedEngine };
-    }, () => ({ fonts: undefined, isMac: process.platform === 'darwin', headless: false, isolatedEngine: true }));
+      if (!userAgent.includes('HeadlessChrome')) return { browser, fonts: undefined, isMac, headless: false, isolatedEngine };
+      if (userAgent.includes('Windows')) return { browser, fonts: PLATFORM_FONTS.win, isMac, headless: true, isolatedEngine };
+      return { browser, fonts: isMac ? PLATFORM_FONTS.mac : PLATFORM_FONTS.linux, isMac, headless: true, isolatedEngine };
+    }, () => ({ browser: 'chromium', fonts: undefined, isMac: process.platform === 'darwin', headless: false, isolatedEngine: true }));
     browserPlatformInfo.set(connection, info);
   }
   return info;
@@ -610,6 +613,7 @@ export class CdpPage {
   readonly mouse: Mouse;
   readonly touchscreen: Touchscreen;
   readonly held: HeldInput;
+  readonly browser: BrowserName;
   readonly isolatedEngine: boolean;
   private mainFrameId: string;
   private readonly frameStates = new Map<string, FrameState>();
@@ -650,14 +654,15 @@ export class CdpPage {
   private readonly crashedSessions = new WeakSet<Session>();
   private frameChangeCount = 0;
 
-  private constructor(options: CdpPageOptions, session: Session, browserIsMac: boolean, isolatedEngine: boolean) {
+  private constructor(options: CdpPageOptions, session: Session, { browser, isMac, isolatedEngine }: BrowserPlatformInfo) {
     this.connection = options.connection;
     this.targetId = options.targetId;
     this.browserContextId = options.browserContextId;
     this.session = session;
     this.held = options.held ?? new HeldInput();
+    this.browser = browser;
     this.isolatedEngine = isolatedEngine;
-    this.keyboard = new Keyboard(session, this.held, browserIsMac);
+    this.keyboard = new Keyboard(session, this.held, isMac && browser !== 'firefox');
     this.mouse = new Mouse(session, this.keyboard, this.held, this.createDragProbe());
     this.touchscreen = new Touchscreen(session, this.keyboard, this.mouse, options.remote === true);
     this.mainFrameId = options.targetId;
@@ -680,13 +685,13 @@ export class CdpPage {
 
   static async attach(options: CdpPageOptions): Promise<CdpPage> {
     const { connection } = options;
-    const [{ isMac, isolatedEngine }, sessionId] = await Promise.all([
+    const [info, sessionId] = await Promise.all([
       browserInfoFor(connection),
       options.sessionId === undefined
         ? connection.root.send('Target.attachToTarget', { targetId: options.targetId, flatten: true }).then((res) => res.sessionId)
         : Promise.resolve(options.sessionId),
     ]);
-    const page = new CdpPage(options, connection.session(sessionId), isMac, isolatedEngine);
+    const page = new CdpPage(options, connection.session(sessionId), info);
     page.watchRoot();
     try {
       await page.setUpSession(page.session, { targetId: options.targetId, type: 'page', url: '' }, true, page.recovering);

@@ -278,6 +278,24 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     expect(seen).toEqual(['#first']);
   });
 
+  it('fails the next step and dispose() on an error a surfaceOf(context) listener throws, sync or async', async () => {
+    const errors: unknown[] = [];
+    const client = await launch(web({ app: { url } }), { onEvent: (event) => { if (event.type === 'error') errors.push(event.error); } });
+    try {
+      await client.app.open();
+      const page = surfaceOf(client)!.page();
+      page.on('Runtime.consoleAPICalled', () => { throw new Error('boom'); });
+      page.on('Runtime.consoleAPICalled', async () => { throw new Error('late boom'); });
+      await page.send('Runtime.evaluate', { expression: "console.log('hello')" });
+      await vi.waitFor(() => expect(errors).toEqual(['boom', 'late boom'].map((text) => (
+        expect.objectContaining({ code: 'ENGINE_FAILURE', message: `Runtime.consoleAPICalled listener failed: ${text}` })
+      ))));
+      await expect(client.screen.title()).rejects.toThrow('Runtime.consoleAPICalled listener failed: boom');
+    } finally {
+      await expect(client.dispose()).rejects.toThrow('Runtime.consoleAPICalled listener failed: late boom');
+    }
+  });
+
   it('redacts configured secrets in override validation errors', async () => {
     const token = 'not_a_locale_12345';
     const client = launch(web({ app: { url } }), { secrets: { TOKEN: token }, overrides: { locale: token } });

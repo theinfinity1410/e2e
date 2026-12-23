@@ -28,6 +28,18 @@ describe('compileEvaluation', () => {
     await expect(run('(input) => [arg, input]', true, 'test value')).resolves.toEqual(['page value', 'test value']);
   });
 
+  it('answers without a promise unless the source returns one or awaits, so a navigation it starts cannot discard the answer', async () => {
+    const answer = (source: string) => compileEvaluation(source, false)(undefined);
+    expect(answer('() => ({ then: 1 })')).toBe('{"ok":true,"value":[1,["then",1]]}');
+    expect(answer('() => undefined')).toBe('{"ok":true}');
+    for (const source of ['async () => 7', '() => ({ then: (resolve) => resolve(7) })', 'await Promise.resolve(7)', '() => { throw new Error("late") }']) {
+      expect(answer(source)).toBeInstanceOf(Promise);
+    }
+    await expect(run('await Promise.resolve(7)', false)).resolves.toBe(7);
+    await expect(run('() => ({ then: (resolve) => resolve(7) })', false)).resolves.toBe(7);
+    await expect(run('() => { throw new Error("late") }', false)).rejects.toMatchObject({ code: 'EVALUATE_FAILED', message: 'late' });
+  });
+
   it('reports a result that is not JSON by why', async () => {
     await expect(run('() => [1, undefined]', false)).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',

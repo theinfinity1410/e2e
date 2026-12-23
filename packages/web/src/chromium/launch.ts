@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { ConfigurationError, EngineError, raceAbort, withTimeout } from '@e2e-dev/core/engine';
-import { BROWSER_TITLES, type BrowserLaunchOptions, type BrowserName, type CdpTarget } from '../browser-connection.ts';
+import { browserOfProduct, BROWSER_TITLES, type BrowserLaunchOptions, type BrowserName, type CdpTarget } from '../browser-connection.ts';
 import { launchSupportProblem, runnableExecutable } from '../install.ts';
 import { Connection, pipeTransport } from './cdp/connection.ts';
 import { connectionFailure, openCdpSocket, type ConnectOptions } from './cdp/socket.ts';
@@ -109,15 +109,10 @@ function connectSignal({ timeoutMs, signal }: ConnectOptions): AbortSignal {
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 }
 
-function browserOf(product: string): BrowserName {
-  if (/^firefox\//i.test(product)) return 'firefox';
-  return /^webkit\//i.test(product) ? 'webkit' : 'chromium';
-}
-
 function browserHandle(connection: Connection, product: string, close: () => Promise<void>, downloadRoot?: string): LaunchedChromium {
   return {
     connection,
-    browser: browserOf(product),
+    browser: browserOfProduct(product),
     version: product.slice(product.indexOf('/') + 1),
     downloadRoot,
     isConnected: () => !connection.isClosed(),
@@ -248,7 +243,7 @@ export async function launchChromium(options: LaunchOptions): Promise<LaunchedCh
       throw cause;
     });
     const { product } = await raceAbort(Promise.race([version, failure]), signal, `${title} launch`);
-    const answered = browserOf(product);
+    const answered = browserOfProduct(product);
     if (answered !== browserName) throw new EngineError('ENGINE_FAILURE', `the ${title} launch started ${BROWSER_TITLES[answered]} (${product}) instead`, { retryable: false });
     connection.onClose(() => void close().catch(() => undefined));
     return browserHandle(connection, product, close, command.downloadRoot);

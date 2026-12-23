@@ -1,5 +1,5 @@
 import { ConfigurationError, rejectUnknownKeys, type AppPermissionState } from '@e2e-dev/core/engine';
-import type { BrowserName } from './browser-connection.ts';
+import { BROWSER_TITLES, type BrowserName } from './browser-connection.ts';
 
 const BROWSER_PERMISSIONS = {
   chromium: [
@@ -36,6 +36,17 @@ export function validatePermissions(browser: BrowserName, declared: unknown): vo
       );
     }
   }
+}
+
+export function requireConnectedPermissions(browser: BrowserName, permissions: unknown): void {
+  if (permissions === 'all') return;
+  const supported: readonly string[] = BROWSER_PERMISSIONS[browser];
+  const refused = grantedPermissions(browser, permissions).filter((name) => !supported.includes(name));
+  if (refused.length === 0) return;
+  throw new ConfigurationError(
+    'UNSUPPORTED_CAPABILITY',
+    `the connected browser is ${BROWSER_TITLES[browser]}, which cannot grant app.permissions ${refused.join(', ')}; it takes ${supported.join(', ')}`,
+  );
 }
 
 export function grantedPermissions(browser: BrowserName, permissions: unknown): readonly string[] {

@@ -204,6 +204,25 @@ describe('installBrowsers', () => {
     expect(readdirSync(cache)).toEqual([]);
   });
 
+  it.each([
+    ['https://mirror.corp.example', 'https://mirror.corp.example'],
+    ['http://mirror.corp.example:8080/e2e//', 'http://mirror.corp.example:8080/e2e'],
+  ])('downloads from the mirror E2E_DOWNLOAD_HOST=%s names, at the same path', async (configured, base) => {
+    env['E2E_DOWNLOAD_HOST'] = configured;
+    const download = serve((url) => archiveFor(url));
+    await installBrowsers(['chromium'], context());
+    expect(download.mock.calls[0]![0]).toMatch(new RegExp(`^${base.replaceAll('.', '\\.')}/chrome-for-testing-public/${VERSION.replaceAll('.', '\\.')}/([\\w-]+)/chrome-headless-shell-\\1\\.zip$`));
+  });
+
+  it.each(['mirror.corp.example', 'ftp://mirror.corp.example', 'https://user:hunter2@mirror.corp.example', 'https://mirror.corp.example/?token=hunter2'])('refuses E2E_DOWNLOAD_HOST=%s before any download, without echoing it', async (configured) => {
+    env['E2E_DOWNLOAD_HOST'] = configured;
+    const download = serve((url) => archiveFor(url));
+    await expect(installBrowsers(['chromium'], context())).rejects.toMatchObject({
+      code: 'INVALID_CONFIG', category: 'configuration', message: expect.stringMatching(/^E2E_DOWNLOAD_HOST must be an http(?!.*hunter2)/),
+    });
+    expect(download).not.toHaveBeenCalled();
+  });
+
   it('does not try again when the server refuses the download', async () => {
     const download = serve(() => new Response(null, { status: 404 }));
     await expect(installBrowsers(['chromium'], context())).rejects.toMatchObject({ code: 'BROWSER_INSTALL_FAILED', message: expect.stringContaining('HTTP 404') });
@@ -269,6 +288,13 @@ describe('installBrowsers with a pinned tar.gz build', () => {
     expect(await installedExecutable('firefox', env, true)).toBe(executable);
     const mode = process.platform === 'win32' ? 0o111 : statSync(executable).mode;
     expect(mode & 0o111).toBe(0o111);
+  });
+
+  it('downloads from the E2E_DOWNLOAD_HOST mirror and still checks the pinned SHA-256', async () => {
+    env['E2E_DOWNLOAD_HOST'] = 'https://mirror.corp.example/e2e';
+    const download = pin('0'.repeat(64));
+    await expect(installBrowsers(['firefox'], context())).rejects.toMatchObject({ code: 'BROWSER_INSTALL_FAILED', message: expect.stringContaining(`expected ${'0'.repeat(64)}`) });
+    expect(download.mock.calls.map(([url]) => url)).toEqual(['https://mirror.corp.example/e2e/firefox.tar.gz']);
   });
 
   it('publishes nothing from an archive whose SHA-256 differs', async () => {

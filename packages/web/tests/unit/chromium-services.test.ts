@@ -22,7 +22,7 @@ import { attachPersistentChromium } from '../../src/chromium/recovery.ts';
 import { exportStorageState, importStorageState } from '../../src/chromium/storage.ts';
 import { TargetRouter } from '../../src/chromium/targets.ts';
 import { VideoRecorder } from '../../src/chromium/video.ts';
-import { web } from '../../src/index.ts';
+import { web, type WebOptions } from '../../src/index.ts';
 import * as install from '../../src/install.ts';
 import { selectorNode } from '../helpers/locators.ts';
 import { parseStorageState, serializeStorageState } from '../../src/storage-state.ts';
@@ -1451,11 +1451,15 @@ process.stdin.on('end', () => {
     }
   });
 
-  it('refuses touch emulation once the connected browser turns out not to be Chromium', async () => {
-    using connect = vi.spyOn(launch, 'connectChromium').mockResolvedValue({ ...fakeChromium('default'), browser: 'firefox' });
-    const { worker } = await startWorker({ app: { url: app.origin }, connect: { cdpEndpoint: () => 'ws://127.0.0.1:1' }, touchscreen: true });
+  it.each<[string, 'firefox' | 'webkit', Partial<WebOptions>, string]>([
+    ['touch emulation', 'firefox', { touchscreen: true }, 'the connected browser is Firefox'],
+    ['a time zone', 'webkit', { timezoneId: 'Europe/Berlin' }, 'the connected browser is WebKit'],
+    ['a permission it lacks', 'firefox', { app: { url: 'http://127.0.0.1', permissions: { camera: 'grant', midi: 'grant' } } }, 'the connected browser is Firefox, which cannot grant app.permissions midi;'],
+  ])('refuses %s once the connected browser turns out to be %s', async (_option, browser, options, message) => {
+    using connect = vi.spyOn(launch, 'connectChromium').mockResolvedValue({ ...fakeChromium('default'), browser });
+    const { worker } = await startWorker({ app: { url: app.origin }, connect: { cdpEndpoint: () => 'ws://127.0.0.1:1' }, ...options });
     try {
-      await expect(openHandle(worker)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('the connected browser is Firefox') });
+      await expect(openHandle(worker)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', category: 'configuration', message: expect.stringContaining(message) });
       expect(connect).toHaveBeenCalledOnce();
     } finally {
       await worker.dispose({ signal: AbortSignal.timeout(10_000) });
@@ -1767,7 +1771,7 @@ process.stdin.on('end', () => {
     tracker.hold(targetId);
     const events: EngineEvent[] = [];
     const off = installCdpAppLog(session, targetId, (event) => events.push(event), tracker, {
-      ownNavigation: () => false, testPage: () => targetId,
+      browser: 'chromium', ownNavigation: () => false, testPage: () => targetId,
     }, new CdpNetworkTrace({ traced: false }));
     await Promise.all([session.send('Runtime.enable'), session.send('Network.enable')]);
     await navigate(session);
@@ -1792,7 +1796,7 @@ process.stdin.on('end', () => {
     const events: EngineEvent[] = [];
     const enableLog = async (tab: Session) => {
       installCdpAppLog(tab, targetId, (event) => events.push(event), tracker, {
-        ownNavigation: () => false, testPage: () => targetId,
+        browser: 'chromium', ownNavigation: () => false, testPage: () => targetId,
       });
       await tab.send('Runtime.enable');
     };

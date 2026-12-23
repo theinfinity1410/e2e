@@ -217,18 +217,14 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
   };
 }
 
-export function compileEvaluation(source: string, hasArgument: boolean): (arg: unknown) => Promise<string> {
+export function compileEvaluation(source: string, hasArgument: boolean): (arg: unknown) => string | Promise<string> {
   try {
     // oxlint-disable-next-line typescript/no-implied-eval -- makes the boundary self-contained for execution inside the page
     return new Function(`
       ${KEEP_NAMES_HELPER}
-      return (async (encode, decode, run) => {
+      return ((encode, decode, run) => {
         const report = (ok, key, text) => \`{"ok":\${ok}\${text === undefined ? '' : \`,"\${key}":\${text}\`}}\`;
-        let value;
-        try {
-          ${hasArgument ? 'arguments[0] = decode(arguments[0]);' : ''}
-          value = await run();
-        } catch (cause) {
+        const failed = (cause) => {
           let message;
           try {
             message = typeof cause?.message === 'string' ? cause.message : \`\${cause}\`;
@@ -236,17 +232,43 @@ export function compileEvaluation(source: string, hasArgument: boolean): (arg: u
             message = 'Page evaluation threw an unprintable value';
           }
           return report(false, 'message', encode(message));
-        }
-        try {
-          return report(true, 'value', encode(value));
-        } catch (cause) {
-          if (cause !== null && typeof cause === 'object' && typeof cause.invalid === 'string') {
-            return report(false, 'invalid', encode(cause.invalid));
+        };
+        const succeeded = (value) => {
+          try {
+            return report(true, 'value', encode(value));
+          } catch (cause) {
+            if (cause !== null && typeof cause === 'object' && typeof cause.invalid === 'string') {
+              return report(false, 'invalid', encode(cause.invalid));
+            }
+            return '{"ok":false,"message":"evaluate result cannot be read"}';
           }
-          return '{"ok":false,"message":"evaluate result cannot be read"}';
-        }
-      })((${pageValueEncoder.toString()})(), (${pageArgumentDecoder.toString()})(), async () => ((result) => typeof result === 'function' ? result(${hasArgument ? 'arguments[0]' : 'undefined'}) : result)((${source}\n)));
-    `) as (arg: unknown) => Promise<string>;
+        };
+        const settled = (value) => {
+          if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return true;
+          try {
+            return typeof value.then !== 'function';
+          } catch {
+            return false;
+          }
+        };
+        ${hasArgument ? 'try { arguments[0] = decode(arguments[0]); } catch (cause) { return failed(cause); }' : ''}
+        const running = run();
+        const returned = arguments[1];
+        if (returned !== undefined && settled(returned.value)) return succeeded(returned.value);
+        return (async () => {
+          let value;
+          try {
+            await running;
+            value = await arguments[1].value;
+          } catch (cause) {
+            return failed(cause);
+          }
+          return succeeded(value);
+        })();
+      })((${pageValueEncoder.toString()})(), (${pageArgumentDecoder.toString()})(), async () => {
+        arguments[1] = { value: ((result) => typeof result === 'function' ? result(${hasArgument ? 'arguments[0]' : 'undefined'}) : result)((${source}\n)) };
+      });
+    `) as (arg: unknown) => string | Promise<string>;
   } catch (cause) {
     throw new TestError('EVALUATE_FAILED', message(cause), { cause });
   }

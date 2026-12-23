@@ -1,6 +1,6 @@
 import os from 'node:os';
 import { BROWSER_NAMES, BROWSER_TITLES, isBrowserName, type BrowserName } from './browser-connection.ts';
-import { installBrowsers, installedExecutable } from './install.ts';
+import { installBrowsers, installedExecutable, requireHostSupport } from './install.ts';
 import { installLinuxDependencies } from './linux-dependencies.ts';
 import { message } from './support.ts';
 
@@ -19,6 +19,10 @@ Options:
   --with-deps   also install the system libraries the browsers need on Linux
   --only-shell  skip the full Chromium; firefox and webkit install as usual
   -h, --help    show this help
+
+Environment:
+  E2E_DOWNLOAD_HOST  download from a mirror at this http(s) URL, which serves
+                     the same paths
 `;
 
 export interface InstallRequest {
@@ -52,7 +56,8 @@ async function runInstall({ browsers, withDeps, onlyShell }: InstallRequest): Pr
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   try {
-    if (withDeps) await installLinuxDependencies(log, cancel.signal);
+    requireHostSupport(browsers, process.env);
+    if (withDeps) await installLinuxDependencies(browsers, log, cancel.signal);
     for (const name of browsers) {
       for (const headed of name !== 'chromium' || onlyShell ? [false] : [false, true]) {
         const present = await installedExecutable(name, process.env, headed);

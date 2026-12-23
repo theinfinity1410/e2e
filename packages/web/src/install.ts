@@ -193,10 +193,29 @@ export async function ensureBrowsersInstalled(
 
 const installing = new Map<string, Promise<void>>();
 
+export function requireHostSupport(names: readonly BrowserName[], env: Env = process.env): void {
+  for (const name of names) {
+    const build = browserBuild(name, env, false);
+    if (build === undefined) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', unsupportedPlatform(name));
+    downloadUrl(build.url, env);
+  }
+}
+
+function downloadUrl(url: string, env: Env): string {
+  const configured = env['E2E_DOWNLOAD_HOST'];
+  if (!configured) return url;
+  const host = URL.parse(configured);
+  if (host === null || !/^https?:$/.test(host.protocol) || host.href !== host.origin + host.pathname) {
+    throw new ConfigurationError('INVALID_CONFIG', 'E2E_DOWNLOAD_HOST must be an http:// or https:// URL without credentials, a query, or a fragment, such as "https://mirror.corp.example/e2e"');
+  }
+  return `${host.origin}${host.pathname.replace(/\/+$/, '')}${new URL(url).pathname}`;
+}
+
 export async function installBrowsers(names: readonly BrowserName[], { log, signal = new AbortController().signal, env, headed }: InstallContext): Promise<void> {
   for (const name of names) {
-    const build = browserBuild(name, env, headed);
-    if (build === undefined) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', unsupportedPlatform(name));
+    const pinned = browserBuild(name, env, headed);
+    if (pinned === undefined) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', unsupportedPlatform(name));
+    const build = { ...pinned, url: downloadUrl(pinned.url, env) };
     try {
       await installOnce(build, log, signal);
     } catch (cause) {

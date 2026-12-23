@@ -182,6 +182,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     Reflect.set(globalThis, key, created);
     return created;
   };
+  const retainedUploads = (): WeakMap<object, unknown> => {
+    const key = Symbol.for('e2e.retainedUploadFiles');
+    const known = Reflect.get(globalThis, key) as WeakMap<object, unknown> | undefined;
+    if (known !== undefined) return known;
+    const created = new WeakMap<object, unknown>();
+    Reflect.set(globalThis, key, created);
+    return created;
+  };
   const touchWatches = (): WeakMap<Element, { landing: TouchLanding; readonly stop: () => void }> => {
     const key = Symbol.for('e2e.touchWatches');
     const known = Reflect.get(globalThis, key) as WeakMap<Element, { landing: TouchLanding; readonly stop: () => void }> | undefined;
@@ -1230,6 +1238,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (files.length > 1 && !input.multiple && !input.webkitdirectory) throw new Error('Non-multiple file input can only accept single file');
       const transfer = new globalThis.DataTransfer();
       const attached: AttachedFile[] = [];
+      const stamped: File[] = [];
       for (const file of files) {
         const entry = new globalThis.File(
           [globalThis.Uint8Array.from(globalThis.atob(file.base64), (character) => character.charCodeAt(0))],
@@ -1238,6 +1247,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         );
         if (fireEvents && file.relativePath !== undefined) {
           Object.defineProperty(entry, 'webkitRelativePath', { value: file.relativePath, enumerable: true, configurable: true });
+          stamped.push(entry);
         }
         transfer.items.add(entry);
         attached.push({ name: entry.name, size: entry.size, type: entry.type, lastModified: entry.lastModified, relativePath: file.relativePath ?? '' });
@@ -1248,6 +1258,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         pendingUploads().set(input, { files: selection, length: selection.length });
         return attached;
       }
+      if (stamped.length > 0) retainedUploads().set(selection, stamped).set(input, selection);
       fire(input);
       return undefined;
     },

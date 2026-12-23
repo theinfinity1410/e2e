@@ -50,7 +50,7 @@ import type { WebMedia } from '../media.ts';
 import { withConnectionBudget, withOperationDeadline, type ConnectionBudget, type OperationBound } from '../operation-budget.ts';
 import { contextSettings, isPersistent, persistentContextLimit, type WebLaunchOptions } from '../options.ts';
 import { navigationEvent, urlResolver } from '../page-members.ts';
-import { grantedPermissions, grantPermissions } from '../permissions.ts';
+import { grantedPermissions, grantPermissions, requireConnectedPermissions } from '../permissions.ts';
 import { RefIds } from '../refs.ts';
 import { RouteLimit, routePatternsEqual, toRoutePattern } from '../route-pattern.ts';
 import { ProviderVideo } from '../provider-video.ts';
@@ -489,6 +489,10 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     if (this.settings.touchscreen && browser.browser !== 'chromium') {
       throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `web({ touchscreen: true }) is only supported on Chromium, and the connected browser is ${BROWSER_TITLES[browser.browser]}`);
     }
+    if (this.settings.timezoneId !== undefined && browser.browser === 'webkit') {
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'web({ timezoneId }) is not supported on WebKit, and the connected browser is WebKit');
+    }
+    requireConnectedPermissions(browser.browser, this.worker.app.permissions);
     const resolveUrl = urlResolver(this.worker.app);
     const network = new CdpNetworkManager({
       resolveUrl,
@@ -602,7 +606,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       const session = connection.session(sessionId);
       installCdpAppLog(session, targetInfo.targetId, (entry) => {
         if (entry.type === 'console') this.emit(entry);
-      }, this.pageLogs, { ownNavigation: () => false, testPage: () => undefined });
+      }, this.pageLogs, { browser: binding.browser.browser, ownNavigation: () => false, testPage: () => undefined });
       const override = userAgentOverride(this.settings.userAgent, this.settings.locale);
       if (override !== undefined) void session.send('Emulation.setUserAgentOverride', override).catch(() => undefined);
       const { timezoneId } = this.settings;
@@ -722,6 +726,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   private async sessionStarted(binding: Binding, targetId: string, session: Session, info: ChildSessionInfo, popupUrl: string | undefined): Promise<void> {
     if (info.type !== 'page' && info.type !== 'iframe' && info.type !== 'worker') return;
     installCdpAppLog(session, targetId, this.emit, this.pageLogs, {
+      browser: binding.browser.browser,
       ownNavigation: (id) => this.navigates(id),
       testPage: () => this.shown?.page.targetId,
       page: () => binding.pages.get(targetId),
