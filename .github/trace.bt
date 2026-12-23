@@ -1,0 +1,67 @@
+#!/usr/bin/env bpftrace
+BEGIN { printf("%s START\n", strftime("%H:%M:%S.%f", nsecs)); }
+
+tracepoint:signal:signal_generate /args->sig != 17 && args->sig != 28/
+{
+  printf("%s SIGNAL sig=%d code=%d result=%d group=%d sender_pid=%d sender_tid=%d sender_comm=%s sender_ppid=%d target_pid=%d target_comm=%s\n",
+    strftime("%H:%M:%S.%f", nsecs), args->sig, args->code, args->result, args->group, pid, tid, comm,
+    curtask->real_parent->tgid, args->pid, args->comm);
+}
+
+tracepoint:syscalls:sys_enter_kill /args->sig != 0/
+{
+  printf("%s KILLCALL sig=%d arg_pid=%d sender_pid=%d sender_comm=%s sender_ppid=%d\n",
+    strftime("%H:%M:%S.%f", nsecs), args->sig, (int32)args->pid, pid, comm,
+    curtask->real_parent->tgid);
+}
+
+tracepoint:syscalls:sys_enter_execve
+{
+  printf("%s EXECVE pid=%d argv: ", strftime("%H:%M:%S.%f", nsecs), pid);
+  join(args->argv);
+}
+
+tracepoint:sched:sched_process_exec
+{
+  printf("%s EXEC pid=%d ppid=%d comm=%s\n", strftime("%H:%M:%S.%f", nsecs), pid,
+    curtask->real_parent->tgid, comm);
+}
+
+tracepoint:sched:sched_process_exit /pid == tid/
+{
+  printf("%s EXIT pid=%d comm=%s code=%d signal=%d\n", strftime("%H:%M:%S.%f", nsecs), pid, comm,
+    (curtask->exit_code >> 8) & 255, curtask->exit_code & 127);
+}
+
+tracepoint:oom:mark_victim { printf("%s OOM pid=%d\n", strftime("%H:%M:%S.%f", nsecs), args->pid); }
+
+tracepoint:syscalls:sys_enter_openat
+/strncmp(str(args->filename), "/tmp/e2e-process-", 17) == 0/
+{
+  @open[tid] = 1;
+  printf("%s OPEN pid=%d comm=%s flags=%x path=%s\n", strftime("%H:%M:%S.%f", nsecs), pid, comm, args->flags, str(args->filename));
+}
+tracepoint:syscalls:sys_exit_openat /@open[tid]/
+{
+  printf("%s OPENED pid=%d ret=%d\n", strftime("%H:%M:%S.%f", nsecs), pid, args->ret);
+  if (args->ret >= 0) { @fd[pid, (uint64)args->ret] = 1; }
+  delete(@open[tid]);
+}
+tracepoint:syscalls:sys_enter_write /@fd[pid, args->fd]/
+{
+  printf("%s WRITE pid=%d fd=%d count=%d data=%s\n", strftime("%H:%M:%S.%f", nsecs), pid, args->fd, args->count, str(args->buf, args->count));
+}
+tracepoint:syscalls:sys_enter_pwrite64 /@fd[pid, args->fd]/
+{
+  printf("%s PWRITE pid=%d fd=%d count=%d data=%s\n", strftime("%H:%M:%S.%f", nsecs), pid, args->fd, args->count, str(args->buf, args->count));
+}
+tracepoint:syscalls:sys_enter_read /@fd[pid, args->fd]/ { @rd[tid] = 1; }
+tracepoint:syscalls:sys_exit_read /@rd[tid]/
+{
+  printf("%s READ pid=%d ret=%d\n", strftime("%H:%M:%S.%f", nsecs), pid, args->ret);
+  delete(@rd[tid]);
+}
+tracepoint:syscalls:sys_enter_close /@fd[pid, args->fd]/ { delete(@fd[pid, args->fd]); }
+tracepoint:syscalls:sys_enter_setsid { printf("%s SETSID pid=%d ppid=%d\n", strftime("%H:%M:%S.%f", nsecs), pid, curtask->real_parent->tgid); }
+tracepoint:syscalls:sys_enter_setpgid { printf("%s SETPGID caller=%d pid=%d pgid=%d\n", strftime("%H:%M:%S.%f", nsecs), pid, args->pid, args->pgid); }
+END { clear(@open); clear(@fd); clear(@rd); }

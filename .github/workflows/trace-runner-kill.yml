@@ -1,0 +1,126 @@
+name: trace runner kill (temporary)
+
+on:
+  push:
+    branches: [tmp/trace-runner-kill]
+
+env:
+  E2E_TELEMETRY_DISABLED: '1'
+  TURBO_TELEMETRY_DISABLED: '1'
+  TURBO_CACHE: local:rw
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trace-runner-kill
+  cancel-in-progress: true
+
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { node: 22, name: failed-commit, ref: 2039c2ddd2c83476f33cd8b1c718967ed1321ba0, shards: 'natural natural disk disk', alone: 90 }
+          - { node: 24, name: failed-commit, ref: 2039c2ddd2c83476f33cd8b1c718967ed1321ba0, shards: 'natural natural disk disk', alone: 90 }
+          - { node: 22, name: main, ref: 976e27fb14be08499c49ed4a7456fe990c182cf1, shards: natural, alone: 150 }
+          - { node: 24, name: main, ref: 976e27fb14be08499c49ed4a7456fe990c182cf1, shards: natural, alone: 150 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cp .github/trace.bt "$RUNNER_TEMP/trace.bt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
+      - uses: ./.github/actions/node
+        with:
+          node-version: ${{ matrix.node }}
+          check-latest: true
+          cache: pnpm
+      - uses: ./.github/actions/workspace-install
+      - run: echo "CI_RUNTIME=$RUNNER_OS-$RUNNER_ARCH-node$(node -p 'process.versions.node.split(".")[0]')" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/chromium
+        with:
+          only-shell: false
+      - name: Build
+        run: pnpm exec turbo run build --filter=e2e...
+      - name: Start the tracer
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bpftrace
+          mkdir -p "$RUNNER_TEMP/trace"
+          cd "$RUNNER_TEMP/trace"
+          { date -u; nproc; free -m; uname -a; cat /proc/sys/kernel/pid_max; df -T /tmp; bpftrace --version; node --version; } | tee env.txt
+          sudo sh -c "BPFTRACE_PERF_RB_PAGES=1024 setsid bpftrace '$RUNNER_TEMP/trace.bt' > trace.log 2> trace.err < /dev/null &"
+          for _ in $(seq 60); do grep -q START trace.log && break; sleep 1; done
+          cat trace.err
+          grep START trace.log
+          setsid bash -c 'while :; do date -u +%T.%N; ps -eo pid,ppid,pgid,sid,stat,etimes,args --cols 400; sleep 2; done' > ps.log 2>&1 < /dev/null &
+      - name: Full shard, as CI runs it
+        env:
+          SHARDS: ${{ matrix.shards }}
+          OUT: ${{ runner.temp }}/trace
+        run: |
+          set +e
+          i=0
+          for load in $SHARDS; do
+            i=$((i + 1))
+            rm -rf packages/e2e/node_modules/.vite packages/e2e/node_modules/.vitest
+            if [ "$load" = disk ]; then
+              for d in 1 2 3; do setsid timeout 900 sh -c "while :; do : load-on; dd if=/dev/zero of=/tmp/load-$d bs=1M count=200 conv=fsync 2> /dev/null; done" & done
+            fi
+            date -u +"%T.%N shard $i $load start" >> "$OUT/runs.txt"
+            pnpm exec turbo run --log-order=stream --log-prefix=none test --filter=e2e --only --force -- --shard=1/4 > "$OUT/shard-$i-$load.log" 2>&1
+            code=$?
+            date -u +"%T.%N shard $i $load exit $code" >> "$OUT/runs.txt"
+            grep -oE 'exited \([0-9]+\)|(Test Files|Tests) .*' "$OUT/shard-$i-$load.log" | tee -a "$OUT/runs.txt"
+            pkill -f 'while :; do : load-on'
+          done
+      - name: managed-process.test.ts alone, unmodified, under CPU and disk load
+        if: ${{ !cancelled() }}
+        working-directory: packages/e2e
+        env:
+          OUT: ${{ runner.temp }}/trace
+          ALONE: ${{ matrix.alone }}
+        run: |
+          set +e
+          for _ in 1 2 3 4; do setsid timeout "$ALONE" sha256sum /dev/zero & done
+          for d in 1 2 3; do setsid timeout "$ALONE" sh -c "while :; do dd if=/dev/zero of=/tmp/load-$d bs=1M count=200 conv=fsync 2> /dev/null; done" & done
+          until=$((SECONDS + ALONE)) lanes=()
+          for lane in 1 2 3; do
+            (
+              n=0
+              while [ $SECONDS -lt $until ]; do
+                n=$((n + 1))
+                start=$(date -u +%T.%N)
+                setsid --wait node node_modules/vitest/vitest.mjs run tests/integration/managed-process.test.ts > "$OUT/alone-$lane-$n.log" 2>&1
+                code=$?
+                echo "$start $(date -u +%T.%N) alone lane=$lane n=$n exit=$code" >> "$OUT/runs.txt"
+              done
+            ) &
+            lanes+=($!)
+          done
+          wait "${lanes[@]}"
+          grep -v 'exit=0' "$OUT/runs.txt" | tail -50
+          grep -c 'exit=' "$OUT/runs.txt"
+      - name: Stop the tracer
+        if: always()
+        run: |
+          set +e
+          sudo pkill -INT bpftrace; sleep 3
+          cd "$RUNNER_TEMP/trace"
+          sudo dmesg -T > dmesg.txt
+          pkill -f 'ps -eo' || true
+          grep -E 'sig=9 .*arg_pid=0 |arg_pid=0 ' trace.log | head -20 || true
+          grep -ciE 'lost|skipped' trace.err trace.log || true
+          gzip -9 trace.log ps.log
+          ls -la | head -20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: trace-${{ matrix.node }}-${{ matrix.name }}
+          path: ${{ runner.temp }}/trace
+          retention-days: 3
