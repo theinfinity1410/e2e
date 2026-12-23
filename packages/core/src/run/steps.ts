@@ -86,10 +86,8 @@ export interface StepCacheInfo {
    */
   derived?: DerivedReason;
   /**
-   * Why a passing step that ran live was still not recorded, when the cause
-   * is the call itself: `param-collision` when a `unique()` value equals, is
-   * spelled inside, or is the encoded form of another param's value, so the
-   * recording could not tell which param a recorded input came from.
+   * `param-collision` when a fresh input overlaps another param or the
+   * step cannot be replayed with the input bound only to field fills.
    */
   notRecorded?: 'param-collision';
   replayedActions: number;

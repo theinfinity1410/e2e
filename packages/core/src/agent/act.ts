@@ -194,6 +194,7 @@ class ActDispatch {
         instruction: spec.instruction,
         params: spec.params,
         secrets: spec.secrets,
+        templates: spec.templates,
         trace: () => this.stepCache,
         onAction: spec.onAction,
         onBeforeAction: spec.onBeforeAction,
@@ -247,6 +248,9 @@ class ActDispatch {
         index: this.stepIndex,
         instruction: this.spec.instruction,
         params: this.spec.params,
+        ...(this.spec.kind === 'act' && this.spec.templates.length > 0
+          ? { inputParams: this.spec.templates.map(({ pointer }) => pointer) }
+          : {}),
         secrets: [...this.spec.secrets.values()].map((secret) => ({
           name: secret.name,
           purpose: secret.purpose,

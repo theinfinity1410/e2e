@@ -290,7 +290,7 @@ describe('trace cache: a code typed across boxes that declare no purpose', () =>
     const first = await runExisting(project, options(enterBetweenExecutor));
     expect(first.exitCode).toBe(0);
     const { actions } = (await readEntries(project))[0]!.entry.payload;
-    expect(actions.map((action) => ('value' in action ? `${action.name} ${action.value}` : action.name))).toEqual(['type 482', 'pressKey', 'type 913']);
+    expect(actions).toMatchObject([{ name: 'type', value: '482' }, { name: 'pressKey' }, { name: 'type', value: '913' }]);
   }, 240_000);
 
   it('replays a code the instruction spells out, piece by piece', async () => {

@@ -87,8 +87,8 @@ Start with one call for the behavior under test, and use the names shown on
 screen. When the next step needs a known state,
 [split the flow](/agent-steps#split-a-long-flow-into-goals).
 Pass test data in `params`: a [`Secret`](/authentication) keeps a password
-away from the model, and [`unique()`](/cache#what-must-match) lets a value
-that changes on every run still replay.
+away from the model, and [`unique()`](/cache#what-must-match) lets a field
+use a fresh value on replay.
 
 ## Assertions
 

@@ -1,4 +1,3 @@
-
 import type { ReplayCheck } from '../cache/checks.ts';
 import type { ScreenPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
 import type { VisionDegradation, StepTurn } from '../run/steps.ts';
@@ -31,6 +30,8 @@ export interface ExecutorStep {
    * reaches the executor; it fills fields only through `actions.typeSecret`.
    */
   readonly params: Readonly<Record<string, JsonValue>> | undefined;
+  /** JSON Pointers to fresh public strings for `actions.typeParam(target, path)`. */
+  readonly inputParams?: readonly string[];
   /** Secrets declared in the params, fillable via `actions.typeSecret`. */
   readonly secrets: readonly { readonly name: string; readonly purpose: Secret['purpose'] }[];
   /**
@@ -188,7 +189,14 @@ export interface ExecutorActions {
   secondaryTap(target: ExecutorTarget, options?: Pick<ClickOptions, 'modifiers'>): Promise<void>;
   /** Moves the pointer over one node without pressing (`hover` in `target.verbs`). */
   hover(target: ExecutorTarget): Promise<void>;
+  /** Fill a literal string. */
   type(target: ExecutorTarget, value: string): Promise<void>;
+  /**
+   * Fill a fresh input by its JSON Pointer from `step.inputParams`.
+   * Requires the `type` verb. A live keyboard fallback returns `keyboard`
+   * and leaves the step uncached.
+   */
+  typeParam(target: ExecutorTarget, path: string): Promise<'filled' | 'keyboard'>;
   /**
    * Fills one secret declared in the step's params into an input. The
    * harness authorizes the fill (configured secret, an enabled editable
@@ -450,7 +458,7 @@ export interface ReplayedPrefix {
 }
 
 /** One verb of the action grammar. */
-export type ExecutorVerb = keyof ExecutorActions;
+export type ExecutorVerb = Exclude<keyof ExecutorActions, 'typeParam'>;
 
 export interface StepExecutorContext {
   readonly step: ExecutorStep;
@@ -547,7 +555,7 @@ export interface StepExecutorContext {
 /** The part of an executor context required by grammar and project tools. */
 export type ActionContext = Pick<StepExecutorContext, 'target' | 'actions' | 'observe' | 'attachScreenshot' | 'verifyOnly'> & {
   readonly budgets: Pick<ExecutorBudgets, 'runTool'>;
-  readonly step: Pick<ExecutorStep, 'kind' | 'vision' | 'secrets'>;
+  readonly step: Pick<ExecutorStep, 'kind' | 'vision' | 'secrets' | 'inputParams'>;
 };
 
 export type StepVerdictStatus = 'passed' | 'failed' | 'blocked';

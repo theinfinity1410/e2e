@@ -158,18 +158,15 @@ return last run's email instead.
 To keep a read-only tool replayable:
 
 - **Use stable, plain JSON inputs.** Pass values that stay the same across
-  runs, such as text from the instruction or a
-  [`unique()`](/reference/agent#unique) param. A `unique()` value passed as a
-  number makes the call a gap, so pass it as text to keep the step replaying.
+  runs, such as text from the instruction or a plain param. Steps that mix
+  [fresh inputs](/reference/agent#unique) with project tools run live.
   Input must be plain JSON of at most 16 KB, with each string at most 4,096
   characters, no class instances (such as a `Date`), and no values read from
   the screen, a screenshot, or the current date. Otherwise e2e records the
   call as a gap and stops recording there.
 - **Return stable, plain JSON outputs.** Leave out fields that change on every
-  run and don't matter to the step, such as timestamps or generated IDs. A
-  [`unique()`](/reference/agent#unique) value in tool output matches across
-  runs only when it is the entire string, not part of a longer string like
-  `order-<id>`. Output that holds a configured secret, or values JSON can't
+  run and don't matter to the step, such as timestamps or generated IDs.
+  Output that holds a configured secret, or values JSON can't
   hold (such as a cycle or a `bigint`), makes the call a gap.
 - **Avoid options and patterns that force a gap.** e2e records a call as a gap
   and stops recording there for a tool with `needsApproval` or `toModelOutput`,

@@ -54,7 +54,7 @@ describe('TraceRecorder', () => {
     const node = redacted({ ref: { id: 'search', revision: 'r1' }, role: 'textbox', name: 'Search' });
     const verify = [{ role: 'textbox', name: 'Search', check: 'value', expected: '' }] as const;
     const lookup = { tool: 'lookup', input: {}, output: 'ok' };
-    recorder.record({ name: 'type', node, value: '' });
+    recorder.record({ name: 'type', node, source: { kind: 'literal', value: '' } });
     recorder.recordToolCall('lookup', lookup);
     const trace = recorder.finalize({ ...conclusion, verify });
     expect(trace && readTraceEntry(buildTraceEntry(trace))?.payload.verify).toEqual(verify);
@@ -122,7 +122,7 @@ describe('TraceRecorder', () => {
     const recorder = makeRecorder();
     recorder.record({ name: 'navigate', url: '/billing' });
     recorder.record({ name: 'tap', node: upgradeButton });
-    recorder.record({ name: 'type', node: upgradeButton, value: 'yearly' });
+    recorder.record({ name: 'type', node: upgradeButton, source: { kind: 'literal', value: 'yearly' } });
     const trace = recorder.finalize({ ...conclusion, startPath: '/settings' });
     expect(trace?.actions).toHaveLength(3);
     expect(trace?.actions[1]).toMatchObject({
@@ -173,7 +173,7 @@ describe('TraceRecorder', () => {
   it('poisons the trace instead of bending a replay input that carries a secret or exceeds the cap', () => {
     const secrets = new Map([['pw', 'hunter2']]);
     const leaking = makeRecorder({ secrets });
-    leaking.record({ name: 'type', node: upgradeButton, value: 'say hunter2' });
+    leaking.record({ name: 'type', node: upgradeButton, source: { kind: 'literal', value: 'say hunter2' } });
     const leaked = leaking.finalize(conclusion);
     expect(leaked?.truncated).toBe(true);
     const serialized = JSON.stringify(leaked);
@@ -245,7 +245,7 @@ describe('TraceRecorder', () => {
     const navigate = { name: 'navigate', url: 'http://localhost/one-time-code' } as const;
     const gap = { name: 'tool', summary: 'tool type (run-time value)', derived: 'minted-token' };
     const typeDigits = (recorder: TraceRecorder): void => {
-      for (const digit of '482913') recorder.record({ name: 'type', node: digitBox, value: digit });
+      for (const digit of '482913') recorder.record({ name: 'type', node: digitBox, source: { kind: 'literal', value: digit } });
     };
 
     it('collapses pieces (including an inner tool gap) from index on into one derived gap', () => {
@@ -256,9 +256,9 @@ describe('TraceRecorder', () => {
       expect(recorder.finalize(conclusion)?.actions).toEqual([expect.objectContaining({ name: 'navigate' }), gap]);
 
       const inner = makeRecorder();
-      inner.record({ name: 'type', node: digitBox, value: '4' });
+      inner.record({ name: 'type', node: digitBox, source: { kind: 'literal', value: '4' } });
       inner.recordGap('read_inbox');
-      inner.record({ name: 'type', node: digitBox, value: '8' });
+      inner.record({ name: 'type', node: digitBox, source: { kind: 'literal', value: '8' } });
       inner.gapFrom(0, 'minted-token');
       expect(inner.finalize(conclusion)?.actions).toEqual([gap]);
     });
@@ -300,7 +300,7 @@ describe('TraceRecorder', () => {
     afterGap.recordGap('read_inbox');
     afterGap.record({ name: 'tap', node: upgradeButton });
     afterGap.record({ name: 'tap', node: icon, position: { index: 1, of: 2 } });
-    afterGap.record({ name: 'type', node: upgradeButton, value: 'x'.repeat(MAX_TRACE_INPUT_CHARS + 1) });
+    afterGap.record({ name: 'type', node: upgradeButton, source: { kind: 'literal', value: 'x'.repeat(MAX_TRACE_INPUT_CHARS + 1) } });
     const prefix = afterGap.finalize(conclusion);
     expect(prefix?.actions.map((action) => action.name)).toEqual(['tap', 'tool']);
     expect(prefix?.truncated).toBeUndefined();

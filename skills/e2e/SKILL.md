@@ -42,7 +42,7 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 - **Provider choice:** For setup or migration, honor an explicit choice, including locators only. Otherwise reuse the configured provider. If none is set, ask which login to use for agent steps (Claude Code, Codex, GitHub Copilot, ChatGPT, OpenCode Console or SuperGrok) before offering a local model or API access. Stop and wait for the answer before running init, editing config or writing tests. Silence and missing API keys aren't opt-outs. Never request secrets.
 - **The engine takes the app:** write `web({ app: { url } })` or `mobile({ platform, app: { bundleId } })`. A target has no `app` or `command`; it holds `appIdentity`, `environment`, and `needs`. To have the runner start a dev server, declare it in `services` with `server()` from `e2e` and point `web({ app: { service } })` at it. See `reference/config.mdx#server`.
 - **Open the app first:** nothing launches automatically. Start every UI test with `await app.open()` (or `await screen.navigate('/path')`). Any `screen.*` call before that fails with `APP_NOT_OPEN`.
-- **User flows:** With a model or executor on `agents.default` or a named agent, prefer `agent.act` for forms, CRUD, navigation and auth. Pass values in `params`, wrapping run-unique ones in `unique()`. End with a locator assertion or `agent.assert` on the outcome the test guarantees, such as a single payment. Use `screen.*` for low-level actions, setup or agent-free tests.
+- **User flows:** With a model or executor on `agents.default` or a named agent, prefer `agent.act` for forms, CRUD, navigation and auth. Pass values in `params`. Use `unique()` for fresh field inputs and plain values for choices and targets. End with a locator assertion or `agent.assert` on the outcome the test guarantees, such as a single payment. Use `screen.*` for low-level actions, setup or agent-free tests.
 - **Structure (arrange -> act -> assert):** one top-level `describe` per feature, one behavior per test, and every `expect` / `agent.assert` at the end with no actions after them. For mid-test readiness, use `await locator.waitFor()` - never `expect` mid-test and never sleep.
 - **List checks:** Wait for the list or table to finish loading, then check the rows within it. Check order only when required. For a full list comparison, count how many times each row appears. See the bundled `reference/screen.mdx` and `reference/expect.mdx`.
 - **List mutations target the second item shown:** when testing edit, toggle, or delete on a list, arrange two items (`A`, then `B`), act on the **second item shown** (never the first), and assert the first item is unchanged.
@@ -99,12 +99,13 @@ describe('Tasks', () => {
     const first = `${signedIn.runId} First task`;
     const second = `${signedIn.runId} Second task`;
 
-    await agent.act('Add two tasks named {first} and {second}', {
-      params: { first: unique(first), second: unique(second) },
-    });
-    await screen.getByText(second).waitFor();
+    for (const title of [first, second]) {
+      await agent.act('Enter {title} and tap Add task', { params: { title: unique(title) } });
+      await screen.getByText(title).waitFor();
+    }
 
-    await agent.act('Delete the task named {title}', { params: { title: unique(second) } });
+    const row = screen.getByRole('listitem').filter({ hasText: second });
+    await row.getByRole('button', 'Delete').tap();
 
     await expect(screen.getByText(second)).toBeHidden();
     await expect(screen.getByText(first)).toBeVisible();

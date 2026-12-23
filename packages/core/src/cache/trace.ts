@@ -1,5 +1,4 @@
-
-import { readChecks, type ReplayCheck } from './checks.ts';
+import type { ReplayCheck } from './checks.ts';
 import type { KeyModifier } from '../engine/contract.ts';
 import { timestamp } from '../internal/ids.ts';
 import type { JsonValue, ScrollDirection } from '../types.ts';
@@ -53,7 +52,7 @@ export interface TraceProvenance {
   readonly targetId: string;
   /** SHA-256 of the normalized instruction (`cache/identity.ts`). */
   readonly instructionDigest: string;
-  /** SHA-256/JCS of the step's params as the key digests them, a placeholder for each `unique()` value. */
+  /** SHA-256/JCS of the step's params as the key digests them, a placeholder for each fresh input. */
   readonly paramsDigest?: string;
   /** Zero-based occurrence of the step among its repeats in the attempt. */
   readonly callIndex?: number;
@@ -155,7 +154,7 @@ export interface NodeAction extends ActionBase {
 export interface TypeAction extends ActionBase {
   readonly name: 'type';
   readonly target: TraceTargetDescriptor;
-  readonly value: string;
+  readonly value: string | { readonly param: string };
 }
 
 /** A secret fill, recorded by its stable name only — never the plaintext. */
@@ -473,158 +472,3 @@ export const DESCRIPTOR_FIELDS = [
   'actionLabelPattern',
   'alertText',
 ] as const;
-
-const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId', 'actionLabel', 'actionLabelPattern', 'alertText'] as const;
-
-export type TraceTextMap = (text: string) => string | undefined;
-
-function mapDescriptorText(descriptor: TraceTargetDescriptor, map: TraceTextMap): TraceTargetDescriptor | undefined {
-  const changes: Partial<Record<(typeof DESCRIPTOR_TEXT_FIELDS)[number], string>> = {};
-  for (const field of DESCRIPTOR_TEXT_FIELDS) {
-    const value = descriptor[field];
-    if (value === undefined) continue;
-    const mapped = map(value);
-    if (mapped === undefined) return undefined;
-    if (mapped !== value) changes[field] = mapped;
-  }
-  return Object.keys(changes).length === 0 ? descriptor : { ...descriptor, ...changes };
-}
-
-function mapPointEnd<E extends TracePointEnd>(end: E, map: TraceTextMap): E | undefined {
-  if (end.within === undefined) return end;
-  const target = mapDescriptorText(end.within.target, map);
-  return target === undefined ? undefined : { ...end, within: { ...end.within, target } };
-}
-
-export function mapJsonText(value: JsonValue, map: TraceTextMap): JsonValue | undefined {
-  if (typeof value === 'string') return map(value);
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return each(value as readonly JsonValue[], (item) => mapJsonText(item, map));
-  const entries: [string, JsonValue][] = [];
-  const keys = new Set<string>();
-  for (const [key, item] of Object.entries(value)) {
-    const mappedKey = map(key);
-    const mapped = mapJsonText(item, map);
-    if (mappedKey === undefined || mapped === undefined || keys.has(mappedKey)) return undefined;
-    keys.add(mappedKey);
-    entries.push([mappedKey, mapped]);
-  }
-  return Object.fromEntries(entries);
-}
-
-function mapActionText(action: RecordedAction, map: TraceTextMap): RecordedAction | undefined {
-  const summary = map(action.summary);
-  if (summary === undefined) return undefined;
-  const withSummary = <A extends RecordedAction>(next: A): A => (summary === next.summary ? next : { ...next, summary });
-  const target = (descriptor: TraceTargetDescriptor) => mapDescriptorText(descriptor, map);
-  const targetOnly = <A extends RecordedAction & { readonly target: TraceTargetDescriptor }>(targeted: A): A | undefined => {
-    const mapped = target(targeted.target);
-    return mapped === undefined ? undefined : withSummary({ ...targeted, target: mapped });
-  };
-  if (isNodeAction(action)) return targetOnly(action);
-  switch (action.name) {
-    case 'typeSecret':
-    case 'press':
-    case 'check':
-      return targetOnly(action);
-    case 'type':
-    case 'select': {
-      const mapped = target(action.target);
-      const value = map(action.value);
-      return mapped === undefined || value === undefined ? undefined : withSummary({ ...action, target: mapped, value });
-    }
-    case 'upload': {
-      const mapped = target(action.target);
-      const paths = each(action.paths, map);
-      return mapped === undefined || paths === undefined ? undefined : withSummary({ ...action, target: mapped, paths });
-    }
-    case 'drag': {
-      const mapped = target(action.target);
-      const destination = target(action.destination);
-      return mapped === undefined || destination === undefined ? undefined : withSummary({ ...action, target: mapped, destination });
-    }
-    case 'scroll': {
-      if (action.target === undefined) return withSummary(action);
-      const mapped = target(action.target);
-      return mapped === undefined ? undefined : withSummary({ ...action, target: mapped });
-    }
-    case 'scrollUntil': {
-      const text = map(action.text);
-      if (text === undefined) return undefined;
-      if (action.target === undefined) return withSummary({ ...action, text });
-      const mapped = target(action.target);
-      return mapped === undefined ? undefined : withSummary({ ...action, text, target: mapped });
-    }
-    case 'navigate': {
-      const url = map(action.url);
-      return url === undefined ? undefined : withSummary({ ...action, url });
-    }
-    case 'typeText': {
-      const value = map(action.value);
-      return value === undefined ? undefined : withSummary({ ...action, value });
-    }
-    case 'tapAt':
-    case 'hoverAt': {
-      const mapped = mapPointEnd(action, map);
-      return mapped === undefined ? undefined : withSummary(mapped);
-    }
-    case 'dragAt':
-    case 'swipeAt': {
-      const from = mapPointEnd(action.from, map);
-      const to = mapPointEnd(action.to, map);
-      return from === undefined || to === undefined ? undefined : withSummary({ ...action, from, to });
-    }
-    case 'callTool': {
-      const input = mapJsonText(action.input, map);
-      return input === undefined ? undefined : withSummary({ ...action, input });
-    }
-    case 'back':
-    case 'resize':
-    case 'switchTab':
-    case 'closeTab':
-    case 'pressKey':
-    case 'dismissKeyboard':
-    case 'tool':
-      return withSummary(action);
-  }
-}
-
-export function mapTraceText(trace: ActionTrace, map: TraceTextMap): ActionTrace | undefined {
-  const actions = each(trace.actions, (action) => {
-    const mapped = mapActionText(action, map);
-    if (!mapped || action.onPath === undefined) return mapped;
-    const onPath = map(action.onPath);
-    return onPath === undefined ? undefined : { ...mapped, onPath };
-  });
-  if (actions === undefined) return undefined;
-  const summary = map(trace.summary);
-  const startPath = trace.startPath === undefined ? undefined : map(trace.startPath);
-  const endPath = trace.endPath === undefined ? undefined : map(trace.endPath);
-  const startMissing = trace.startPath !== undefined && startPath === undefined;
-  const endMissing = trace.endPath !== undefined && endPath === undefined;
-  if (summary === undefined || startMissing || endMissing) {
-    return undefined;
-  }
-  const verify = each(trace.verify, (check) => mapCheckText(check, map));
-  if (verify === undefined || (verify.length > 0 && readChecks(verify) === undefined)) return undefined;
-  return {
-    ...trace,
-    actions,
-    summary,
-    ...(startPath === undefined ? {} : { startPath }),
-    ...(endPath === undefined ? {} : { endPath }),
-    verify,
-  };
-}
-
-function mapCheckText(check: ReplayCheck, map: TraceTextMap): ReplayCheck | undefined {
-  const mapped = { ...check };
-  for (const field of ['testId', 'name', 'text', 'withinTestId', 'withinLabel', 'beforeLabel', 'expected'] as const) {
-    const value = check[field];
-    if (value === undefined) continue;
-    const next = map(value);
-    if (next === undefined) return undefined;
-    mapped[field] = next;
-  }
-  return mapped;
-}

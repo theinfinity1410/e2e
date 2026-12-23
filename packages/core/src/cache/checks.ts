@@ -240,12 +240,13 @@ function alerts(nodes: readonly RedactedNode[]) {
   return nodes.filter((node) => !node.states?.hidden && (node.role === 'alert' || node.role === 'alertdialog'));
 }
 
-function alertKey(node: RedactedNode): string {
-  return JSON.stringify([node.role, node.testId, node.name, resultText(node), node.value]);
+function alertKey(node: RedactedNode, map?: (text: string) => string): string {
+  const text = [node.name, resultText(node), node.value];
+  return JSON.stringify([node.role, node.testId, ...text.map((part) => part && map ? map(part) : part)]);
 }
 
-export function alertDigest(nodes: readonly RedactedNode[]): string | undefined {
-  const keys = alerts(nodes).map(alertKey);
+export function alertDigest(nodes: readonly RedactedNode[], map?: (text: string) => string): string | undefined {
+  const keys = alerts(nodes).map((node) => alertKey(node, map));
   return keys.length ? canonicalDigest(keys.toSorted()) : undefined;
 }
 

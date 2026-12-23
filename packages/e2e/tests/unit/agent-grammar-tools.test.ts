@@ -34,6 +34,7 @@ const ACCEPTED: Readonly<Record<string, Record<string, unknown>>> = {
   right_click: { target: 'n1' },
   hover: { target: 'n1' },
   type: { target: 'n1', value: 'ada' },
+  type_param: { target: 'n1', param: '/title' },
   type_secret: { target: 'n1', name: 'admin' },
   press: { target: 'n1', key: 'Shift+ArrowLeft', times: 8 },
   select: { target: 'n1', value: 'Pro' },
@@ -77,7 +78,9 @@ function expectClosed(schema: z.ZodType, accepted: Record<string, unknown>, name
 
 describe('the grammar tools have closed schemas', () => {
   it('offers the whole vocabulary over the full grammar; a tool with fields refuses one it does not declare, and a tool with none drops it', () => {
-    const tools = Object.assign({}, ...wholeVocabularyContexts().map((context) => createGrammarTools(context))) as ToolSet;
+    const tools = Object.assign({}, ...wholeVocabularyContexts().map((context) => createGrammarTools({
+      ...context, step: { ...context.step, inputParams: ['/title'] },
+    }))) as ToolSet;
     expect(Object.keys(createGrammarTools(fakeExecutorContext().context))).not.toContain('swipe_at');
     expect(Object.keys(tools).toSorted()).toEqual([...GRAMMAR_TOOL_NAMES].toSorted());
     for (const name of Object.keys(tools)) {
@@ -279,6 +282,16 @@ describe('a same-turn pass on a step recorded for replay', () => {
     expect(loopCalls[0]!.system).toContain('Read the result of the last action');
     expect(loopCalls[0]!.system).not.toContain('conclude before seeing');
   });
+});
+
+it('offers type_param only for a fresh field and keeps its reference separate from literal text', () => {
+  const { context } = fakeExecutorContext();
+  expect(createGrammarTools(context)).not.toHaveProperty('type_param');
+  const tools = createGrammarTools({ ...context, step: { ...context.step, inputParams: ['/title'] } });
+  expect(tools['type_param']?.description).toContain('/title');
+  const mixed = { target: 'n1', value: 'Daily', param: '/title' };
+  expect(schemaOf(tools, 'type').safeParse(mixed).success).toBe(false);
+  expect(schemaOf(tools, 'type_param').safeParse(mixed).success).toBe(false);
 });
 
 describe('type_secret leaves the act tool set the same across steps', () => {

@@ -47,7 +47,7 @@ describe('cached action on a stale node', () => {
         } else {
           status.text = 'Moved';
         }
-        return { status: 'passed', summary: 'moved' };
+        return { status: 'passed', summary: 'moved', verify: [{ role: 'status', name: 'Result', check: 'exact', expected: 'Moved' }] };
       },
     };
     const config = {
@@ -117,7 +117,7 @@ describe('cached action on a stale node', () => {
         } else {
           status.text = 'Moved';
         }
-        return { status: 'passed', summary: 'moved' };
+        return { status: 'passed', summary: 'moved', verify: [{ role: 'status', name: 'Result', check: 'exact', expected: 'Moved' }] };
       },
     };
     const config = {
@@ -192,7 +192,7 @@ describe('cached action on a stale node', () => {
         calls += 1;
         await context.observe();
         await context.actions.drag({ id: 'card' }, { id: 'slot-0' });
-        return { status: 'passed', summary: 'moved' };
+        return { status: 'passed', summary: 'moved', verify: [{ role: 'status', name: 'Result', check: 'exact', expected: 'Moved' }] };
       },
     };
     const config = {

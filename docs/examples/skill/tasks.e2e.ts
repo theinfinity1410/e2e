@@ -27,12 +27,13 @@ describe('Tasks', () => {
     const first = `${signedIn.runId} First task`;
     const second = `${signedIn.runId} Second task`;
 
-    await agent.act('Add two tasks named {first} and {second}', {
-      params: { first: unique(first), second: unique(second) },
-    });
-    await screen.getByText(second).waitFor();
+    for (const title of [first, second]) {
+      await agent.act('Enter {title} and tap Add task', { params: { title: unique(title) } });
+      await screen.getByText(title).waitFor();
+    }
 
-    await agent.act('Delete the task named {title}', { params: { title: unique(second) } });
+    const row = screen.getByRole('listitem').filter({ hasText: second });
+    await row.getByRole('button', 'Delete').tap();
 
     await expect(screen.getByText(second)).toBeHidden();
     await expect(screen.getByText(first)).toBeVisible();

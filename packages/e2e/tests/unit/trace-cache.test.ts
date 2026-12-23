@@ -126,6 +126,8 @@ describe('trace-2 entry', () => {
     ['unknown action name', withPayload({ actions: [{ ...tap, name: 'click' }] })],
     ['tap without a target', withPayload({ actions: [{ name: 'tap', summary: 'tap' }] })],
     ['type without a value', withPayload({ actions: [{ ...tap, name: 'type' }] })],
+    ['type with a literal and a param', withPayload({ actions: [{ ...tap, name: 'type', value: 'Daily', param: '/name' }] })],
+    ['type with an invalid reference', withPayload({ actions: [{ ...tap, name: 'type', value: { param: 'name' } }] })],
     ['select with an empty value', withPayload({ actions: [{ name: 'select', summary: 's', target: { role: 'x' }, value: '' }] })],
     [
       'oversized input value',

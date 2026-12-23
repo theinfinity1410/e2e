@@ -2,10 +2,11 @@ import { redactToolResult } from './redaction.ts';
 import type { StepResult, Tool, ToolSet } from 'ai';
 import { z } from 'zod';
 import { MAX_VERIFY_CHECKS, REPLAY_PREDICATES, readChecks } from '../cache/checks.ts';
+import { fillWithKeyboardRecovery } from './fill.ts';
 import { isTapActionName, type NodeActionName, type PointActionName } from '../cache/trace.ts';
 import { KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
-import { codedMessage, hasCause, TestError } from '../internal/errors.ts';
+import { codedMessage, TestError } from '../internal/errors.ts';
 import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
 import { isPlainObject } from '../internal/options.ts';
 import type { AgentErrorCode } from '../types.ts';
@@ -446,6 +447,19 @@ export function grammarTools(
       },
     });
   }
+  const inputs = context.step.inputParams;
+  if (verbs.has('type') && inputs !== undefined) {
+    tools['type_param'] = screenTool({
+      description: 'Use this for fresh inputs. Pass the exact JSON Pointer as param without copying its value into type. ' +
+        (inputs.length === 0 ? 'The step message lists the available inputs.' : `Available: ${JSON.stringify(inputs)}.`),
+      inputSchema: z.object({ target, param: z.string().min(1) }),
+      execute: ({ target: id, param }) =>
+        acting({ done: `Typed into #${id}.`, attempt: `type_param #${id}` }, async () => {
+          const result = await context.actions.typeParam({ id }, param);
+          return result === 'keyboard' ? keyboardOutcome(`#${id}`) : undefined;
+        }),
+    });
+  }
   if (verbs.has('press') || verbs.has('pressKey')) {
     const mode = keyboardTarget(verbs.has('press'), verbs.has('pressKey'));
     const selecting =
@@ -673,14 +687,14 @@ async function typeIntoNode(
   value: string,
   label: string,
 ): Promise<ActionOutcome | undefined> {
-  try {
-    await context.actions.type(target, value);
-    return undefined;
-  } catch (cause) {
-    if (isRuntimeHardStop(cause) || !context.target.verbs.has('typeText') || !isNotFillable(cause)) throw cause;
-  }
-  await context.actions.tap(target);
-  await context.actions.typeText(value, { replace: false });
+  const result = await fillWithKeyboardRecovery(
+    () => context.actions.type(target, value),
+    context.actions, target, value, context.target.verbs.has('typeText'),
+  );
+  return result === 'keyboard' ? keyboardOutcome(label) : undefined;
+}
+
+function keyboardOutcome(label: string): ActionOutcome {
   return {
     lead: `${label} ${TYPED_THROUGH_KEYBOARD}. The tree does not list this node's text, so an unchanged listing says nothing about the typing: verify it through the app's reaction or a screenshot.`,
     expectChange: false,
@@ -691,13 +705,6 @@ const TYPED_THROUGH_KEYBOARD = 'is not an input; tapped it to focus it and typed
 
 export function typedThroughKeyboard(result: string): boolean {
   return (result.split('\n', 1)[0] ?? '').includes(TYPED_THROUGH_KEYBOARD);
-}
-
-function isNotFillable(cause: unknown): boolean {
-  return hasCause(
-    cause,
-    ({ code, message }) => code === 'NOT_ACTIONABLE' && typeof message === 'string' && /not an? <?(input|textarea)|not editable/i.test(message),
-  );
 }
 
 function createPointTools(

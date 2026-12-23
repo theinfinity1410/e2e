@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseDocument } from 'yaml';
-import { afterAll, aroundAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, aroundAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EngineError } from '@e2e-dev/core/lib/engine/index';
 import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -98,6 +98,7 @@ it('keeps unique values and registered secrets out of assertion recordings', asy
     test('counter', async ({ app, agent, screen }) => {
       await app.open();
       await agent.assert('The Increment button is visible for account private-token-987');
+      await agent.assert('The Increment button is visible', { agent: 'account' });
       await agent.assert('The {control} button is visible', { params: { control: unique('Increment') } });
       await expect(screen.getByRole('button', { name: 'Increment' })).toBeVisible();
     });` });
@@ -107,10 +108,33 @@ it('keeps unique values and registered secrets out of assertion recordings', asy
   }));
   try {
     const result = await runExisting(project, {
-      config: { targets: [counterTarget('counter')], secrets: { account: 'private-token-987' }, agents: { default: { model } }, cache: 'read-write' },
+      config: { targets: [counterTarget('counter')], secrets: { account: 'private-token-987' }, agents: { default: { model }, account: { model, context: 'Account private-token-987' } }, cache: 'read-write' },
     });
     expect(result.exitCode).toBe(0);
     expect(await readEntries(project)).toHaveLength(0);
+  } finally {
+    project.cleanup();
+  }
+});
+
+it('leaves the judge time to verify an assertion when the cache store stalls', async () => {
+  const project = createProject({ 'tests/counter.e2e.ts': `import { test, expect } from 'e2e';
+    test('counter', async ({ app, agent, screen }) => {
+      await app.open();
+      await agent.assert('The counter is zero', { timeout: 4000 });
+      await expect(screen.getByRole('status')).toHaveText('0');
+    });` });
+  const read = vi.fn(() => new Promise<never>(() => {}));
+  const model = installFakeModel(() => judgment(true, 'The counter shows 0'));
+  try {
+    const result = await runExisting(project, {
+      config: {
+        targets: [counterTarget('counter')], agents: { default: { model } },
+        cache: { mode: 'read-write', store: { writable: true, read, write: async () => undefined } },
+      },
+    });
+    expect(read).toHaveBeenCalledOnce();
+    expect(result.exitCode).toBe(0);
   } finally {
     project.cleanup();
   }

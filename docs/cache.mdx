@@ -167,15 +167,13 @@ Wrap them in `unique()` so e2e substitutes the new value during replay:
 import { unique } from 'e2e';
 
 const name = `E2E ${Date.now()} Company`;
-await agent.act('create a company named {name}', { params: { name: unique(name) } });
+await agent.act('Enter {name} and tap Create company', { params: { name: unique(name) } });
 await expect(screen.getByRole('heading', { name })).toBeVisible();
 ```
 
-Use `unique()` for data the flow enters or displays, and plain params for
-values that change the branch of the flow (like a plan name). Don't reuse a
-`unique()` value inside another param's value, or e2e will skip recording
-that step. For how `unique()` matches in a read-only project tool's output,
-see [Cached runs](/tools#cached-runs).
+Use `unique()` for values you enter into fields. Use plain params for
+choices and targets so a new plan or row gets a new recording.
+See [fresh input limits](/reference/agent#unique).
 
 For preview URLs that change on every deploy, set a stable
 [`appIdentity`](/reference/config#appidentity) on the target. To reuse
@@ -267,7 +265,7 @@ also says so on the step's line, on every run until the step changes:
 | --- | --- | --- |
 | `no-entry` | No recording matches this step and params. | The next verified pass will record it. |
 | `retry` | Retries run live (unless `--strict-cache` is on). | Nothing. |
-| `invalid-entry` | Recording is unreadable, too large, or from an incompatible schema. | Run `npx e2e cache clear`. |
+| `invalid-entry` | The recording is unreadable, incompatible, or cannot safely use the current inputs. | Check the step detail. For a `unique()` conflict, use distinct field values and plain params for targets. Clear unreadable recordings with `npx e2e cache clear`. |
 | `truncated` | Recording hit a size or action limit ([see below](#limits-and-gaps)). | Split the step into smaller goals, or pass secrets as `Secret` handles. |
 | `wrong-context` | App started on a different route than recorded. | Open the same screen before the step. |
 | `target-not-found` | A recorded control didn't appear within 15 seconds. For a tap, hover, or drag at a recorded point, that includes a control that stayed hidden or outside the viewport. | If the UI changed, the next passing run updates the cache. Give unnamed controls labels or put them in named containers. |
@@ -475,14 +473,17 @@ target:
 ```
 
 When a row has both a test ID and identifying text, replay checks both.
-For a region or group with a heading, replay also checks the heading.
+A button in the same row can carry the title, so a change to a sibling
+button's label can also cause a miss. For a region or group, replay checks
+the heading or, for a named container without a heading, its first text label.
 This catches a control that keeps its ID when a different document opens.
 Without a stable ID, e2e can use the control's role and name or visible text.
 
 For later actions in a step, `onPath` records where the agent saw the
 control. Replay waits for that location before acting. A return to the
-starting page must match this run's starting location. Other intermediate
-paths must match exactly. If the page never appears, the live agent can
+starting page must match this run's starting location. After an explicit
+navigation, replay uses the recorded path even if it was also the starting
+page. Other intermediate paths must match exactly. If the page never appears, the live agent can
 continue from the current page. Strict mode stops before the action.
 If the app generates a new order URL every run,
 split creation and payment into separate steps and verify the order

@@ -62,6 +62,7 @@ export const GRAMMAR_TOOL_NAMES: ReadonlySet<string> = new Set([
   'right_click',
   'hover',
   'type',
+  'type_param',
   'type_secret',
   'press',
   'select',

@@ -73,7 +73,7 @@ const { summary, cache } = await agent.act('Sign in', {
 | `mode` | `self-finalized`: the full trace replayed and the step passed with zero model calls. `agent-concluded`: a replayed prefix handed the step to the executor. `missed`: the executor ran the step from the top, or under [`cache.strict`](/reference/config#strict) the step failed without reaching the executor. |
 | `reason` | The miss or hand-off reason, absent on `self-finalized`. Each one is explained under [Why a step was not replayed](/cache#why-a-step-was-not-replayed). |
 | `derived` | Present on a `gap` at a typed value, or at a read-only [project tool](/tools#cached-runs) whose input came from the screen, a screenshot, or the current date. Names the rule (`pixels`, `whole-node`, `minted-token`, or `date`) that marked the value as specific to this run. |
-| `notRecorded` | Why a passing step that ran live was not recorded. `param-collision`: a `unique()` value equals, is spelled inside, or is the encoded form of another param's value. |
+| `notRecorded` | `param-collision` when a fresh input overlaps another param or e2e cannot safely associate a fill or its confirmation with that input. |
 | `replayedActions` | How many recorded actions the replay ran before finishing or handing off. |
 | `totalActions` | How many recorded actions the consulted cache entry holds. |
 | `entry` | The step's cache key, which names its entry file (a `.replay.yaml` file under `cache.dir` in the file store). |
@@ -396,6 +396,7 @@ click, as a Shift-click extends a selection.
 | `right_click({ target, modifiers? })` | `secondaryTap` | Right-clicks one node to open its context menu. |
 | `hover({ target })` | `hover` | Moves the pointer over one node without pressing: hover menus, flyouts, tooltips, controls revealed on mouse-over. |
 | `type({ target?, value, replace? })` | `fill`; without `target`, `keyboard` | Replaces the node's value; without a target, types into whatever has focus. |
+| `type_param({ target, param })` | `fill` | Fills a fresh public input by its exact JSON Pointer, such as `/owners/0/email`. |
 | `type_secret({ target, name })` | `fill` | Fills a secret declared in the step's params. On a step that declares none, it fills nothing. |
 | `press({ target?, key, times? })` | `press`; without `target`, `keyboard` | Sends one key to a node or to the focused control, up to 20 times in one call. Each press is one action; with a target, the first press addresses the node and the rest go to whatever has focus, so a repeated `Tab` walks on. |
 | `select({ target, value })` | `selectOption` | Picks an option by its visible label. |
@@ -547,17 +548,33 @@ fails with `MODEL_OUTPUT_INVALID`, and its `explanation` is the rejection.
 
 ## unique
 
-Marks an `act` param whose value differs on every run. The
-[replay cache](/cache) records a slot instead of the value, and substitutes
-this run's value on replay. Mark values the flow types or looks for, not
-choices that steer it: two runs whose `unique()` values differ replay the
-same recording.
+Marks a string that changes between runs. The agent sees the value, and
+the recording stores a reference to the param for the field it fills.
+On replay, e2e fills that field with the current value.
+
+Use plain params for targets and decisions, such as which record to delete
+or how much to spend. Changing a plain param changes the cache key. A
+recording cannot tell how a different input would affect every decision.
 
 ```ts
-await agent.act('create a company named {name}', {
+await agent.act('Enter {name} and tap Create company', {
   params: { name: unique(`Acme ${Date.now()}`) },
 });
 ```
+
+The [replay cache](/cache) supports simple forms where the agent fills
+each fresh input by reference. Other typed values must come from plain
+params. Name the form or dialog, fixed options and the final button in
+the instruction or plain params. Replay checks alerts and status messages
+against the current input. If a confirmation repeats a fresh value that
+also appeared in the instruction or on the starting screen, e2e skips
+recording. For example, if `Daily` is both the reminder name and a fixed
+frequency, `Saved Daily` could refer to either one.
+
+Re-record older steps that used `unique()`. Steps that copy inputs, use
+keyboard fallback, press Enter, navigate, upload, check a box, tap more
+than once or call project tools run live. These steps and ambiguous
+targets fail under `--strict-cache` even after re-recording.
 
 ```ts
 import { unique } from 'e2e';

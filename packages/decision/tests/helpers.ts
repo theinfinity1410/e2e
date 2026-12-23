@@ -1,6 +1,6 @@
 import type { LanguageModel } from 'ai';
 import type { DecisionExecutorOptions } from '../src/index.ts';
-import type { ExecutorActions, ExecutorModelCall, ExecutorNode, ExecutorObservation, ExecutorPixels, JsonValue, StepExecutorContext, StepTurn } from 'e2e';
+import type { ExecutorActions, ExecutorVerb, ExecutorModelCall, ExecutorNode, ExecutorObservation, ExecutorPixels, JsonValue, StepExecutorContext, StepTurn } from 'e2e';
 import { expect, vi } from 'vitest';
 import { whitePng } from './png-helpers.ts';
 export interface ScriptedAnswer {
@@ -107,7 +107,7 @@ export function context(options: {
   model?: unknown;
   ledger?: string;
   replayedPrefix?: StepExecutorContext['replayedPrefix'];
-  verbs?: (keyof ExecutorActions)[];
+  verbs?: ExecutorVerb[];
   signal?: AbortSignal;
   params?: Readonly<Record<string, JsonValue>>;
   secrets?: StepExecutorContext['step']['secrets'];
@@ -118,6 +118,7 @@ export function context(options: {
   const actions = {
     tap: vi.fn<ExecutorActions['tap']>().mockResolvedValue(undefined),
     type: vi.fn<ExecutorActions['type']>().mockResolvedValue(undefined),
+    typeParam: vi.fn<ExecutorActions['typeParam']>().mockResolvedValue('filled'),
     typeSecret: vi.fn<ExecutorActions['typeSecret']>().mockResolvedValue(undefined),
     press: vi.fn<ExecutorActions['press']>().mockResolvedValue(undefined),
     select: vi.fn<ExecutorActions['select']>().mockResolvedValue(undefined),
@@ -146,7 +147,7 @@ export function context(options: {
   const ctx: StepExecutorContext = {
     step: { kind: options.kind ?? 'act', index: 0, instruction: 'Do the thing', params: options.params, secrets: options.secrets ?? [{ name: 'password', purpose: 'password' }], ...(options.vision === undefined ? {} : { vision: options.vision }) },
     attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    signal, target: { name: 'web', platform: 'web', verbs: new Set(options.verbs ?? (Object.keys(actions) as (keyof ExecutorActions)[])), tapModifiers: false },
+    signal, target: { name: 'web', platform: 'web', verbs: new Set(options.verbs ?? Object.keys(actions).filter((key): key is ExecutorVerb => key !== 'typeParam')), tapModifiers: false },
     model: options.model as StepExecutorContext['model'], providerOptions: undefined,
     ledger: options.ledger ?? '', agentContext: undefined,
     actions, observe,

@@ -19,7 +19,6 @@ import {
   assembleTree,
   decodeJsonTransfer,
   encodeJsonTransfer,
-  readSemanticsFunction,
   CLOSED_SHADOW_ROOTS_KEY,
   REGISTRY_KEY,
   SECURE_FIELD_SELECTOR,
@@ -231,9 +230,8 @@ export async function unchangedSinceLocate(page: CdpPage, frameId: string, watch
   return answer?.value === true;
 }
 
-const PAGE_READ = `function (options, selectors, base64, enterFrames, textPatterns, collectValued, labelPatterns, narrow, narrowWithin, watch, scopeChains, keepWithin) {
+const PAGE_READ = `function (readSemantics, options, selectors, base64, enterFrames, textPatterns, collectValued, labelPatterns, narrow, narrowWithin, watch, scopeChains, keepWithin) {
   if (typeof watch === 'number') (${locateWatch.toString()})(true, watch, ${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)}, ${JSON.stringify(LOCATE_WATCH_KEY)});
-  const readSemantics = ${readSemanticsFunction.toString()};
   const encodeJsonTransfer = ${encodeJsonTransfer.toString()};
   const querySelectorAllDeep = ${querySelectorAllDeep.toString()};
   const queryXPath = ${queryXPath.toString()};
@@ -627,14 +625,14 @@ export async function readDocument(page: CdpPage, frameId: string, settings: Rea
     { value: request.keepWithin ?? [] },
   ];
   if (!enterFrames) {
-    const value: unknown = (await page.callFunction(frameId, PAGE_READ, args)).value;
+    const value: unknown = (await page.callFunction(frameId, PAGE_READ, args, { readSemantics: true })).value;
     if (value == null) throw stale('the page answered the read with no data');
     return { ...decodeJsonTransfer(value as JsonTransfer<Omit<DocumentRead, 'frameIds'>>), frameIds: [] };
   }
   const objectGroup = newObjectGroup();
   let releaseGroup = true;
   try {
-    const answer = await page.callFunction(frameId, PAGE_READ, args, { returnByValue: false, objectGroup });
+    const answer = await page.callFunction(frameId, PAGE_READ, args, { returnByValue: false, objectGroup, readSemantics: true });
     if (typeof answer.value === 'string') {
       releaseGroup = false;
       return { ...decodeJsonTransfer(answer.value as JsonTransfer<Omit<DocumentRead, 'frameIds'>>), frameIds: [] };

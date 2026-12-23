@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ExecutorActions, ExecutorNode } from 'e2e';
+import type { ExecutorNode, ExecutorVerb } from 'e2e';
 import { actionSpace } from '../src/elements.ts';
 import { targetRequest } from '../src/questions.ts';
 import { context } from './helpers.ts';
@@ -7,7 +7,7 @@ import { context } from './helpers.ts';
 function tree(children: ExecutorNode[]): ExecutorNode {
   return { id: 'root', children };
 }
-function spaceFor(children: ExecutorNode[], verbs?: (keyof ExecutorActions)[], keyboardVisible?: boolean) {
+function spaceFor(children: ExecutorNode[], verbs?: ExecutorVerb[], keyboardVisible?: boolean) {
   const fixture = context(verbs === undefined ? {} : { verbs });
   return actionSpace(fixture.ctx, { path: '/form', viewport: { width: 800, height: 600 }, tree: tree(children), keyboardVisible }, true);
 }

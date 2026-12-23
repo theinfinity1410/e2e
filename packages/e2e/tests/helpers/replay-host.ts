@@ -39,6 +39,10 @@ export function makeHost(options: {
     secondaryTap: (t) => act('secondaryTap', t),
     hover: (t) => act('hover', t),
     type: (t, value) => act('type', { t, value }),
+    typeParam: async (t, path) => {
+      await act('typeParam', { t, path });
+      return 'filled';
+    },
     typeSecret: (t, name) => act('typeSecret', { t, name }),
     press: (t, key) => act('press', { t, key }),
     select: (t, value) => act('select', { t, value }),

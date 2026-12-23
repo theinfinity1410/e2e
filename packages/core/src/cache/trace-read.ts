@@ -1,4 +1,3 @@
-
 import { canVerify, readChecks } from './checks.ts';
 import { isKeyModifier, KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { ScrollDirection } from '../types.ts';
@@ -140,7 +139,15 @@ function readModifiers(document: unknown): readonly KeyModifier[] | undefined {
   return modifiers;
 }
 
+function readFill(value: unknown): string | { readonly param: string } | undefined {
+  const reference = readObject(value);
+  if (reference === undefined) return readTypedValue(value);
+  const param = readInputText(reference['param']);
+  return param?.startsWith('/') && Object.keys(reference).length === 1 ? { param } : undefined;
+}
+
 function readRecordedAction(raw: Record<string, unknown>): RecordedAction | undefined {
+  if ('param' in raw) return undefined;
   const summary = readBoundedText(raw['summary'], MAX_TRACE_SUMMARY_CHARS);
   if (summary === undefined) return undefined;
 
@@ -155,9 +162,9 @@ function readRecordedAction(raw: Record<string, unknown>): RecordedAction | unde
   switch (name) {
     case 'type': {
       const target = readDescriptor(raw['target']);
-      const value = readTypedValue(raw['value']);
+      const value = readFill(raw['value']);
       if (target === undefined || value === undefined) return undefined;
-      return { name: 'type', summary, target, value };
+      return { name, summary, target, value };
     }
     case 'typeSecret': {
       const target = readDescriptor(raw['target']);

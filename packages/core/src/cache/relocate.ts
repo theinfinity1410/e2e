@@ -1,4 +1,3 @@
-
 import { enclosingRow, resultScopeLabel, sectionHeading } from '../agent/container-label.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { containerKey, describeTarget, parentsOf, type Placement } from '../agent/actions.ts';

@@ -1,4 +1,3 @@
-
 import { diagnosticCall, EngineError, type SemanticNode } from '../engine/surface.ts';
 import { hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
 import { withAbort } from '../internal/time.ts';

@@ -174,12 +174,13 @@ const TYPE_SECRET =
 
 function widestStep(first: StepExecutorContext): StepExecutorContext {
   return Object.create(first, {
-    step: { value: { ...first.step, kind: 'act', secrets: [{ name: 'secret', purpose: 'password' }] } },
+    step: { value: { ...first.step, kind: 'act', inputParams: [], secrets: [{ name: 'secret', purpose: 'password' }] } },
     verifyOnly: { value: false },
   }) as StepExecutorContext;
 }
 
 function unavailable(name: string): string {
+  if (name === 'type_param') return 'this step declares no fresh inputs';
   if (name === 'type_secret') return 'this step declares no secrets';
   return `${name} is not available in this step`;
 }

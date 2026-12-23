@@ -32,7 +32,7 @@ describe('acp', () => {
     expect(entries).toContainEqual({ config: { model: 'slow' } });
     expect(entries).toContainEqual({ config: { reasoning_effort: 'high' } });
     const session = entries.find((entry) => 'session' in entry)?.['session'] as { tools: string[] };
-    expect(session.tools.toSorted()).toEqual(['complete_step', 'navigate', 'observe', 'screenshot', 'tap', 'tap_at', 'type', 'type_at']);
+    expect(session.tools.toSorted()).toEqual(['complete_step', 'navigate', 'observe', 'screenshot', 'tap', 'tap_at', 'type', 'type_at', 'type_param']);
     expect(JSON.stringify(entries.find((entry) => entry['call'] === 'tap'))).toContain('Tapped #n2.');
     expect(String(entries.find((entry) => 'prompt' in entry)?.['prompt'])).toContain('#n2 button "Add"');
   });
@@ -118,12 +118,22 @@ describe('acp', () => {
   });
 
   it('advertises action tools when the attempt begins with an assertion', async () => {
-    const { executor, log } = scripted([[pass], [{ call: 'tap', args: { target: 'n2' } }, pass]]);
+    const { executor, log } = scripted([[pass], [
+      { call: 'type_param', args: { target: 'n1', param: '/title' } },
+      { call: 'tap', args: { target: 'n2' } },
+      pass,
+    ]]);
     const first = context({ kind: 'assert' });
     cleanups.push(first.end);
     await expect(executor.runStep(first.ctx)).resolves.toMatchObject({ status: 'passed' });
     const second = context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } });
-    await expect(executor.runStep(second.ctx)).resolves.toMatchObject({ status: 'passed' });
+    const step = { ...second.ctx.step, inputParams: ['/title'] };
+    await expect(executor.runStep({ ...second.ctx, step })).resolves.toMatchObject({ status: 'passed' });
+    expect(second.typeParam).toHaveBeenCalledWith({ id: 'n1' }, '/title');
+    expect(second.type).not.toHaveBeenCalled();
+    const prompts = log().filter((entry) => 'prompt' in entry).map((entry) => entry['prompt']);
+    expect(prompts[0]).not.toContain('/title');
+    expect(prompts[1]).toContain('/title');
     expect(second.tap).toHaveBeenCalledWith({ id: 'n2' });
     const session = log().find(entry => 'session' in entry)?.['session'] as { tools: string[] };
     expect(session.tools).toContain('tap');
@@ -540,7 +550,7 @@ describe('acp', () => {
     const sessions = entries.filter((entry) => 'session' in entry).map((entry) => (entry['session'] as { tools: string[] }).tools);
     expect(sessions).toHaveLength(1);
     expect(sessions[0]).toContain('seedCart');
-    expect(String(entries.filter((entry) => 'prompt' in entry)[2]?.['prompt'])).toContain('Not offered in this step: seedCart (seedCart is not available in this step).');
+    expect(String(entries.filter((entry) => 'prompt' in entry)[2]?.['prompt'])).toContain('Not offered in this step: type_param (this step declares no fresh inputs), seedCart (seedCart is not available in this step).');
   });
 
   it('starts a fresh session for a step with an agent.act tool its session does not list, and keeps listing the tools before it', async () => {

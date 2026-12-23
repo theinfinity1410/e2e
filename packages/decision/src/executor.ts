@@ -10,7 +10,7 @@ import type { Point, Screenshot } from './overlay.ts';
 import { nonSecretParams } from './params.ts';
 import { describe, gated, invalid, need, pick, verdictOf, type Gates, type Verdict } from './picks.ts';
 import { assertionRequest, completionRequest, operationRequest, targetRequest, type DecisionRequest, type HistoryEntry } from './questions.ts';
-import { askText, DRAWN_FIELD, PATHS, TARGET, TEXT, type Ask, type FieldInput } from './text.ts';
+import { askText, DRAWN_FIELD, PATHS, TARGET, TEXT, TEXT_WITH_INPUTS, type Ask, type FieldInput } from './text.ts';
 import type { DecisionExecutorOptions } from './types.ts';
 const RUNTIME_CODES = new Set(['STEP_BUDGET_EXHAUSTED', 'STEP_TIMEOUT', 'CANCELLED']);
 const SECRET_FILL = /^fill secret "(?:[^"\\]|\\.)*"/;
@@ -117,6 +117,7 @@ class Step {
       goal: this.ctx.step.instruction,
       context: this.ctx.agentContext ?? null,
       params: nonSecretParams(this.ctx.step.params),
+      ...(operation === 'type' && this.ctx.step.inputParams !== undefined ? { inputParams: this.ctx.step.inputParams } : {}),
       ...(field === undefined ? {} : { field }),
       page,
       recentActions: this.history.slice(-spec.history),
@@ -220,8 +221,13 @@ class Step {
     });
     switch (operation) {
       case 'type': {
-        const answer = await this.askText(TEXT, operation, space.pageText, field);
+        const inputs = this.ctx.step.inputParams;
+        const answer = await this.askText(inputs === undefined ? TEXT : TEXT_WITH_INPUTS, operation, space.pageText, field);
         if (answer === undefined) return { verdict: blocked(this.budgetMessage()) };
+        if (answer.param != null) {
+          if (answer.text !== null || !inputs?.includes(answer.param)) throw invalid('Expected one declared field input or literal text.');
+          return prepared({ operation: 'typeParam', target, path: answer.param }, `param ${answer.param}`);
+        }
         if (answer.text === null || answer.text === '') return { skip: target.description, because: 'no value for this field' };
         return prepared({ operation, target, text: answer.text }, answer.text);
       }

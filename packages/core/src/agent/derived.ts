@@ -1,4 +1,3 @@
-
 import type { DerivedReason } from '../cache/trace.ts';
 import type { SemanticNode } from '../engine/surface.ts';
 import { CLOCK_TIME, DAY_MONTH_DATE, ISO_DATE, MONTH_DAY_DATE } from '../internal/dates.ts';
@@ -65,7 +64,7 @@ function isDataShaped(needle: string): boolean {
   return !/\s/u.test(needle) && /\p{N}/u.test(needle);
 }
 
-function hasWord(text: string, needle: string): boolean {
+export function hasWord(text: string, needle: string): boolean {
   let from = 0;
   for (;;) {
     const at = text.indexOf(needle, from);

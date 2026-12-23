@@ -1,4 +1,3 @@
-
 import { readdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import picocolors from 'picocolors';

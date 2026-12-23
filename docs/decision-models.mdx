@@ -126,12 +126,15 @@ target answers `none` instead of refusing. `none` blocks the step.
 
 ## How text gets typed
 
-When the decision model picks `type`, the text model writes the value from
-the goal, the params, the field's label, and the page text. The executor
-types exactly that string. With no value in the goal, it types nothing and
-the decision model picks again. For `upload`, the text model lists the
-project-relative paths the goal or params name, and the runner authorizes
-each one. Model output never becomes a selector, a URL, or a key.
+When the decision model picks `type`, the text model uses the goal, params,
+field label, and page text to choose what to enter. It can return a literal
+string or point to a [fresh input](/reference/agent#unique) so replay fills
+the field with the current value. If the goal supplies no value, the
+decision model picks again.
+
+For `upload`, the text model lists the project-relative paths the goal or
+params name, and the runner authorizes each one. Model output never becomes
+a selector, a URL, or a key.
 
 Password fields never reach the text model, unless a page script hides one
 from e2e. Then the text model sees its value, and `type` can fill it

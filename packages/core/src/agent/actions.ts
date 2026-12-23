@@ -1,3 +1,4 @@
+import type { ParamTemplate } from '../cache/template.ts';
 import type { ViewportPoint, ViewportSize } from '../engine/surface.ts';
 import { enclosingRow, firstLeafText, ownLabel, rowLabel, sectionHeading } from './container-label.ts';
 import { redactNode, type NodeRedaction, type RedactedNode } from './observation.ts';
@@ -15,11 +16,14 @@ import {
 import { sanitizeText } from '../internal/errors.ts';
 import type { KeyModifier } from '../engine/contract.ts';
 import { bound, collapseText } from '../internal/text.ts';
-import type { ActionDetails, ActionEvent, ScrollDirection } from '../types.ts';
+import type { ActionDetails, ActionEvent, ScrollDirection, Secret } from '../types.ts';
+
+type TextFill = { readonly kind: 'literal'; readonly value: string } | ({ readonly kind: 'param' } & ParamTemplate);
+export type FillSource = TextFill | { readonly kind: 'secret'; readonly secret: Secret };
 
 export type RecordableAction =
   | ({ readonly name: NodeActionName; readonly node: RedactedNode; readonly modifiers?: readonly KeyModifier[] } & Placement)
-  | ({ readonly name: 'type'; readonly node: RedactedNode; readonly value: string } & Placement)
+  | ({ readonly name: 'type'; readonly node: RedactedNode; readonly source: TextFill } & Placement)
   | ({ readonly name: 'typeSecret'; readonly node: RedactedNode; readonly secret: string } & Placement)
   | ({ readonly name: 'press'; readonly node: RedactedNode; readonly key: string } & Placement)
   | ({ readonly name: 'select'; readonly node: RedactedNode; readonly value: string } & Placement)
@@ -213,7 +217,9 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
     }
     switch (action.name) {
       case 'type':
-        return `type ${safe(action.value)} into ${where}`;
+        return action.source.kind === 'literal'
+          ? `type ${safe(action.source.value)} into ${where}`
+          : `type param ${safe(action.source.pointer)} into ${where}`;
       case 'typeSecret':
         return `fill secret ${quote(action.secret)} into ${where}`;
       case 'press':

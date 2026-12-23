@@ -527,6 +527,7 @@ test('needs db', async () => {});
         readonly params?: (round: number) => AgentParams;
       }) => {
         const cacheDir = path.join(dir, 'cache');
+        if (options.cache !== false) mkdirSync(cacheDir, { recursive: true });
         const results = [];
         const stored: string[] = [];
         for (let round = 1; round <= (options.rounds ?? 2); round += 1) {
@@ -880,7 +881,7 @@ test('needs db', async () => {});
         await expect(checkout(turns, tools, { strictFrom: 2 })).rejects.toMatchObject({ code: 'REPLAY_STALE' });
       });
 
-      it('runs a tool again with the unique() value of each run, in the keys of its input too', async () => {
+      it('runs a tool live when its input keys come from a fresh param', async () => {
         const accounts = (round: number) => `acct-${String(round)}${String(round)}${String(round)}`;
         const seen: string[] = [];
         const lookupAccount = defineTool({
@@ -893,7 +894,7 @@ test('needs db', async () => {});
         const { results } = await checkout((round) => [{ toolName: 'lookup_account', input: { [accounts(round)]: true } }, 'add', 'pay'], () => ({ lookup_account: lookupAccount }), {
           params: (round) => ({ account: unique(accounts(round)) }),
         });
-        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized' } });
+        expect(results[1]?.cache).toMatchObject({ mode: 'missed', reason: 'no-entry', replayedActions: 0 });
         expect(seen).toEqual(['acct-111', 'acct-222']);
       });
 
@@ -910,7 +911,7 @@ test('needs db', async () => {});
         const { results } = await checkout((round) => [{ toolName: 'lookup_order', input: { id: Number(ids(round)) } }, 'add', 'pay'], () => ({ lookup_order: lookupOrder }), {
           params: (round) => ({ id: unique(ids(round)) }),
         });
-        expect(results[1]?.cache).toMatchObject({ mode: 'missed', reason: 'gap', totalActions: 1 });
+        expect(results[1]?.cache).toMatchObject({ mode: 'missed', reason: 'no-entry', replayedActions: 0 });
         expect(seen).toEqual([11_111_111, 22_222_222]);
       });
 

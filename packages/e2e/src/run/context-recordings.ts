@@ -1,4 +1,3 @@
-
 import type { AttemptStatus } from './records.ts';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { replayIdentity } from '@e2e-dev/core/lib/run/sessions';

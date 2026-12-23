@@ -1,4 +1,3 @@
-
 import { randomBytes } from 'node:crypto';
 import { link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -253,7 +252,7 @@ export class FileCacheStore implements CacheStore {
       const recording = await this.readRecording(names[0]!);
       if (recording !== undefined) recordings.push(recording);
     }
-    return recordings.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    return recordings.toSorted((a, b) => a.name.localeCompare(b.name));
   }
 
   private async names(): Promise<string[]> {

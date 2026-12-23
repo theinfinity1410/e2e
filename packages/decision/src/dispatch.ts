@@ -5,6 +5,7 @@ export type Pointer = 'tap' | 'double_tap' | 'long_press' | 'hover' | 'secondary
 export type Action =
   | { readonly operation: Pointer; readonly target: Target }
   | { readonly operation: 'type'; readonly target: Target; readonly text: string }
+  | { readonly operation: 'typeParam'; readonly target: Target; readonly path: string }
   | { readonly operation: 'typeSecret'; readonly target: Target; readonly name: string }
   | { readonly operation: 'upload'; readonly target: Target; readonly paths: readonly string[] }
   | { readonly operation: 'drag'; readonly target: Target; readonly destinationId: string }
@@ -55,6 +56,9 @@ export async function perform(ctx: StepExecutorContext, action: Action): Promise
       return undefined;
     case 'type':
       await actions.type(node(action.target), action.text);
+      return undefined;
+    case 'typeParam':
+      await actions.typeParam(node(action.target), action.path);
       return undefined;
     case 'typeSecret':
       await actions.typeSecret(node(action.target), action.name);

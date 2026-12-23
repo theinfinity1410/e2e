@@ -37,7 +37,7 @@ export async function judgeAssertion(
   if (screen.truncated || screen.pixels) return judge(false);
   const { name, agentContext } = invocation.agent;
   const prompt = runtime.redact(instruction);
-  if (prompt !== instruction) return judge(false);
+  if (prompt !== instruction || (agentContext && runtime.redact(agentContext) !== agentContext)) return judge(false);
   const claim = cache.claimKey('assert', prompt, params, { name, context: agentContext });
   const { keyHash } = claim;
   const assertionDigest = evidenceDigest(screen);

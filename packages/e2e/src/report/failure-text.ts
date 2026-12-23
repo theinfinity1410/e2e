@@ -385,7 +385,7 @@ function cacheLine(cache: StepCacheRecord, cacheDir: string | undefined): string
     ...(cache.recordedBy === undefined ? [] : [`recorded with ${code(modelLabel({ provider: cache.recordedBy.provider, id: cache.recordedBy.model }), MAX_DETAIL_CHARS)}`]),
     ...(cache.detail === undefined ? [] : [cell(cache.detail, MAX_DETAIL_CHARS)]),
     ...(cache.write === undefined ? [] : [CACHE_WRITE_TEXT[cache.write]]),
-    ...(cache.notRecorded === 'param-collision' ? ['nothing recorded: a unique() value collides with another param'] : []),
+    ...(cache.notRecorded === 'param-collision' ? ['nothing recorded: a fresh param overlaps another value or has no safe fill binding'] : []),
   ];
   const entry = cache.entry === undefined || cacheDir === undefined ? '' : ` (${code(`${cacheDir}/*.${cache.entry.slice(0, 16)}.replay.yaml`, MAX_PATH_CHARS)})`;
   return `${parts.join('; ')}${entry}`;

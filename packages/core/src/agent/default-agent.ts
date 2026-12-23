@@ -94,6 +94,10 @@ function createActLoop(options: BuiltInAgentOptions): StepExecutor {
       const extra: string[] = [];
       const verifyOnly = context.verifyOnly === true;
       const secrets = verifyOnly ? undefined : secretsLine(context);
+      const { inputParams } = context.step;
+      if (!verifyOnly && inputParams?.length && context.target.verbs.has('type')) {
+        extra.push(`For listed fields, use type_param with the exact JSON Pointer as param for these fresh inputs: ${JSON.stringify(inputParams)}.`);
+      }
       if (secrets !== undefined) extra.push(secrets);
       if (verifyOnly) {
         extra.push(VERIFY_ONLY_RULES);

@@ -143,7 +143,7 @@ describe('redactParams', () => {
     expect(redacted.templates).toEqual([{ pointer: '/account <secret:probe>/name', value: 'E2E <secret:probe> 42' }]);
     expect(templateParams(redacted.params, redacted.templates)).toEqual({
       note: '<secret:probe>',
-      'account <secret:probe>': { name: '{{param:/account <secret:probe>/name}}', tags: ['<secret:probe>', 7] },
+      'account <secret:probe>': { name: '{{param:fill:/account <secret:probe>/name}}', tags: ['<secret:probe>', 7] },
     });
   });
 

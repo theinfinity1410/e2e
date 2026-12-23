@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { TraceEntry } from '@e2e-dev/core/lib/cache/trace';
 import { main } from '../../src/cli/index.ts';
 import type { E2EConfig } from '../../src/index.ts';
-import { loopCalls } from '../helpers/fake-loop-model.ts';
+import { loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { counterTarget, createProject, runExisting, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
@@ -104,7 +104,7 @@ describe('trace cache: every flow records on the first run and replays without a
     const [entry] = await entriesFor(project, 'creates a company');
     const { payload } = entry!;
     expect(payload.actions.map((action) => action.name)).toEqual(['type', 'tap']);
-    expect(payload.actions[0]).toMatchObject({ name: 'type', value: '{{param:/name}}' });
+    expect(payload.actions[0]).toMatchObject({ name: 'type', value: { param: '/name' } });
     expect(payload.startPath).toBe('/companies/new');
     expect(payload.endPath).toBe('/companies/{{param:/name|uri}}');
     expect(payload.verify).toEqual([{ role: 'heading', name: '{{param:/name}}', check: 'visible' }]);
@@ -152,6 +152,100 @@ describe('trace cache: every flow records on the first run and replays without a
     const expected = entries.map((entry) => entry.payload.verify.find((check) => check.name === 'Counter')?.expected).toSorted((a, b) => String(a).localeCompare(String(b)));
     expect(expected).toEqual(['1', '3']);
   });
+});
+
+describe('trace cache: fresh inputs on a reminder form', () => {
+  const save: Flow = {
+    title: 'save a reminder',
+    open: () => '/reminders',
+    body: `  const name = 'Daily';
+  await agent.act('Save a reminder named {name} that repeats Daily', {
+    params: { reminders: [{ name: unique(name) }] },
+  });
+  await expect(screen.getByRole('status')).toHaveAttribute('data-name', name);
+  await expect(screen.getByRole('status')).toHaveAttribute('data-frequency', 'Daily');`,
+    script: {
+      'Save a reminder named {name} that repeats Daily': {
+        act: ({ prompt }) => [
+          { toolName: 'type_param', input: { target: nodeIdFor(prompt, /textbox "Name"/u), param: '/reminders/0/name' } },
+          { toolName: 'select', input: { target: nodeIdFor(prompt, /combobox "Frequency"/u), value: 'Daily' } },
+          { toolName: 'tap', input: { target: nodeIdFor(prompt, /button "Save"/u) } },
+        ],
+        done: /Saved/u,
+        verify: ({ lastToolResult }) => [{ role: 'status', check: 'exact', expected: /Saved(?: Daily| Weekly)?/u.exec(lastToolResult)![0] }],
+      },
+    },
+    actions: [3],
+  };
+  const remove: Flow = {
+    title: 'delete a fixed row',
+    open: () => '/reminders',
+    body: `  await agent.act('Delete r1', { params: { unrelated: unique('r1') } });
+  await expect(screen.getByTestId('r1')).toHaveCount(0);
+  await expect(screen.getByTestId('r2')).toBeVisible();`,
+    script: {
+      'Delete r1': {
+        act: ({ prompt }) => [{ toolName: 'tap', input: { target: nodeIdFor(prompt, /button "Delete"/u) } }],
+        done: /Deleted r1/u,
+        verify: () => [{ role: 'status', check: 'exact', expected: 'Deleted r1' }],
+      },
+    },
+    actions: [1],
+  };
+
+  it('keeps a named receipt live when the name also identifies a fixed option', async () => {
+    const app = await startFixtureApp();
+    const receipt = { ...save, open: () => '/reminders?receipt' };
+    const suite = flowsSuite([receipt], 'record');
+    const project = createProject({ [FLOWS_FILE]: suite });
+    const config = cacheConfig(flowsModel([receipt]));
+    try {
+      const first = await runExisting(project, { appUrl: app.url, config });
+      expectPassed(first);
+      expect(onlyActStep(first, receipt.title).cache?.notRecorded).toBe('param-collision');
+      writeFileSync(path.join(project.dir, FLOWS_FILE), suite.replace("name = 'Daily'", "name = 'Weekly'"));
+      const strict = await runExisting(project, { appUrl: app.url, config, runOptions: { strictCache: true } });
+      expect(onlyActStep(strict, receipt.title).error?.code).toBe('REPLAY_MISSING');
+      const live = await runExisting(project, { appUrl: app.url, config });
+      expectPassed(live);
+      expectMissed(onlyActStep(live, receipt.title), 'no-entry', 0);
+    } finally {
+      project.cleanup();
+      await app.close();
+    }
+  }, 120_000);
+
+  it('replays only the bound field and rejects an edited target before the first action', async () => {
+    const app = await startFixtureApp();
+    const flows = [save, remove];
+    const suite = flowsSuite(flows, 'record');
+    const project = createProject({ [FLOWS_FILE]: suite });
+    const run = () => runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel(flows)) });
+    try {
+      expectPassed(await run());
+      const entries = await readEntries(project);
+      expect(entries).toHaveLength(1);
+      const { entry } = entries[0]!;
+      expect(entry.payload.actions[0]).toMatchObject({ target: { within: 'Reminder' }, value: { param: '/reminders/0/name' } });
+      expect(entry.payload.actions[1]).toMatchObject({ value: 'Daily' });
+      writeFileSync(path.join(project.dir, FLOWS_FILE), suite.replace("name = 'Daily'", "name = 'Weekly'").replace("unique('r1')", "unique('r2')"));
+      const second = await run();
+      expectPassed(second);
+      expectReplayed(onlyActStep(second, save.title), 3);
+      expectMissed(onlyActStep(second, remove.title), 'no-entry', 0);
+
+      const actions = entry.payload.actions.map((action) =>
+        action.name === 'tap' ? { ...action, target: { ...action.target, testId: '{{param:/reminders/0/name}}' } } : action,
+      );
+      await replaceRecording(entries[0]!, { ...entry.payload, actions });
+      const edited = await run();
+      expectPassed(edited);
+      expectMissed(onlyActStep(edited, save.title), 'invalid-entry', 0);
+    } finally {
+      project.cleanup();
+      await app.close();
+    }
+  }, 120_000);
 });
 
 const company = flowByTitle('creates a company');

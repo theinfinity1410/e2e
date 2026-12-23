@@ -13,7 +13,7 @@ export interface FakeExecutorContextOptions {
 
 export function wholeVocabularyContexts(): readonly StepExecutorContext[] {
   const whole = fakeExecutorContext().context;
-  const verbs = (Object.keys(whole.actions) as ExecutorVerb[]).filter((verb) => verb !== 'dragAt');
+  const verbs = [...whole.target.verbs].filter((verb) => verb !== 'dragAt');
   return [fakeExecutorContext({ verbs }).context, whole];
 }
 
@@ -30,6 +30,7 @@ export function fakeExecutorContext(options: FakeExecutorContextOptions = {}): F
     secondaryTap: refuse('secondaryTap'),
     hover: refuse('hover'),
     type: refuse('type'),
+    typeParam: refuse('typeParam'),
     typeSecret: refuse('typeSecret'),
     press: refuse('press'),
     select: refuse('select'),
@@ -63,7 +64,7 @@ export function fakeExecutorContext(options: FakeExecutorContextOptions = {}): F
       secrets: options.secrets ?? [{ name: 'admin', purpose: 'password' }],
     },
     attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    target: { name: 'web', platform: 'web', verbs: new Set(options.verbs ?? (Object.keys(actions) as ExecutorVerb[])), tapModifiers: options.tapModifiers ?? false },
+    target: { name: 'web', platform: 'web', verbs: new Set(options.verbs ?? Object.keys(actions).filter((key): key is ExecutorVerb => key !== 'typeParam')), tapModifiers: options.tapModifiers ?? false },
     signal,
     model: undefined,
     providerOptions: undefined,

@@ -1,12 +1,11 @@
-
 import { alertDigest, bindRowChecks, checkFailure, checksHold, matchesPattern, readChecks, type ReplayCheck, type RowTap, unexpectedAlert, unrelatedHeading } from '../cache/checks.ts';
 import type { AgentCacheContext, ClaimedKey, TraceStep } from '../cache/context.ts';
 import { decideTraceReplay, opensWithNavigate, type TraceReplayMissReason } from '../cache/decide.ts';
 import { sameRoute } from '../cache/route.ts';
 import { keyContextChanges, type CacheAgentIdentity } from '../cache/identity.ts';
 import { recordedProvenance, TraceRecorder, type CompletedToolCall } from '../cache/recorder.ts';
-import { expandTrace, templateParams, templatesCollide, templateText, templateTrace, type ParamTemplate } from '../cache/template.ts';
-import { holdsSecret, jsonWords } from '../cache/tool-call.ts';
+import { expandTrace, templateParams, templateText, templateTrace, type ParamTemplate } from '../cache/template.ts';
+import { holdsSecret } from '../cache/tool-call.ts';
 import { type ActionTrace, type DerivedReason, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
 import { lockNotice, readRecording } from '../cache/store.ts';
 import type { StepCacheInfo } from '../run/steps.ts';
@@ -150,7 +149,6 @@ export class StepTraceSession {
       this.recorder = new TraceRecorder({
         ...this.redaction,
         maxActions: options.maxActions,
-        templates: options.templates,
       });
     }
   }
@@ -196,8 +194,13 @@ export class StepTraceSession {
     }
     const fresh = before && before.nodes !== this.actedFrom;
     const screen = this.recorder?.recordedCount && fresh ? before : undefined;
-    this.recorder?.record(action, screen?.path, fresh ? alertDigest([...before.nodes.values()]) : undefined);
+    this.recorder?.record(action, screen?.path, fresh ? this.alertsOn(before) : undefined);
     this.actedFrom = before?.nodes;
+  }
+
+  private alertsOn(screen: SemanticScreen): string | undefined {
+    const { templates } = this.options;
+    return alertDigest([...screen.nodes.values()], templates.length ? (text) => templateText(text, templates) : undefined);
   }
 
   recordGap(toolName: string): void {
@@ -207,8 +210,7 @@ export class StepTraceSession {
 
   recordToolCall(toolName: string, completed?: CompletedToolCall, derived?: DerivedReason): void {
     if (toolName === this.toolStop?.tool) this.calledStopTool = true;
-    const spellsUnique = completed !== undefined && [...jsonWords(completed.input, { keys: false })].some((word) => typeof word === 'number' && templateText(String(word), this.options.templates) !== String(word));
-    this.recorder?.recordToolCall(toolName, spellsUnique ? undefined : completed, derived);
+    this.recorder?.recordToolCall(toolName, completed, derived);
   }
 
   get recording(): boolean {
@@ -259,8 +261,11 @@ export class StepTraceSession {
     const checks = readChecks(bindRowChecks(verify, this.rowTaps, this.redaction, path, nodes));
     if (!checks) return 'ambiguous-baseline';
     const roundTrip = this.startPath === path || (this.startPath && path && sameRoute(this.startPath, path));
-    if (this.startNodes && unexpectedAlert(checks, [...redactNodesAgain(this.startNodes, this.redaction).values()], nodes)) return 'unexpected-alert';
-    if (roundTrip && this.startNodes && checksHold(checks, [...redactNodesAgain(this.startNodes, this.redaction).values()])) return 'already-showing';
+    if (this.startNodes) {
+      const opening = [...redactNodesAgain(this.startNodes, this.redaction).values()];
+      if (unexpectedAlert(checks, opening, nodes)) return 'unexpected-alert';
+      if (roundTrip && checksHold(checks, opening)) return 'already-showing';
+    }
     return checkFailure(checks, [...before.values()], nodes, this.beforeActionNodes(before)) ?? checks;
   }
 
@@ -315,6 +320,9 @@ export class StepTraceSession {
       throw new AgentError('REPLAY_MISSING', `the screen gave no complete accessibility tree to replay the recording of this step against, and ${STRICT_HANDS_OFF_NOTHING}`);
     }
     const reason = this.info?.reason ?? 'no-entry';
+    if (reason === 'invalid-entry' && this.info?.detail !== undefined) {
+      throw new AgentError('REPLAY_STALE', this.info.detail);
+    }
     const { toolStop } = this;
     const uncovered =
       reason === 'gap' && toolStop !== undefined
@@ -387,8 +395,9 @@ export class StepTraceSession {
     if (read.status === 'invalid') return { status: 'miss', reason: 'invalid-entry', detail: this.reportable(read.reason) };
     const { entry } = read;
     if (entry.payload.assertionDigest) return { status: 'miss', reason: 'invalid-entry' };
-    const payload = expandTrace(entry.payload, this.options.templates);
-    if (!payload || unrelatedHeading(payload.verify, this.options.instruction, this.options.params)) return { status: 'miss', reason: 'invalid-entry' };
+    const { trace: payload, detail } = expandTrace(entry.payload, this.options);
+    if (!payload) return { status: 'miss', reason: 'invalid-entry', detail };
+    if (unrelatedHeading(payload.verify, this.options.instruction, this.options.params)) return { status: 'miss', reason: 'invalid-entry' };
     return { status: 'hit', entry: { ...entry, payload } };
   }
 
@@ -430,7 +439,7 @@ export class StepTraceSession {
     let recordedAlerts: string | undefined;
     const guard = (screen: SemanticScreen, target?: TraceTargetDescriptor) => {
       if (alreadyShowing(screen)) throw new ReplayGuardError('the outcome already showed before the next action');
-      if (newAlert(screen, targetedAlert(screen, target)) && (!recordedAlerts || alertDigest([...screen.nodes.values()]) !== recordedAlerts)) {
+      if (newAlert(screen, targetedAlert(screen, target)) && (!recordedAlerts || this.alertsOn(screen) !== recordedAlerts)) {
         throw new ReplayGuardError('unexpected alert before the next action');
       }
     };
@@ -465,7 +474,6 @@ export class StepTraceSession {
       outcome = await replayTrace(watched, trace, {
         beforeAction: (action) => { recordedAlerts = action.alertDigest; },
         ...(start?.kind === 'semantic' ? { initial: start } : {}),
-        templates: this.options.templates,
       });
     } finally {
       this.guardReplay = undefined;
@@ -584,14 +592,17 @@ export class StepTraceSession {
     });
     if (trace === undefined) return noChange('the checks cannot verify the final action');
     if (trace.startPath === undefined && !opensWithNavigate(trace)) return 'skipped';
-    if (templatesCollide(this.options.params, this.options.templates)) {
-      if (this.info !== undefined) this.info = { ...this.info, notRecorded: 'param-collision' };
-      return 'skipped';
-    }
-    const templated = templateTrace(trace, this.options.templates);
-    if (templated === undefined) return 'skipped';
+    const { trace: templated, detail } = templateTrace(trace, this.options, redactNodesAgain(this.startNodes, this.redaction));
+    if (templated === undefined) return this.skipBinding(detail);
     this.cache.staged.push({ kind: 'write', keyHash: this.keyHash, trace: templated, step: this.options.step, prompt: this.prompt });
     return 'staged';
+  }
+
+  private skipBinding(detail: string): 'skipped' {
+    if (this.info !== undefined && this.options.templates.length > 0) {
+      this.info = { ...this.info, notRecorded: 'param-collision', detail: this.info.detail ?? this.reportable(detail) };
+    }
+    return 'skipped';
   }
 
   private async evict(): Promise<void> {

@@ -4,8 +4,8 @@ format: trace-2
 test: tests-agent/unique-cache.e2e.ts::act adds an address with a run-unique label
 target: web
 
-prompt: add a new address labelled {label} at {line}
-summary: Added Cabin mxtkhp3o at 7 Pine Way, Bend. The app displayed “Address saved” and the new entry appeared in Saved Addresses.
+prompt: add address labelled {label} at {line}
+summary: Added address labelled Cabin mxyk16nr with line 7 Pine Way, Bend. The address appears in the saved-address list and the app confirmed “Address saved.”
 
 startPath: /e/saved-addresses
 endPath: /e/saved-addresses
@@ -18,13 +18,14 @@ verify:
 
 steps:
   - name: type
-    summary: type "{{param:/label}}" into textbox "Label (e.g. Cabin)"
+    summary: type param "/label" into textbox "Label (e.g. Cabin)"
     target:
       role: textbox
       name: Label (e.g. Cabin)
       testId: label-input
       placeholder: Label (e.g. Cabin)
-    value: "{{param:/label}}"
+    value:
+      param: /label
 
   - name: type
     summary: type "7 Pine Way, Bend" into textbox "Street address"
@@ -43,12 +44,12 @@ steps:
       testId: add-button
 
 metadata:
-  key: d693a83da94c4f8a07b629f08b6b5903c6d228bc1edf9d678182c700ec5b9fb3
-  recordedAt: 2026-12-18T22:36:12.109Z
-  call: 1c6702b3b16f6b6bf5d41967e73f1aa4241cd8f4a16972e700c3022d2b7c2bab
+  key: ecb53e140d0d4c040e3fa76bb29e2323b13c5372b3c73150570ce6e11438d0e2
+  recordedAt: 2026-12-22T10:22:08.150Z
+  call: 7edcfd536773daa8be97f4e580724ce363e7515c36b3049daab9c2a1856bb806
   context: da62c78e70ffad402413a78c4b5e57f64b5e57f6e6b865f15f9d32db
   recordedBy:
     provider: gateway
-    model: openai/gpt-6.3-astra
+    model: openai/gpt-6-luna-fast
 
-# e2e-checksum: 4426dc55447a4e956457ec8a5e3d3783d83da5b6bec38c0ec3a1fdca056929ad
+# e2e-checksum: b0ebdfaaba70bf24b16f358313a3563284b395ad7f6a39ce77e00f3c873fa659

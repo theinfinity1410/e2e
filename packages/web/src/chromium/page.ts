@@ -74,7 +74,14 @@ const CALL_SELF = 'function (...args) { return this(...args); }';
 
 const GESTURE_OPS: ReadonlySet<keyof NodeOps> = new Set(['focus', 'blur', 'fillValue', 'commitSetValue', 'selectOption', 'setFiles', 'clearFiles']);
 
-const NODE_OP_SOURCE = `((mayAffectGeometry, readSemanticsFunction, SECURE_FIELD_SELECTOR) => (${nodeOp.toString()}))(${mayAffectGeometry.toString()}, ${readSemanticsFunction.toString()}, ${JSON.stringify(SECURE_FIELD_SELECTOR)})`;
+const READ_SEMANTICS_SOURCE = readSemanticsFunction.toString();
+
+const NODE_OP_BIND = withOwnBuiltins(`function () {
+  const readSemanticsFunction = this;
+  const mayAffectGeometry = ${mayAffectGeometry.toString()};
+  const SECURE_FIELD_SELECTOR = ${JSON.stringify(SECURE_FIELD_SELECTOR)};
+  return ${nodeOp.toString()};
+}`);
 const CALL_REGISTRY_OP = withOwnBuiltins(`function (id, op, args) {
   const element = globalThis[Symbol.for(${JSON.stringify(REGISTRY_KEY)})]?.get(id)?.deref();
   if (!element?.isConnected) throw new Error(${JSON.stringify(PRE_MUTATION_DETACHED)});
@@ -997,10 +1004,16 @@ export class CdpPage {
     };
   }
 
-  private installed(frame: FrameState, contextId: number, source: string): Promise<string> {
+  private installed(
+    frame: FrameState,
+    contextId: number,
+    source: string,
+    evaluate: () => Promise<{ readonly result: Protocol.Runtime.RemoteObject; readonly exceptionDetails?: Protocol.Runtime.ExceptionDetails }> = () =>
+      frame.session.send('Runtime.evaluate', { expression: withOwnBuiltins(source), contextId }),
+  ): Promise<string> {
     const cached = frame.functions.get(source);
     if (cached !== undefined && cached.contextId === contextId) return cached.handle;
-    const handle = frame.session.send('Runtime.evaluate', { expression: withOwnBuiltins(source), contextId }).then(({ result, exceptionDetails }) => {
+    const handle = evaluate().then(({ result, exceptionDetails }) => {
       if (exceptionDetails !== undefined) throw new PageScriptError(thrown(exceptionDetails));
       if (result.objectId === undefined) throw new PageScriptError('the page could not install the engine function');
       return result.objectId;
@@ -1010,6 +1023,25 @@ export class CdpPage {
       if (frame.functions.get(source)?.handle === handle) frame.functions.delete(source);
     });
     return handle;
+  }
+
+  private installedReadSemantics(frame: FrameState, contextId: number): Promise<string> {
+    return this.installed(frame, contextId, READ_SEMANTICS_SOURCE);
+  }
+
+  private installedNodeOp(frame: FrameState, contextId: number): Promise<string> {
+    return this.installed(frame, contextId, NODE_OP_BIND, async () =>
+      frame.session.send('Runtime.callFunctionOn', {
+        objectId: await this.installedReadSemantics(frame, contextId),
+        functionDeclaration: NODE_OP_BIND,
+      }),
+    );
+  }
+
+  private prewarmMainWorld(frame: FrameState): void {
+    if (frame.frameId !== this.mainFrameId || frame.mainWorldId === undefined) return;
+    if (frame.url === '' || frame.url === 'about:blank') return;
+    void this.installedReadSemantics(frame, frame.mainWorldId).catch(() => undefined);
   }
 
   async callNodeOp<K extends keyof NodeOps>(
@@ -1041,7 +1073,7 @@ export class CdpPage {
   ): Promise<Awaited<ReturnType<NodeOps[K]>>> {
     const frame = this.live(frameId);
     const contextId = await this.mainWorld(frameId);
-    const objectId = await this.installed(frame, contextId, NODE_OP_SOURCE);
+    const objectId = await this.installedNodeOp(frame, contextId);
     const { result, exceptionDetails } = await dispatch(() => frame.session.send('Runtime.callFunctionOn', {
       objectId,
       functionDeclaration: node.objectId === undefined ? CALL_REGISTRY_OP : CALL_SELF,
@@ -1058,7 +1090,7 @@ export class CdpPage {
     const frame = this.live(frameId);
     const contextId = await this.mainWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
-      objectId: await this.installed(frame, contextId, NODE_OP_SOURCE),
+      objectId: await this.installedNodeOp(frame, contextId),
       functionDeclaration: CALL_PRESSABLE,
       arguments: [{ value: registryId }, { value: x }, { value: y }, { value: enabled }],
       returnByValue: true,
@@ -1071,7 +1103,7 @@ export class CdpPage {
     const frame = this.live(frameId);
     const contextId = await this.mainWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
-      objectId: await this.installed(frame, contextId, NODE_OP_SOURCE),
+      objectId: await this.installedNodeOp(frame, contextId),
       functionDeclaration: CALL_FOLLOW_LABEL,
       arguments: [{ value: registryId }],
       returnByValue: true,
@@ -1090,7 +1122,7 @@ export class CdpPage {
     const frame = this.live(frameId);
     const contextId = await this.mainWorld(frameId);
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
-      objectId: await this.installed(frame, contextId, NODE_OP_SOURCE),
+      objectId: await this.installedNodeOp(frame, contextId),
       functionDeclaration: typeof node === 'string' ? CALL_SELF : CALL_REGISTRY_OP,
       arguments: [typeof node === 'string' ? { objectId: node } : { value: node.registryId }, { value: op }, { value: args }],
       objectGroup,
@@ -1103,14 +1135,17 @@ export class CdpPage {
     frameId: string,
     source: string,
     args: readonly Protocol.Runtime.CallArgument[],
-    options: { readonly world?: 'main' | 'isolated'; readonly returnByValue?: boolean; readonly objectGroup?: string } = {},
+    options: { readonly world?: 'main' | 'isolated'; readonly returnByValue?: boolean; readonly objectGroup?: string; readonly readSemantics?: boolean } = {},
   ): Promise<Protocol.Runtime.RemoteObject> {
     const frame = this.live(frameId);
     const contextId = options.world === 'isolated' ? await this.ensureIsolatedWorld(frameId) : await this.mainWorld(frameId);
+    const [objectId, readSemanticsId] = options.readSemantics === true
+      ? await Promise.all([this.installed(frame, contextId, source), this.installedReadSemantics(frame, contextId)])
+      : [await this.installed(frame, contextId, source), undefined];
     const { result, exceptionDetails } = await frame.session.send('Runtime.callFunctionOn', {
-      objectId: await this.installed(frame, contextId, source),
+      objectId,
       functionDeclaration: CALL_SELF,
-      arguments: [...args],
+      arguments: readSemanticsId === undefined ? [...args] : [{ objectId: readSemanticsId }, ...args],
       returnByValue: options.returnByValue ?? true,
       awaitPromise: true,
       ...(options.objectGroup === undefined ? {} : { objectGroup: options.objectGroup }),
@@ -2034,6 +2069,7 @@ export class CdpPage {
     if (navigated && frame.id === this.mainFrameId && frame.parentId === undefined) {
       this.documents += 1;
       this.crashedFlag = false;
+      this.prewarmMainWorld(state);
     }
     if (navigated) {
       this.networkIdleLoader = undefined;
@@ -2167,6 +2203,7 @@ export class CdpPage {
           this.frameChangeCount += 1;
           frame.mainWorldId = context.id;
           frame.functions.clear();
+          this.prewarmMainWorld(frame);
         } else if (context.name === WORLD_NAME) {
           frame.isolatedWorldId = context.id;
         }

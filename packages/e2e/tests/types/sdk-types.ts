@@ -674,6 +674,9 @@ executorContext.attempt.titlePath satisfies readonly string[];
 'back' satisfies ExecutorVerb;
 // @ts-expect-error a verb is one of the action grammar's names
 'fly' satisfies ExecutorVerb;
+executorContext.step.inputParams satisfies readonly string[] | undefined;
+void (executorContext.actions.type({ id: 'n1' }, 'Daily') satisfies Promise<void>);
+void (executorContext.actions.typeParam({ id: 'n1' }, '/name') satisfies Promise<'filled' | 'keyboard'>);
 void (executorContext.actions.hoverAt(point) satisfies Promise<PointTapResult>);
 void (executorContext.actions.check({ id: 'n1' }, true) satisfies Promise<void>);
 void (executorContext.actions.drag({ id: 'n1' }, { id: 'n2' }) satisfies Promise<void>);

@@ -482,6 +482,10 @@ e2e fails the step and closes the session.
 
 ### Secrets
 
+Each step lists its own [fresh inputs](/reference/agent#unique). When the
+agent fills a field by reference, replay uses that run's value, even if
+the first step in the session had no fresh inputs.
+
 A secret param reaches the agent by name only. When the target's engine can
 fill secrets, the agent calls `type_secret` and the runner types the value,
 as for the built-in agent.

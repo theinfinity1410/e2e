@@ -226,6 +226,9 @@ async function stepMessage(active: ActiveStep, tools: readonly ServedTool[], int
   }
   const params = plainParams(step.params);
   if (params !== undefined) parts.push(`Parameters: ${JSON.stringify(params)}`);
+  if (step.inputParams?.length && ctx.target.verbs.has('type')) {
+    parts.push(`For listed fields, fill these fresh inputs with type_param using target and the exact JSON Pointer as param: ${JSON.stringify(step.inputParams)}`);
+  }
   if (step.secrets.length > 0) {
     parts.push(`Secrets to fill with type_secret, by name: ${step.secrets.map((secret) => `${secret.name} (${secret.purpose})`).join(', ')}`);
   }

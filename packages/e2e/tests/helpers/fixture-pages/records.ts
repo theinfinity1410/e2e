@@ -109,6 +109,24 @@ ${items}
 }
 
 export const RECORD_PAGES: Record<string, PageRenderer> = {
+  '/reminders': (_state, url) => `<!doctype html>
+    <fieldset>
+      <legend>Reminder</legend>
+      <label>Name <input id="title"></label>
+      <label>Frequency <select id="frequency"><option>Weekly</option><option>Daily</option></select></label>
+      <button onclick="save()">Save</button>
+    </fieldset>
+    <output></output>
+    <script>
+      function save() {
+        const result = document.querySelector('output');
+        result.dataset.name = document.querySelector('#title').value;
+        result.dataset.frequency = document.querySelector('#frequency').value;
+        result.textContent = ${url.searchParams.has('receipt') ? "'Saved ' + result.dataset.name" : "'Saved'"};
+      }
+    </script>
+    <ul><li data-testid="r1"><span>r1</span> <button onclick="document.querySelector('output').textContent='Deleted '+this.parentElement.dataset.testid; this.parentElement.remove()">Delete</button></li>
+        <li data-testid="r2"><span>r2</span> <button onclick="document.querySelector('output').textContent='Deleted '+this.parentElement.dataset.testid; this.parentElement.remove()">Delete</button></li></ul>`,
   '/companies/new': (_state, url) => renderCompanyForm(url.searchParams.get('variant')),
   '/search': (state: FixtureState, url) => {
     const query = url.searchParams.get('q');

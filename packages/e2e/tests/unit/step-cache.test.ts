@@ -19,7 +19,6 @@ import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { startWith } from '../helpers/fake-engine.ts';
 import { snapshot as engineSnapshot } from '../helpers/snapshot.ts';
 import { redacted, redactedNodes } from '../helpers/redacted.ts';
-import type { JsonValue } from '@e2e-dev/core/lib/types';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 
@@ -545,48 +544,6 @@ describe('StepTraceSession', () => {
     expect(await record([scoped])).toMatchObject([{ trace: { verify: [scoped] } }]);
   });
 
-  it('keys on the params with each unique() value as a placeholder, stages the recording with the slot, and fills it from the next call', async () => {
-    const keyed: JsonValue[] = [];
-    const recording: AgentCacheContext = {
-      ...fakeContext(noEntry.store.read),
-      claimKey: (_kind, _instruction, params) => {
-        keyed.push(params ?? null);
-        return claimedKey('a'.repeat(64));
-      },
-    };
-    const first = makeSession(recording, makeHost(['/companies', '/companies/E2E-abc'], [[], [{ ...savedMarker, role: 'heading', text: 'E2E-abc' }]]), {
-      params: { name: 'E2E-abc', plan: 'pro' },
-      templates: [{ pointer: '/name', value: 'E2E-abc' }],
-    });
-    await first.begin();
-    first.record({ name: 'navigate', url: '/companies/new?name=E2E-abc' });
-    await first.conclude('passed', 'created E2E-abc on the pro plan', undefined, [{ role: 'heading', check: 'exact', expected: 'E2E-abc' }]);
-    expect(keyed).toEqual([{ name: '{{param:/name}}', plan: 'pro' }]);
-    const staged = stagedTrace(recording);
-    expect(staged.actions[0]).toMatchObject({ url: '/companies/new?name={{param:/name}}' });
-    expect(staged.verify).toEqual([{ role: 'heading', check: 'exact', expected: '{{param:/name}}' }]);
-    expect(staged.summary).toBe('created E2E-abc on the pro plan');
-
-    const replayed: AgentCacheContext = {
-      ...entryContext(staged),
-      claimKey: (_kind, _instruction, params) => {
-        keyed.push(params ?? null);
-        return claimedKey('a'.repeat(64));
-      },
-    };
-    const second = makeSession(replayed, makeHost(['/companies', '/companies/E2E-xyz'], [[], [{ ...savedMarker, role: 'heading', text: 'E2E-xyz' }]]), {
-      params: { name: 'E2E-xyz', plan: 'pro' },
-      templates: [{ pointer: '/name', value: 'E2E-xyz' }],
-    });
-    const verdict = await second.begin();
-    expect(verdict?.summary).toContain('recorded verdict: created E2E-abc on the pro plan');
-    expect(keyed[1]).toEqual(keyed[0]);
-
-    const unmarked = makeSession(entryContext(staged), makeHost(['/companies']), { params: { name: 'E2E-xyz', plan: 'pro' } });
-    expect(await unmarked.begin()).toBeUndefined();
-    expect(unmarked.cacheInfo).toMatchObject({ mode: 'missed' });
-  });
-
   it('records nothing when a unique() value is spelled by another param, and says so in the step detail', async () => {
     const context = fakeContext(noEntry.store.read);
     const session = makeSession(context, makeHost(['/reminders', '/reminders/7'], [[], [savedMarker]]), {
@@ -599,16 +556,7 @@ describe('StepTraceSession', () => {
     expect(context.staged).toEqual([]);
     expect(session.cacheInfo).toMatchObject({ mode: 'missed', notRecorded: 'param-collision' });
 
-    const clean = fakeContext(noEntry.store.read);
-    const other = makeSession(clean, makeHost(['/reminders', '/reminders/8'], [[], [savedMarker]]), {
-      params: { title: 'Water plants', frequency: 'Daily' },
-      templates: [{ pointer: '/title', value: 'Water plants' }],
-    });
-    await other.begin();
-    other.record({ name: 'navigate', url: '/reminders/new?title=Water+plants&frequency=Daily' });
-    await other.conclude('passed', 'created the reminder', undefined, [savedCheck]);
-    expect(stagedTrace(clean).actions[0]).toMatchObject({ url: '/reminders/new?title={{param:/title|form}}&frequency=Daily' });
-    expect(other.cacheInfo).not.toHaveProperty('notRecorded');
+
   });
 
   it('accepts the settled destination after a redirect between generated URLs', async () => {
@@ -796,6 +744,16 @@ describe('StepTraceSession', () => {
     latest = undefined;
     await session.conclude('passed', 'checked out', undefined, [savedCheck]);
     const trace = stagedTrace(cache);
+    const press = vi.fn();
+    const withRetry = { ...trace, actions: [...trace.actions, trace.actions[0]!] };
+    const lingering = makeSession(entryContext(withRetry), {
+      ...makeHost(['/cart', '/cart', '/cart', '/receipt'], [[], [added], [added], [savedMarker]]),
+      actions: { pressKey: press } as unknown as ExecutorActions,
+    });
+    expect(await lingering.begin()).toBeUndefined();
+    expect(press).toHaveBeenCalledTimes(2);
+    expect(lingering.cacheInfo?.detail).toContain('unexpected alert');
+
     for (const alert of [added, toast('Out of stock')]) {
       const pressKey = vi.fn();
       const replay = makeSession(entryContext(trace), {

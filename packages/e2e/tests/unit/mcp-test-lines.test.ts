@@ -80,7 +80,7 @@ async function harness(options: {
   const ok = async (): Promise<void> => undefined;
   const actions: ExecutorActions = {
     ...base.actions,
-    tap: ok, doubleTap: ok, longPress: ok, secondaryTap: ok, hover: ok, type: ok, typeSecret: ok, press: ok, select: ok,
+    tap: ok, doubleTap: ok, longPress: ok, secondaryTap: ok, hover: ok, type: ok, typeParam: async () => 'filled', typeSecret: ok, press: ok, select: ok,
     check: ok, drag: ok, scrollTo: ok, scrollUntil: ok, upload: ok, scroll: ok, navigate: ok, back: ok, typeText: ok, pressKey: ok,
     dismissKeyboard: ok, resize: ok,
     ...options.actions,
@@ -178,7 +178,7 @@ describe('SessionTestLines', () => {
   it('answers every grammar action that acts, the point tools among them, so a new verb needs a line or a reason', async () => {
     const observe = async () => ({ revision: 'r', text: '', truncated: false, viewport: { width: 1, height: 1 } });
     const tools = Object.assign({}, ...wholeVocabularyContexts().map((context) => createGrammarTools({ ...context, observe }))) as ToolSet;
-    expect(new Set(Object.keys(tools))).toEqual(GRAMMAR_TOOL_NAMES);
+    expect(new Set(Object.keys(tools))).toEqual(new Set([...GRAMMAR_TOOL_NAMES].filter((name) => name !== 'type_param')));
     const wrapped = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text }).wrap(tools);
     expect(Object.keys(tools).filter((name) => wrapped[name] === tools[name]).toSorted()).toEqual(['observe', 'screenshot']);
   });
@@ -580,7 +580,7 @@ describe('SessionTestLines', () => {
     const swipeAt: ExecutorActions['swipeAt'] = async (from, to) => ({ from, to, summary: 'Swiped.' });
     const pointActions = { hitTest, tapAt, hoverAt, dragAt, swipeAt };
     const matches = { 'getByRole("button", name: "Save")': [save], 'getByRole("textbox", name: "Notes")': [notes], 'getByRole("combobox", name: "Plan")': [plan] };
-    const byId = (Object.keys(fakeExecutorContext().context.actions) as ExecutorVerb[]).filter((verb) => verb !== 'tapAt' && verb !== 'hoverAt' && verb !== 'dragAt' && verb !== 'swipeAt');
+    const byId = [...fakeExecutorContext().context.target.verbs].filter((verb) => verb !== 'tapAt' && verb !== 'hoverAt' && verb !== 'dragAt' && verb !== 'swipeAt');
 
     it.each(['type', 'type_at'])('records ordinary text but omits credential usernames in nested frames with %s', async (tool) => {
       const field = { ...notes, framePath: ['#outer', '#login'] };
