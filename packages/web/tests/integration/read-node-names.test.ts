@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readSemanticsFunction, SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import { flatten, openDomPage, testIdSelector, type DomPage } from '../helpers/dom-page.ts';
 import { labelNode, roleNode } from '../helpers/locators.ts';
 
@@ -492,33 +493,40 @@ describe('names from content and precedence', () => {
 
 describe('label associations', () => {
   it('reads every label once per read, never each control\'s labels, which Chromium finds by walking the whole document', async () => {
-    const rows = Array.from({ length: 300 }, (_, index) => `<p><input type="checkbox" aria-label="Select ${String(index)}"><button>Details</button></p>`).join('');
-    await page.setContent(`
-      <label>Filter <input data-testid="filter"></label>
-      <labelled-field id="host"></labelled-field>
-      ${rows}
-      <script>
-        document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<label for="code">Code</label><input id="code" data-testid="code">';
-      </script>
-    `);
-    await page.evaluate(() => {
-      const counter = { reads: 0 };
-      (globalThis as unknown as { counter: typeof counter }).counter = counter;
-      for (const type of [HTMLInputElement, HTMLButtonElement]) {
-        const property = Object.getOwnPropertyDescriptor(type.prototype, 'labels')!;
-        Object.defineProperty(type.prototype, 'labels', {
-          configurable: true,
-          get(this: HTMLElement) {
-            counter.reads += 1;
-            return property.get!.call(this) as unknown;
-          },
-        });
-      }
-    });
-    const labelled = (await page.readAll({ kind: 'label' })).filter((node) => node.testId !== null);
-    expect(labelled.map((node) => [node.testId, node.name])).toEqual([['filter', 'Filter'], ['code', 'Code']]);
-    expect((await page.readAll({ kind: 'role', role: 'checkbox' })).filter((node) => node.role === 'checkbox')).toHaveLength(300);
-    expect(await page.evaluate(() => (globalThis as unknown as { counter: { reads: number } }).counter.reads)).toBe(0);
+    const other = await page.another();
+    try {
+      const rows = Array.from({ length: 300 }, (_, index) => `<p><input type="checkbox" aria-label="Select ${String(index)}"><button>Details</button></p>`).join('');
+      await other.setContent(`
+        <label>Filter <input data-testid="filter"></label>
+        <labelled-field id="host"></labelled-field>
+        ${rows}
+        <script>
+          document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<label for="code">Code</label><input id="code" data-testid="code">';
+        </script>
+      `);
+      const cdp = other.handle.target(undefined).page;
+      await cdp.callFunction(cdp.mainFrame, `function () {
+        const counter = { reads: 0 };
+        globalThis.counter = counter;
+        for (const type of [HTMLInputElement, HTMLButtonElement]) {
+          const property = Object.getOwnPropertyDescriptor(type.prototype, 'labels');
+          Object.defineProperty(type.prototype, 'labels', {
+            configurable: true,
+            get() {
+              counter.reads += 1;
+              return property.get.call(this);
+            },
+          });
+        }
+      }`, []);
+      const labelled = (await other.readAll({ kind: 'label' })).filter((node) => node.testId !== null);
+      expect(labelled.map((node) => [node.testId, node.name])).toEqual([['filter', 'Filter'], ['code', 'Code']]);
+      expect((await other.readAll({ kind: 'role', role: 'checkbox' })).filter((node) => node.role === 'checkbox')).toHaveLength(300);
+      const reads = (await cdp.callFunction(cdp.mainFrame, 'function () { return globalThis.counter.reads; }', [])).value as number;
+      expect(reads).toBe(0);
+    } finally {
+      await other.close();
+    }
   });
 
   it('reads labels on a page that replaced the global Document, as MooTools does', async () => {
@@ -527,7 +535,11 @@ describe('label associations', () => {
       <label for="email">Email</label><input id="email" data-testid="email">
       <script>window.Document = function Document() {};</script>
     `);
-    const nodes = await page.readAll({ kind: 'label' });
+    const { nodes } = await page.on('html', readSemanticsFunction<{ readonly kind: 'all'; readonly maxNodes: number; readonly idSeed: number; readonly filter: { readonly kind: 'label' } }>, {
+      testIdAttribute: 'data-testid',
+      secureFieldSelector: SECURE_FIELD_SELECTOR,
+      mode: { kind: 'all', maxNodes: 10_000, idSeed: 1, filter: { kind: 'label' } },
+    });
     expect(nodes.filter((node) => node.testId !== null).map((node) => [node.testId, node.name])).toEqual([['name', 'Name'], ['email', 'Email']]);
   });
 });

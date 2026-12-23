@@ -351,18 +351,20 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
   it('does not walk into an inline fieldset with content-visibility: hidden while building the agent tree', async () => {
     const other = await page.another();
     await other.setContent(`<button>Before</button><fieldset id="skipped" style="display:inline;content-visibility:hidden">${'<button>Row</button>'.repeat(200)}</fieldset>`);
-    await other.evaluate(() => {
+    const cdp = other.handle.target(undefined).page;
+    await cdp.callFunction(cdp.mainFrame, `function () {
       const counter = { styled: 0 };
-      (globalThis as unknown as { counter: typeof counter }).counter = counter;
-      const skipped = document.getElementById('skipped')!;
+      globalThis.counter = counter;
+      const skipped = document.getElementById('skipped');
       const style = window.getComputedStyle;
-      window.getComputedStyle = function (el: Element, pseudo?: string | null) {
+      window.getComputedStyle = function (el, pseudo) {
         if (el !== skipped && skipped.contains(el)) counter.styled += 1;
         return style.call(window, el, pseudo);
-      } as typeof style;
-    });
+      };
+    }`, []);
     await other.observe();
-    expect(await other.evaluate(() => (globalThis as unknown as { counter: { styled: number } }).counter.styled)).toBe(0);
+    const styled = (await cdp.callFunction(cdp.mainFrame, 'function () { return globalThis.counter.styled; }', [])).value as number;
+    expect(styled).toBe(0);
     await other.close();
   });
 });
