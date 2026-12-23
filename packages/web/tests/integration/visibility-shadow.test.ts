@@ -263,22 +263,23 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
         constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<div>${slots}</div>'; }
       });
     </script>`);
-    await other.evaluate(() => {
+    const cdp = other.handle.target(undefined).page;
+    await cdp.callFunction(cdp.mainFrame, `function () {
       const counts = { scans: 0, lists: 0 };
-      (globalThis as unknown as { counts: typeof counts }).counts = counts;
+      globalThis.counts = counts;
       const scan = HTMLSlotElement.prototype.assignedElements;
-      HTMLSlotElement.prototype.assignedElements = function (this: HTMLSlotElement, options?: AssignedNodesOptions) {
+      HTMLSlotElement.prototype.assignedElements = function (options) {
         counts.scans += 1;
         return scan.call(this, options);
       };
       const list = ShadowRoot.prototype.querySelectorAll;
-      ShadowRoot.prototype.querySelectorAll = function (this: ShadowRoot, selectors: string) {
+      ShadowRoot.prototype.querySelectorAll = function (selectors) {
         if (selectors === 'slot') counts.lists += 1;
         return list.call(this, selectors);
-      } as typeof list;
-    });
+      };
+    }`, []);
     await other.observe();
-    const counts = await other.evaluate(() => (globalThis as unknown as { counts: { scans: number; lists: number } }).counts);
+    const counts = (await cdp.callFunction(cdp.mainFrame, 'function () { return globalThis.counts; }', [])).value as { scans: number; lists: number };
     expect(counts.lists).toBe(1);
     expect(counts.scans).toBeLessThanOrEqual(1001);
     await other.close();
@@ -287,22 +288,24 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
   it('looks for the summary of a wide closed details once per read', async () => {
     const other = await page.another();
     await other.setContent(`<details>${'<span>Row</span>'.repeat(2000)}</details>`);
-    await other.evaluate(() => {
+    const cdp = other.handle.target(undefined).page;
+    await cdp.callFunction(cdp.mainFrame, `function () {
       const counter = { reads: 0 };
-      (globalThis as unknown as { counter: typeof counter }).counter = counter;
-      for (const name of ['children', 'firstElementChild', 'nextElementSibling'] as const) {
-        const property = Object.getOwnPropertyDescriptor(Element.prototype, name) ?? Object.getOwnPropertyDescriptor(Document.prototype, name)!;
+      globalThis.counter = counter;
+      for (const name of ['children', 'firstElementChild', 'nextElementSibling']) {
+        const property = Object.getOwnPropertyDescriptor(Element.prototype, name) ?? Object.getOwnPropertyDescriptor(Document.prototype, name);
         Object.defineProperty(Element.prototype, name, {
           configurable: true,
-          get(this: Element) {
+          get() {
             if (this.localName === 'details' || this.parentElement?.localName === 'details') counter.reads += 1;
-            return property.get!.call(this);
+            return property.get.call(this);
           },
         });
       }
-    });
+    }`, []);
     await other.observe();
-    expect(await other.evaluate(() => (globalThis as unknown as { counter: { reads: number } }).counter.reads)).toBeLessThanOrEqual(3 * 2000);
+    const reads = (await cdp.callFunction(cdp.mainFrame, 'function () { return globalThis.counter.reads; }', [])).value as number;
+    expect(reads).toBeLessThanOrEqual(3 * 2000);
     await other.close();
   });
 

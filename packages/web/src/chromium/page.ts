@@ -469,13 +469,17 @@ interface BrowserPlatformInfo {
 
 const browserPlatformInfo = new WeakMap<Connection, Promise<BrowserPlatformInfo>>();
 
+export function usesIsolatedEngine(version: { readonly product?: string }): boolean {
+  return !('moliVersion' in version) && !/^webkit\//i.test(version.product ?? '');
+}
+
 function browserInfoFor(connection: Connection): Promise<BrowserPlatformInfo> {
   let info = browserPlatformInfo.get(connection);
   if (info === undefined) {
     info = connection.root.send('Browser.getVersion').then((version) => {
       const { userAgent } = version;
       const isMac = userAgent.includes('Macintosh');
-      const isolatedEngine = !('moliVersion' in version) && !/^webkit\//i.test(version.product);
+      const isolatedEngine = usesIsolatedEngine(version);
       if (!userAgent.includes('HeadlessChrome')) return { fonts: undefined, isMac, headless: false, isolatedEngine };
       if (userAgent.includes('Windows')) return { fonts: PLATFORM_FONTS.win, isMac, headless: true, isolatedEngine };
       return { fonts: isMac ? PLATFORM_FONTS.mac : PLATFORM_FONTS.linux, isMac, headless: true, isolatedEngine };

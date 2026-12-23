@@ -73,6 +73,11 @@ async function domPageOn(worker: AnyWorker): Promise<DomPage> {
   const page = await testPage(handle);
   const operation = () => call({ timeoutMs: 20_000 });
   const on: DomPage['on'] = (selector, fn, arg) => page.evaluate(`(${String(fn)})(${findExpression(selector)}, ${JSON.stringify(arg) ?? 'undefined'})`);
+  const onEngine = async <R, A>(selector: string, fn: (element: HTMLElement, arg: A) => R, arg: A): Promise<R> => {
+    const cdp = handle.target(undefined).page;
+    const answer = await cdp.callFunction(cdp.mainFrame, `function (arg) { return (${String(fn)})(${findExpression(selector)}, arg); }`, [{ value: arg }]);
+    return answer.value as R;
+  };
   const observe = (observed: EngineObserveOptions = {}) => handle.observe(observed, operation());
   const nodes = async () => flatten((await observe()).root);
   const locate = (expression: LocatorExpression) => handle.locate(expression, operation());
@@ -80,7 +85,7 @@ async function domPageOn(worker: AnyWorker): Promise<DomPage> {
     ...page,
     handle,
     on,
-    readNode: (selector) => on(selector, readSemanticsFunction<{ kind: 'node' }>, { ...READ_OPTIONS, mode: { kind: 'node' } }),
+    readNode: (selector) => onEngine(selector, readSemanticsFunction<{ kind: 'node' }>, { ...READ_OPTIONS, mode: { kind: 'node' } }),
     observe,
     nodes,
     nodesByTestId: async () => new Map((await nodes()).map((node) => [node.testId, node])),
@@ -92,7 +97,7 @@ async function domPageOn(worker: AnyWorker): Promise<DomPage> {
       await handle.perform(node.ref, action, operation());
     },
     press: (key) => handle.keyboard.press({ key }, operation()),
-    readAll: async (filter) => (await on('html', readSemanticsFunction<AllMode>, {
+    readAll: async (filter) => (await onEngine('html', readSemanticsFunction<AllMode>, {
       ...READ_OPTIONS,
       mode: { kind: 'all', maxNodes: 10_000, idSeed: 1, ...(filter === undefined ? {} : { filter }) },
     })).nodes,

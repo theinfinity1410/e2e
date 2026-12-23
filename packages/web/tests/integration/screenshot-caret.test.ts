@@ -54,13 +54,15 @@ function duringCapture(page: CdpPage, act: () => Promise<void>): void {
   });
 }
 
-async function withPage(route: string, body: (page: TestPage, capture: (act: () => Promise<void>) => Promise<unknown>) => Promise<void>): Promise<void> {
+async function withPage(route: string, body: (page: TestPage, readCaret: () => Promise<ReturnType<typeof caretColors>>, capture: (act: () => Promise<void>) => Promise<unknown>) => Promise<void>): Promise<void> {
   const opened = await openHandle(worker);
   try {
     const page = await testPage(opened.handle);
     await page.goto(`${app.url}${route}`);
-    await body(page, (act) => {
-      duringCapture(opened.handle.target(undefined).page, act);
+    const cdp = opened.handle.target(undefined).page;
+    const readCaret = async () => (await cdp.callFunction(cdp.mainFrame, caretColors.toString(), [])).value as ReturnType<typeof caretColors>;
+    await body(page, readCaret, (act) => {
+      duringCapture(cdp, act);
       return opened.handle.artifacts.screenshot({}, operation);
     });
   } finally {
@@ -70,30 +72,30 @@ async function withPage(route: string, body: (page: TestPage, capture: (act: () 
 }
 
 it('hides the caret in the page, its shadow roots, and its frames during a screenshot, and restores each after', async () => {
-  await withPage('/caret', async (page, capture) => {
-    const before = await page.evaluate(caretColors);
+  await withPage('/caret', async (_page, readCaret, capture) => {
+    const before = await readCaret();
     expect(before).toEqual({ colors: VISIBLE, adopted: [0, 0, 0, 0] });
     let during: typeof before | undefined;
 
-    await capture(async () => { during = await page.evaluate(caretColors); });
+    await capture(async () => { during = await readCaret(); });
 
     expect(during?.colors).toEqual(Object.fromEntries(Object.keys(VISIBLE).map((id) => [id, HIDDEN])));
-    expect(await page.evaluate(caretColors)).toEqual(before);
+    expect(await readCaret()).toEqual(before);
   });
 });
 
 it('restores the caret everywhere when the screenshot fails', async () => {
-  await withPage('/caret', async (page, capture) => {
-    const before = await page.evaluate(caretColors);
+  await withPage('/caret', async (_page, readCaret, capture) => {
+    const before = await readCaret();
 
     await expect(capture(() => Promise.reject(new Error('capture failed')))).rejects.toThrow('capture failed');
 
-    expect(await page.evaluate(caretColors)).toEqual(before);
+    expect(await readCaret()).toEqual(before);
   });
 });
 
 it('hides the caret on a page whose style-src policy blocks style elements', async () => {
-  await withPage('/caret-csp', async (page, capture) => {
+  await withPage('/caret-csp', async (page, _readCaret, capture) => {
     const caretColor = () => page.evaluate(() => getComputedStyle(document.getElementById('plain')!).caretColor);
     let during: string | undefined;
 

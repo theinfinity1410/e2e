@@ -7,7 +7,7 @@ import type { Connection, Session } from './cdp/connection.ts';
 import { closedWhileAttaching, isDisconnectedError, isNavigationRaceError } from './errors.ts';
 import { connectChromium, type LaunchedChromium } from './launch.ts';
 import { withOwnBuiltins } from './own-builtins.ts';
-import { addReaderScripts, paintsWithoutWorld, WORLD_NAME, type CdpPage } from './page.ts';
+import { addReaderScripts, paintsWithoutWorld, usesIsolatedEngine, WORLD_NAME, type CdpPage } from './page.ts';
 
 const FRAME_RETRY_MS = 10;
 
@@ -140,7 +140,7 @@ export function attachPersistentChromium(
       }
       const owned = new Set([targetId, ...previous.otherTargetIds ?? []]);
       const pages = targetInfos.filter((info) => info.type === 'page' && owned.has(info.targetId));
-      const isolatedEngine = !('moliVersion' in await root.send('Browser.getVersion').catch(() => ({})));
+      const isolatedEngine = usesIsolatedEngine(await root.send('Browser.getVersion').catch(() => ({})));
       const detachedIds = new Set<string>();
       const offDetached = root.on('Target.detachedFromTarget', ({ sessionId }) => detachedIds.add(sessionId));
       await Promise.all(pages.map(async (page) => {
