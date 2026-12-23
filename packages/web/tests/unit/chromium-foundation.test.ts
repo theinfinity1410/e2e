@@ -100,7 +100,7 @@ describe('flat CDP sessions', () => {
 describe('Chromium debugging pipe', () => {
   it('reads split CBOR envelopes, non-ASCII strings, and multiple frames in one chunk', () => {
     const input = new PassThrough();
-    const transport = pipeTransport(input, new PassThrough());
+    const transport = pipeTransport(input, new PassThrough(), 'cbor');
     const messages: unknown[] = [];
     transport.onMessage((message) => messages.push(message));
     const first = encodeCborMessage({
@@ -140,7 +140,7 @@ describe('Chromium debugging pipe', () => {
         release = done;
       },
     });
-    const transport = pipeTransport(new PassThrough(), output);
+    const transport = pipeTransport(new PassThrough(), output, 'cbor');
     for (const id of [1, 2, 3]) transport.send({ id, method: 'Browser.getVersion', params: {} });
     expect(sent).toHaveLength(1);
     release!();
@@ -153,7 +153,7 @@ describe('Chromium debugging pipe', () => {
   it.each(['input', 'output'])('rejects pending work once on %s failure', async (side) => {
     const input = new PassThrough();
     const output = new PassThrough();
-    const connection = new Connection(pipeTransport(input, output));
+    const connection = new Connection(pipeTransport(input, output, 'cbor'));
     const closed = vi.fn();
     connection.onClose(closed);
     const pending = connection.root.send('Browser.getVersion');
@@ -165,7 +165,7 @@ describe('Chromium debugging pipe', () => {
 
   it('closes the connection on a malformed CBOR envelope header', async () => {
     const input = new PassThrough();
-    const connection = new Connection(pipeTransport(input, new PassThrough()));
+    const connection = new Connection(pipeTransport(input, new PassThrough(), 'cbor'));
     const pending = connection.root.send('Browser.getVersion');
     input.write(Buffer.from('not-cbor'));
     await expect(pending).rejects.toThrow('connection closed');

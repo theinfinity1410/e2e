@@ -482,7 +482,7 @@ describe('context.trackRequests and route times', () => {
     expect(abortEntry.error).toBeDefined();
   });
 
-  it.runIf(browserName === 'chromium')('reports a request the Content Security Policy blocked as failed with error "csp"', async () => {
+  it('reports a request the Content Security Policy blocked as failed with error "csp"', async () => {
     const pixels = await browser.trackRequests('**/pixel.png');
     await browser.shown.navigate('/csp');
     const entry = await pixels.waitFor();
@@ -508,7 +508,7 @@ describe('context.trackRequests and route times', () => {
     expect(entry.durationMs).toBeGreaterThanOrEqual(0);
   });
 
-  it.skipIf(browserName === 'firefox')('fails pending page and child-frame requests that a navigation cancels', async () => {
+  it('fails pending page and child-frame requests that a navigation cancels', async () => {
     await browser.shown.navigate('/');
     const tracker = await browser.trackRequests('**/api/held');
     await browser.shown.evaluate(async () => {

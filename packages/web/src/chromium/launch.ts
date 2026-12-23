@@ -242,7 +242,7 @@ export async function launchChromium(options: LaunchOptions): Promise<LaunchedCh
       });
     }
     const failure = launchFailure(child, title, browserName === 'chromium' && options.chromiumSandbox);
-    connection = new Connection(pipeTransport(child.stdio[4] as Readable, child.stdio[3] as Writable));
+    connection = new Connection(pipeTransport(child.stdio[4] as Readable, child.stdio[3] as Writable, browserName === 'chromium' ? 'cbor' : 'json'));
     const version = connection.root.send('Browser.getVersion').catch((cause: unknown) => {
       if (connection?.isClosed()) return failure;
       throw cause;

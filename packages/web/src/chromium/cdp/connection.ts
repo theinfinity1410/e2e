@@ -27,23 +27,12 @@ export interface Transport {
   close(): void;
 }
 
-export function pipeTransport(input: Readable, output: Writable): Transport {
-  const messages: ((message: unknown) => void)[] = [];
-  const closes: (() => void)[] = [];
+type FrameDecoder = (chunk: Buffer) => Generator<unknown, void>;
+
+function cborDecoder(): FrameDecoder {
   let chunks: Buffer[] = [];
   let total = 0;
-  let closed = false;
-  const close = (): void => {
-    if (closed) return;
-    closed = true;
-    chunks = [];
-    total = 0;
-    input.destroy();
-    output.destroy();
-    for (const handler of closes) handler();
-  };
-  input.on('data', (chunk: Buffer) => {
-    if (closed) return;
+  return function* (chunk) {
     chunks.push(chunk);
     total += chunk.length;
     while (total >= 7) {
@@ -52,27 +41,62 @@ export function pipeTransport(input: Readable, output: Writable): Transport {
         head = Buffer.concat(chunks, total);
         chunks = [head];
       }
-      let size: number | undefined;
-      try {
-        size = cborEnvelopeSize(head);
-      } catch {
-        close();
-        return;
-      }
+      const size = cborEnvelopeSize(head);
       if (size === undefined || total < size) return;
       const joined = chunks.length === 1 ? head : Buffer.concat(chunks, total);
       const rest = joined.subarray(size);
       chunks = rest.length > 0 ? [rest] : [];
       total = rest.length;
-      let decoded: unknown;
+      yield decodeCborMessage(joined, 0, size);
+    }
+  };
+}
+
+function jsonDecoder(): FrameDecoder {
+  let chunks: Buffer[] = [];
+  return function* (chunk) {
+    let start = 0;
+    for (let end = chunk.indexOf(0); end !== -1; end = chunk.indexOf(0, start)) {
+      const message = Buffer.concat([...chunks, chunk.subarray(start, end)]).toString('utf8');
+      chunks = [];
+      start = end + 1;
+      yield JSON.parse(message);
+    }
+    if (start < chunk.length) chunks.push(chunk.subarray(start));
+  };
+}
+
+const PIPE_FORMATS = {
+  cbor: { decoder: cborDecoder, encode: encodeCborMessage },
+  json: { decoder: jsonDecoder, encode: (message: CborMessage) => `${JSON.stringify(message)}\0` },
+} as const;
+
+export function pipeTransport(input: Readable, output: Writable, format: keyof typeof PIPE_FORMATS): Transport {
+  const messages: ((message: unknown) => void)[] = [];
+  const closes: (() => void)[] = [];
+  const { decoder, encode } = PIPE_FORMATS[format];
+  const decode = decoder();
+  let closed = false;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    input.destroy();
+    output.destroy();
+    for (const handler of closes) handler();
+  };
+  input.on('data', (chunk: Buffer) => {
+    const decoded = decode(chunk);
+    for (;;) {
+      if (closed) return;
+      let next: IteratorResult<unknown, void>;
       try {
-        decoded = decodeCborMessage(joined, 0, size);
+        next = decoded.next();
       } catch {
         close();
         return;
       }
-      for (const handler of messages) handler(decoded);
-      if (closed) return;
+      if (next.done === true) return;
+      for (const handler of messages) handler(next.value);
     }
   });
   input.on('end', close);
@@ -83,7 +107,7 @@ export function pipeTransport(input: Readable, output: Writable): Transport {
   return {
     send(message) {
       if (closed) throw new Error('connection closed');
-      output.write(encodeCborMessage(message));
+      output.write(encode(message));
     },
     onMessage: (handler) => void messages.push(handler),
     onClose: (handler) => void closes.push(handler),
