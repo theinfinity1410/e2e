@@ -701,6 +701,7 @@ test('guest', async ({ launch }) => {
           strict: true,
           noEmit: true,
           skipLibCheck: true,
+          types: ['node'],
         },
         include: ['e2e.config.ts', 'tests/**/*.ts'],
       }),

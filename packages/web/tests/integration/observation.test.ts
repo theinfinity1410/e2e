@@ -50,15 +50,22 @@ it.each(['main', 'child'] as const)('reads the page and its frame whole while th
     const { connection } = handle.target(undefined).page;
     const send = connection.send.bind(connection);
     let changes = 0;
+    let mutating = false;
     vi.spyOn(connection, 'send').mockImplementation(async (method, params, sessionId) => {
       const answer = await send(method, params, sessionId);
-      if (method === 'Runtime.callFunctionOn' && changes < 2) {
+      if (!mutating && method === 'Runtime.callFunctionOn' && changes < 2) {
         changes += 1;
-        await page.evaluate(({ target, step }) => {
-          const view = target === 'main' ? window : document.querySelector('iframe')!.contentWindow!;
-          if (step === 1) view.history.replaceState(null, '', '?changed=1');
-          else view.location.hash = 'section';
-        }, { target: changed, step: changes });
+        const step = changes;
+        mutating = true;
+        try {
+          await page.evaluate(({ target, current }) => {
+            const view = target === 'main' ? window : document.querySelector('iframe')!.contentWindow!;
+            if (current === 1) view.history.replaceState(null, '', '?changed=1');
+            else view.location.hash = 'section';
+          }, { target: changed, current: step });
+        } finally {
+          mutating = false;
+        }
       }
       return answer;
     });
