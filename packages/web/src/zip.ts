@@ -208,7 +208,12 @@ export async function extractZip(archivePath: string, root: string, signal?: Abo
         continue;
       }
       await mkdir(path.dirname(target), { recursive: true });
-      await pipeline(body, createWriteStream(target, { flags: 'wx' }), { signal });
+      try {
+        await pipeline(body, createWriteStream(target, { flags: 'wx' }), { signal });
+      } catch (cause) {
+        signal?.throwIfAborted();
+        throw cause;
+      }
       await chmod(target, entry.mode & PERMISSIONS || DEFAULT_PERMISSIONS);
     }
     await createLinks(root, links);
